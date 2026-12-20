@@ -1,12 +1,12 @@
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Composer } from "@/components/composer";
 import { SiteFooter } from "@/components/site-footer";
 import { ExampleGallery, StudioLoading } from "@/components/example-gallery";
 import { RouteError } from "@/components/states";
-import { EMPTY_DRAFT, readDraft, writeDraft, type Draft } from "@/lib/draft";
+import { EMPTY_DRAFT, restoreStudioDraft, writeDraft, type Draft } from "@/lib/draft";
 import { catalogQuery } from "@/lib/queries";
 
 export const Route = createFileRoute("/")({
@@ -34,17 +34,19 @@ function Studio() {
   const { data: catalog } = useSuspenseQuery({ ...catalogQuery, initialData });
   const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
 
-  // Restore the draft kept in this browser once the page is live.
+  const latest = useRef<Draft | null>(null);
   useEffect(() => {
-    setDraft(readDraft());
+    latest.current ??= restoreStudioDraft();
+    setDraft(latest.current);
   }, []);
-  // Only a change the person makes is written back, so loading can never wipe a stored draft.
-  const update = (patch: Partial<Draft>) =>
-    setDraft((current) => {
-      const next = { ...current, ...patch };
-      writeDraft(next);
-      return next;
-    });
+
+  // Persist synchronously before navigation, outside React's state updater.
+  const update = (patch: Partial<Draft>) => {
+    const next = { ...(latest.current ?? restoreStudioDraft()), ...patch };
+    latest.current = next;
+    writeDraft(next);
+    setDraft(next);
+  };
 
   return (
     <>

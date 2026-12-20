@@ -33,7 +33,7 @@ import {
   type ModelOption,
   type Readiness,
 } from "@/lib/catalog";
-import { sanitizeDraft, type Draft } from "@/lib/draft";
+import { saveGuestDraft, sanitizeDraft, type Draft } from "@/lib/draft";
 import { accountQuery } from "@/lib/queries";
 import {
   capabilityOf,
@@ -96,10 +96,19 @@ function useKeyboardInset(): number {
 }
 
 function Tip({ label, children }: { label: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>{children}</TooltipTrigger>
-      <TooltipContent side="top" className="max-w-60 bg-popover text-popover-foreground shadow-lg ring-1 ring-border">{label}</TooltipContent>
+    <Tooltip open={open} onOpenChange={setOpen}>
+      <TooltipTrigger
+        asChild
+        onPointerEnter={(event) => { if (event.pointerType !== "touch") setOpen(true); }}
+        onPointerLeave={() => setOpen(false)}
+      >
+        {children}
+      </TooltipTrigger>
+      <TooltipContent side="top" sideOffset={8} className="pointer-events-none z-[60] max-w-60 bg-popover text-popover-foreground shadow-lg ring-1 ring-border">
+        {label}
+      </TooltipContent>
     </Tooltip>
   );
 }
@@ -398,11 +407,11 @@ export function Composer({ draft, onChange, models, ready, maxBatchSize, maxActi
     : !kindReady
       ? { tone: "text-warning", text: `${providerLabel} isn't ready yet. Nothing will be sent or charged${draft.kind === "video" ? ", and a clip is never moved to the other provider" : ""}.`, alert: false }
       : !user
-        ? { tone: "text-muted-foreground", text: "Your draft stays in this browser. Sign in to generate and keep results.", alert: false }
+        ? { tone: "text-muted-foreground", text: "Sign in to generate and save results. Your prompt and settings stay here.", alert: false }
         : null;
 
   return (
-    <TooltipProvider delayDuration={200}>
+    <TooltipProvider delayDuration={0} skipDelayDuration={0} disableHoverableContent>
       {/* The gallery scrolls independently above the dock, even when a draft grows. */}
       <div
         className="z-30 shrink-0 border-t bg-background px-2 py-2 [--nav-offset:calc(3.5rem+env(safe-area-inset-bottom))] sm:px-4 md:py-3 md:[--nav-offset:0px]"
@@ -502,13 +511,13 @@ export function Composer({ draft, onChange, models, ready, maxBatchSize, maxActi
           </div>
 
           <div className="flex items-center gap-1 px-2 pb-2 sm:px-3">
-            <Tip label="Add a start frame, end frame or reference images">
+            <Tip label="Add images · Choose a start frame, end frame or references">
               <button type="button" aria-label="Add images" aria-haspopup="dialog" aria-expanded={panel === "attach"} onClick={() => toggle("attach")} className={ICON_BUTTON}>
                 <Plus className="size-5" aria-hidden />
                 {topVideo && imageMode !== "text" ? <span aria-hidden className="absolute right-1 top-1 size-2 rounded-full bg-primary" /> : null}
               </button>
             </Tip>
-            <Tip label="Choose who speaks in the clip">
+            <Tip label="Voice · Choose who speaks in the clip">
               <button type="button" aria-label="Voice" aria-controls="voice-tray" aria-expanded={voiceOpen} onClick={() => setVoiceOpen((v) => !v)} className={ICON_BUTTON}>
                 <Mic className="size-5" aria-hidden />
                 {topVideo && (draft.voice || voiceText) ? <span aria-hidden className="absolute right-1 top-1 size-2 rounded-full bg-primary" /> : null}
@@ -558,7 +567,11 @@ export function Composer({ draft, onChange, models, ready, maxBatchSize, maxActi
             ) : (
               <Tip label="Sign in to generate">
                 <Button asChild size="icon" className="size-10 shrink-0 rounded-full" variant={authReady ? "default" : "secondary"}>
-                  <Link to="/auth" aria-label="Sign in to generate">
+                  <Link
+                    to="/auth"
+                    aria-label="Sign in to generate"
+                    onClick={() => saveGuestDraft(draft, model?.model_key ?? draft.modelKey)}
+                  >
                     <ArrowUp className="size-5" />
                   </Link>
                 </Button>

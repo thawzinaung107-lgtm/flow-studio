@@ -28,6 +28,7 @@ export interface Draft {
 }
 
 const KEY = "flow-studio.draft.v1";
+const SIGN_IN_KEY = "scene-flow.sign-in-draft.v1";
 export const EMPTY_DRAFT: Draft = {
   text: "", kind: "image", modelKey: null, ratio: "16:9", batch: false, outputs: 1, mode: "standard", guidance: EMPTY_GUIDANCE,
   composition: "auto", videoRatio: "16:9", voice: "", voiceDescription: "", keepVoice: true, imageMode: "text", imageIds: [], inputOwner: null,
@@ -70,11 +71,39 @@ export function readDraft(): Draft {
 }
 
 export function writeDraft(draft: Draft): void {
+  // A newer edit or a prompt sent from another page supersedes a pending sign-in.
+  try { window.sessionStorage.removeItem(SIGN_IN_KEY); } catch { /* Storage may be disabled. */ }
   try {
     window.localStorage.setItem(KEY, JSON.stringify(draft));
   } catch {
     // Storage can be unavailable (private mode); the draft then lasts for this visit only.
   }
+}
+
+// Snapshot the actual selected model (including an implicit default) before navigation.
+// Keep a tab-local copy in case another tab edits the shared draft during sign-in.
+export function saveGuestDraft(draft: Draft, modelKey: string | null): void {
+  const snapshot = { ...draft, modelKey, inputOwner: null, imageIds: [] };
+  writeDraft(snapshot);
+  try {
+    window.sessionStorage.setItem(SIGN_IN_KEY, JSON.stringify(snapshot));
+  } catch {
+    // The regular browser draft is still available.
+  }
+}
+
+export function restoreStudioDraft(): Draft {
+  try {
+    const pending = window.sessionStorage.getItem(SIGN_IN_KEY);
+    if (pending) {
+      window.sessionStorage.removeItem(SIGN_IN_KEY);
+      const restored = sanitizeDraft(JSON.parse(pending));
+      return { ...restored, inputOwner: null, imageIds: [] };
+    }
+  } catch {
+    // Fall back to the normal draft for malformed or blocked session storage.
+  }
+  return readDraft();
 }
 
 /** Used by saved prompts and examples on other pages to hand a prompt to the studio. */

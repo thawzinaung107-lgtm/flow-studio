@@ -4,6 +4,7 @@ import { useServerFn } from "@tanstack/react-start";
 import { Copy, FlaskConical, Info } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
+import { GuestState } from "@/components/guest-state";
 import { ProofDialog } from "@/components/proof-dialog";
 import { LoadingRows, PageHeader, RouteError, StatusPill, timeAgo } from "@/components/states";
 import { Button } from "@/components/ui/button";
@@ -28,6 +29,8 @@ export const Route = createFileRoute("/credits")({
     ],
   }),
   loader: ({ context }) => context.queryClient.ensureQueryData(catalogQuery),
+  pendingMs: 0,
+  pendingComponent: () => <LoadingRows label="Loading credits and plans" />,
   errorComponent: RouteError,
   notFoundComponent: () => <p className="text-sm text-muted-foreground">Not found.</p>,
   component: Credits,
@@ -50,8 +53,9 @@ async function copy(text: string, what: string) {
 }
 
 function Credits() {
-  const { data: catalog } = useSuspenseQuery(catalogQuery);
-  const { user } = useAuth();
+  const initialData = Route.useLoaderData();
+  const { data: catalog } = useSuspenseQuery({ ...catalogQuery, initialData });
+  const { user, ready } = useAuth();
   const queryClient = useQueryClient();
   const billing = useQuery({ ...billingQuery, enabled: !!user });
   const createOrder = useServerFn(createOrderFn);
@@ -90,6 +94,8 @@ function Credits() {
   return (
     <div>
       <PageHeader title="Credits" lead="Plans, packs and every credit movement." />
+
+      {!ready ? <LoadingRows label="Checking your session" rows={1} /> : !user ? <GuestState section="credits" /> : null}
 
       {test ? (
         <p className="mb-6 flex gap-2.5 rounded-xl border border-warning/30 bg-warning/10 p-3.5 text-sm text-warning">

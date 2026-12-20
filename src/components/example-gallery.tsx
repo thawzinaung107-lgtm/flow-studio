@@ -1,4 +1,5 @@
 import { Clapperboard, CornerLeftUp, Image as ImageIcon } from "lucide-react";
+import { PreviewImage } from "@/components/preview-image";
 import { EXAMPLES, type Example } from "@/lib/examples";
 
 // Keep the wide shots together in the first desktop row. Only the preview is cropped.
@@ -10,7 +11,7 @@ const grid = "grid gap-4 sm:grid-cols-2 lg:grid-cols-3";
 
 export function StudioLoading() {
   return (
-    <div role="status" className="mx-auto w-full max-w-6xl overflow-hidden px-3 pt-4 sm:px-5">
+    <div role="status" data-skeleton="studio" className="mx-auto w-full max-w-6xl overflow-hidden px-3 pt-4 sm:px-5">
       <span className="sr-only">Loading Scene Flow studio</span>
       <div aria-hidden className="motion-safe:animate-pulse">
         <div className="mb-5 h-36 rounded-2xl bg-card sm:h-40" />
@@ -52,14 +53,13 @@ export function ExampleGallery({ onUse }: { onUse: (example: Example) => void })
               <span className={`relative block w-full shrink-0 overflow-hidden bg-secondary sm:max-lg:aspect-[4/3] ${
                 example.ratio === "16:9" ? "aspect-video" : "aspect-square lg:aspect-[4/5]"
               }`}>
-                <img
+                <PreviewImage
                   src={example.image}
                   alt=""
                   style={{ objectPosition: example.previewPosition }}
                   width={example.width}
                   height={example.height}
                   loading="lazy"
-                  decoding="async"
                   className="absolute inset-0 size-full object-cover motion-safe:transition-transform motion-safe:duration-500 motion-safe:group-hover:scale-[1.03]"
                 />
                 <span className="absolute inset-x-2.5 top-2.5 flex flex-wrap gap-1.5">

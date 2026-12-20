@@ -12,6 +12,20 @@ describe("Studio examples", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 
+  it("keeps each image placeholder until its own load or failure event", () => {
+    const { container } = render(<ExampleGallery onUse={vi.fn()} />);
+    const images = container.querySelectorAll("img");
+    const pending = () => container.querySelectorAll('[data-skeleton="image"]').length;
+    expect(pending()).toBe(EXAMPLES.length);
+    fireEvent.load(images[0]!);
+    expect(pending()).toBe(EXAMPLES.length - 1);
+    fireEvent.error(images[1]!);
+    expect(screen.getByText("Preview unavailable")).toBeInTheDocument();
+    expect(pending()).toBe(EXAMPLES.length - 2);
+    images.forEach((image, i) => { if (i > 1) fireEvent.load(image); });
+    expect(pending()).toBe(0);
+  });
+
   it("keeps all prompts and their original generation settings after reordering previews", () => {
     const onUse = vi.fn();
     render(<ExampleGallery onUse={onUse} />);
