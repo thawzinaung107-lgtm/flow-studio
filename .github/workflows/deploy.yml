@@ -23,7 +23,7 @@ jobs:
         run: |
           rm -rf deploy-bundle && mkdir deploy-bundle
           cp -r .output deploy-bundle/
-          cp deploy/app.js deploy/package.json deploy/run-server.sh deploy/ensure-running.sh deploy/worker-tick.sh deploy-bundle/
+          cp deploy/app.js deploy/package.json deploy/run-server.sh deploy/ensure-running.sh deploy/worker-tick.sh deploy/db-backup.py deploy-bundle/
           tar -czf bundle.tar.gz -C deploy-bundle .
       - name: Deploy to cPanel via SSH
         env:
