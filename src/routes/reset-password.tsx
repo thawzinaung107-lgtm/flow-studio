@@ -10,12 +10,11 @@ import { supabase } from "@/integrations/supabase/client";
 export const Route = createFileRoute("/reset-password")({
   head: () => ({
     meta: [
-      { title: "Choose a new password · Flow Studio" },
-      { name: "description", content: "Set a new password for your Flow Studio account." },
-      { property: "og:title", content: "Choose a new password · Flow Studio" },
-      { property: "og:description", content: "Set a new password for your Flow Studio account." },
+      { title: "Choose a new password · Scene Flow" },
+      { name: "description", content: "Set a new password for your Scene Flow account." },
+      { property: "og:title", content: "Choose a new password · Scene Flow" },
+      { property: "og:description", content: "Set a new password for your Scene Flow account." },
       { property: "og:type", content: "website" },
-      { name: "twitter:card", content: "summary" },
       { name: "robots", content: "noindex" },
     ],
   }),
@@ -66,7 +65,7 @@ function ResetPassword() {
 
   return (
     <div className="mx-auto w-full max-w-sm py-6 sm:py-14">
-      <FlowMark className="mb-5 size-10" />
+      <FlowMark className="-ml-3 mb-2 size-16" />
       <h1 className="text-2xl font-semibold tracking-tight">Choose a new password</h1>
       {state === "checking" ? (
         <p role="status" className="mt-4 text-sm text-muted-foreground">Checking your reset link…</p>

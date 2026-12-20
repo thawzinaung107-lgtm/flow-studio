@@ -10,7 +10,7 @@ import { jobsQuery } from "@/lib/queries";
 import { cancelJobFn } from "@/lib/studio.functions";
 
 export const Route = createFileRoute("/_authenticated/queue")({
-  head: () => ({ meta: [{ title: "Queue · Flow Studio" }, { name: "description", content: "Status and history of your generation jobs." }, { name: "robots", content: "noindex" }] }),
+  head: () => ({ meta: [{ title: "Queue · Scene Flow" }, { name: "description", content: "Status and history of your generation jobs." }, { name: "robots", content: "noindex" }] }),
   errorComponent: RouteError,
   component: Queue,
 });
@@ -45,7 +45,7 @@ function Queue() {
       <PageHeader title="Queue" lead={jobs.data ? `${active} in progress · ${list.length} shown` : "Your jobs and their history"} />
       {active > 0 ? (
         <p role="note" className="mb-3 rounded-lg border border-border bg-card px-3 py-2 text-xs leading-relaxed text-muted-foreground">
-          TopAPI images and clips move forward while Flow Studio is open and you're signed in. If you close it, they pause safely and pick up
+          TopAPI images and clips move forward while Scene Flow is open and you're signed in. If you close it, they pause safely and pick up
           when you come back — nothing is sent or charged twice. Flow2API clips are run by the operator's background worker.
         </p>
       ) : null}

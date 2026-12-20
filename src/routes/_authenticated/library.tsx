@@ -13,7 +13,7 @@ import { stashPrompt } from "@/lib/draft";
 import { libraryQuery } from "@/lib/queries";
 
 export const Route = createFileRoute("/_authenticated/library")({
-  head: () => ({ meta: [{ title: "Library · Flow Studio" }, { name: "description", content: "Your private generated images and videos." }, { name: "robots", content: "noindex" }] }),
+  head: () => ({ meta: [{ title: "Library · Scene Flow" }, { name: "description", content: "Your private generated images and videos." }, { name: "robots", content: "noindex" }] }),
   errorComponent: RouteError,
   component: Library,
 });

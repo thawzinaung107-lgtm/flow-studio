@@ -20,12 +20,11 @@ import { cancelOrderFn, createOrderFn, getMyProofLink, getOrderInstructions, sub
 export const Route = createFileRoute("/credits")({
   head: () => ({
     meta: [
-      { title: "Credits and plans · Flow Studio" },
-      { name: "description", content: "Flow Studio credit packs and 30-day plans in MMK, paid by KBZPay or WavePay transfer and checked by an operator. Nothing renews automatically." },
-      { property: "og:title", content: "Credits and plans · Flow Studio" },
+      { title: "Credits and plans · Scene Flow" },
+      { name: "description", content: "Scene Flow credit packs and 30-day plans in MMK, paid by KBZPay or WavePay transfer and checked by an operator. Nothing renews automatically." },
+      { property: "og:title", content: "Credits and plans · Scene Flow" },
       { property: "og:description", content: "Credit packs and 30-day plans in MMK, paid by KBZPay or WavePay transfer. Nothing renews automatically." },
       { property: "og:type", content: "website" },
-      { name: "twitter:card", content: "summary" },
     ],
   }),
   loader: ({ context }) => context.queryClient.ensureQueryData(catalogQuery),

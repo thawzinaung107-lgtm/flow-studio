@@ -19,12 +19,11 @@ import { deletePrompt, savePrompt } from "@/lib/studio.functions";
 export const Route = createFileRoute("/prompts")({
   head: () => ({
     meta: [
-      { title: "Prompts · Flow Studio" },
+      { title: "Prompts · Scene Flow" },
       { name: "description", content: "Save prompts you like and reuse them in the studio. Includes example prompts to start from." },
-      { property: "og:title", content: "Prompts · Flow Studio" },
+      { property: "og:title", content: "Prompts · Scene Flow" },
       { property: "og:description", content: "Save prompts you like and reuse them in the studio." },
       { property: "og:type", content: "website" },
-      { name: "twitter:card", content: "summary" },
     ],
   }),
   errorComponent: RouteError,

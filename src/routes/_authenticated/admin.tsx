@@ -41,12 +41,11 @@ export const Route = createFileRoute("/_authenticated/admin")({
   // /admin?tab=api-keys opens a tab directly. Only the tab name is ever in the address.
   validateSearch: z.object({ tab: z.string().optional() }),
   head: () => ({ meta: [
-    { title: "Operations · Flow Studio" },
+    { title: "Operations · Scene Flow" },
     { name: "description", content: "Operator dashboard for payments, generation settings and API key status." },
-    { property: "og:title", content: "Operations · Flow Studio" },
+    { property: "og:title", content: "Operations · Scene Flow" },
     { property: "og:description", content: "Operator dashboard for payments, generation settings and API key status." },
     { property: "og:type", content: "website" },
-    { name: "twitter:card", content: "summary" },
     { name: "robots", content: "noindex" },
   ] }),
   loader: ({ context }) => context.queryClient.ensureQueryData(dashboardQuery),

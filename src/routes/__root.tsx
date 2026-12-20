@@ -17,6 +17,9 @@ import { Toaster } from "@/components/ui/sonner";
 import { AuthContext, type AuthState } from "@/hooks/use-auth";
 import { supabase } from "@/integrations/supabase/client";
 
+const shareImage = "https://flow.aitoolsbydavid.xyz/brand/og-image-1200x630.jpg";
+const shareImageAlt = "Scene Flow video studio showing a city street at night";
+
 function NotFoundComponent() {
   return (
     <div className="flex min-h-screen items-center justify-center bg-background px-4">
@@ -82,19 +85,30 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
-      { title: "Flow Studio" },
+      { title: "Scene Flow" },
       { name: "description", content: "A creator studio for AI images and video with prompt queues, a private library and clear credit pricing." },
-      { property: "og:title", content: "Flow Studio" },
+      { property: "og:title", content: "Scene Flow" },
       { property: "og:description", content: "A creator studio for AI images and video with prompt queues, a private library and clear credit pricing." },
       { property: "og:type", content: "website" },
+      { property: "og:site_name", content: "Scene Flow" },
+      { property: "og:image", content: shareImage },
+      { property: "og:image:width", content: "1200" },
+      { property: "og:image:height", content: "630" },
+      { property: "og:image:alt", content: shareImageAlt },
       { name: "twitter:card", content: "summary_large_image" },
+      { name: "twitter:image", content: shareImage },
+      { name: "twitter:image:alt", content: shareImageAlt },
+      { name: "theme-color", content: "#0b0d0e" },
     ],
     links: [
       {
         rel: "stylesheet",
         href: appCss,
       },
-      { rel: "icon", href: "/favicon.svg", type: "image/svg+xml" },
+      { rel: "icon", href: "/favicon.ico", type: "image/x-icon" },
+      { rel: "icon", href: "/favicon-32x32.png", type: "image/png", sizes: "32x32" },
+      { rel: "apple-touch-icon", href: "/apple-touch-icon.png", sizes: "180x180" },
+      { rel: "manifest", href: "/site.webmanifest" },
       { rel: "preconnect", href: "https://fonts.googleapis.com" },
       { rel: "preconnect", href: "https://fonts.gstatic.com", crossOrigin: "anonymous" },
       {

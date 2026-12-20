@@ -79,34 +79,34 @@
   --font-mono: "Geist Mono", ui-monospace, monospace;
 }
 
-/* Flow Studio is a single dark "ink" theme with one lime accent. */
+/* Scene Flow is a single dark "ink" theme with one lime accent. */
 :root,
 .dark {
   color-scheme: dark;
   --radius: 0.75rem;
-  --background: oklch(0.155 0.012 255);
+  --background: oklch(0.157 0.004 229);
   --foreground: oklch(0.955 0.008 110);
-  --card: oklch(0.195 0.013 255);
+  --card: oklch(0.195 0.006 220);
   --card-foreground: var(--foreground);
-  --surface: oklch(0.235 0.014 255);
-  --popover: oklch(0.215 0.014 255);
+  --surface: oklch(0.235 0.006 220);
+  --popover: oklch(0.215 0.006 220);
   --popover-foreground: var(--foreground);
-  --primary: oklch(0.905 0.215 128);
-  --primary-foreground: oklch(0.19 0.03 130);
-  --secondary: oklch(0.255 0.014 255);
+  --primary: oklch(0.922 0.230 124.3);
+  --primary-foreground: var(--background);
+  --secondary: oklch(0.255 0.006 220);
   --secondary-foreground: var(--foreground);
-  --muted: oklch(0.235 0.014 255);
+  --muted: oklch(0.235 0.006 220);
   --muted-foreground: oklch(0.72 0.015 250);
   --accent: oklch(0.29 0.03 135);
   --accent-foreground: oklch(0.96 0.06 125);
   --destructive: oklch(0.7 0.19 22);
   --destructive-foreground: oklch(0.16 0.012 255);
-  --success: oklch(0.905 0.215 128);
+  --success: var(--primary);
   --warning: oklch(0.84 0.15 80);
   --border: oklch(1 0 0 / 9%);
   --input: oklch(1 0 0 / 13%);
-  --ring: oklch(0.905 0.215 128 / 70%);
-  --chart-1: oklch(0.905 0.215 128);
+  --ring: oklch(0.922 0.230 124.3 / 70%);
+  --chart-1: var(--primary);
   --chart-2: oklch(0.75 0.12 200);
   --chart-3: oklch(0.84 0.15 80);
   --chart-4: oklch(0.7 0.19 22);
@@ -119,7 +119,7 @@
   --sidebar-accent-foreground: var(--accent-foreground);
   --sidebar-border: var(--border);
   --sidebar-ring: var(--ring);
-  --shadow-glow: 0 0 0 1px oklch(0.905 0.215 128 / 35%), 0 12px 40px -12px oklch(0.905 0.215 128 / 35%);
+  --shadow-glow: 0 0 0 1px oklch(0.922 0.230 124.3 / 35%), 0 12px 40px -12px oklch(0.922 0.230 124.3 / 35%);
 }
 
 @layer base {
@@ -132,6 +132,23 @@
     color: var(--color-foreground);
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
+  }
+}
+
+@layer components {
+  .studio-hero {
+    background: linear-gradient(90deg, var(--background), oklch(0.157 0.004 229 / 40%)),
+      url("/brand/hero.webp") center / cover;
+  }
+
+  @media (min-width: 48rem) {
+    .studio-hero::before {
+      content: "";
+      position: absolute;
+      inset: 0 0 0 46%;
+      background: url("/brand/storyboard.webp") center / cover;
+      mask-image: linear-gradient(90deg, transparent, black 22%);
+    }
   }
 }
 

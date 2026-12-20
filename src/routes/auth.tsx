@@ -12,12 +12,11 @@ import { supabase } from "@/integrations/supabase/client";
 export const Route = createFileRoute("/auth")({
   head: () => ({
     meta: [
-      { title: "Sign in · Flow Studio" },
-      { name: "description", content: "Sign in or create a Flow Studio account to generate, queue prompts and keep a private library." },
-      { property: "og:title", content: "Sign in · Flow Studio" },
-      { property: "og:description", content: "Sign in or create a Flow Studio account to generate, queue prompts and keep a private library." },
+      { title: "Sign in · Scene Flow" },
+      { name: "description", content: "Sign in or create a Scene Flow account to generate, queue prompts and keep a private library." },
+      { property: "og:title", content: "Sign in · Scene Flow" },
+      { property: "og:description", content: "Sign in or create a Scene Flow account to generate, queue prompts and keep a private library." },
       { property: "og:type", content: "website" },
-      { name: "twitter:card", content: "summary" },
       { name: "robots", content: "noindex" },
     ],
   }),
@@ -84,7 +83,7 @@ function AuthPage() {
 
   return (
     <div className="mx-auto w-full max-w-sm py-6 sm:py-14">
-      <FlowMark className="mb-5 size-10" />
+      <FlowMark className="-ml-3 mb-2 size-16" />
       <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
       <p className="mt-1 text-sm text-muted-foreground">
         {mode === "forgot" ? "We'll email you a link to choose a new one." : "Generating, queues and your private library need an account."}

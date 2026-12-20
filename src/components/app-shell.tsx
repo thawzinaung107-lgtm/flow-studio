@@ -2,7 +2,6 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { Coins, Images, ListChecks, LogOut, NotebookPen, ShieldCheck, Sparkles, UserRound } from "lucide-react";
 import type { ReactNode } from "react";
-import { FlowMark } from "@/components/flow-mark";
 import { JobProgress } from "@/components/job-progress";
 import { Button } from "@/components/ui/button";
 import {
@@ -46,9 +45,8 @@ export function AppShell({ children }: { children: ReactNode }) {
       </a>
       <header className="sticky top-0 z-40 border-b border-border bg-background/85 backdrop-blur-md">
         <div className="mx-auto flex h-14 w-full max-w-6xl items-center gap-3 px-3 sm:px-5">
-          <Link to="/" className="focus-ring flex shrink-0 items-center gap-2 rounded-md">
-            <FlowMark className="size-7" />
-            <span className="text-[15px] font-semibold tracking-tight">Flow Studio</span>
+          <Link to="/" className="focus-ring shrink-0 rounded-md">
+            <img src="/brand/logo.webp" width={492} height={118} alt="Scene Flow" className="h-7 w-auto sm:h-8" />
           </Link>
           <nav aria-label="Main" className="ml-4 hidden items-center gap-1 md:flex">
             {NAV.map((item) => (

@@ -14,7 +14,7 @@ export function progressInterval(data: { waiting: number; nextInMs: number | nul
 }
 
 /**
- * While a signed-in person has Flow Studio open, this asks the server to move their own TopAPI
+ * While a signed-in person has Scene Flow open, this asks the server to move their own TopAPI
  * jobs one step. It renders nothing, stops as soon as nothing is in progress, pauses while the
  * tab is in the background, and starts again when a new job is submitted (the "jobs" refresh).
  * It sends no job ids: the server decides what is due, and for whom.

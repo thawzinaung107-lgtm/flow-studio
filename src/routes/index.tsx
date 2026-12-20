@@ -11,12 +11,11 @@ import { catalogQuery } from "@/lib/queries";
 export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
-      { title: "Flow Studio · AI image and video studio" },
+      { title: "Scene Flow · AI image and video studio" },
       { name: "description", content: "Write a prompt, pick a model, see the credit cost up front and queue images or video. Works with Burmese prompts." },
-      { property: "og:title", content: "Flow Studio · AI image and video studio" },
+      { property: "og:title", content: "Scene Flow · AI image and video studio" },
       { property: "og:description", content: "Write a prompt, pick a model, see the credit cost up front and queue images or video." },
       { property: "og:type", content: "website" },
-      { name: "twitter:card", content: "summary_large_image" },
     ],
   }),
   loader: ({ context }) => context.queryClient.ensureQueryData(catalogQuery),
@@ -43,9 +42,13 @@ function Studio() {
 
   return (
     <div>
-      <header className="mb-5">
-        <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">Studio</h1>
-        <p className="mt-1 text-sm text-muted-foreground">Start from an example or write your own prompt in the composer below.</p>
+      <header className="studio-hero relative mb-6 overflow-hidden rounded-2xl border border-border px-5 py-6 sm:p-8 lg:p-10">
+        <div className="relative md:w-1/2">
+          <h1 className="text-2xl font-semibold leading-tight tracking-tight sm:text-3xl lg:text-4xl">
+            Turn ideas into <span className="block text-primary">images and video</span>
+          </h1>
+          <p className="mt-3 text-sm text-foreground/80">Write a prompt below or choose an example to get started.</p>
+        </div>
       </header>
       <ExampleGallery
         onUse={(example) => {
