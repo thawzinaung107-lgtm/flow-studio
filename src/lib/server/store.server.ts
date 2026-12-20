@@ -5,6 +5,7 @@ import { flowMediaHosts, flowSandboxEnv, flowTimeoutMs, topApiMediaHosts } from 
 import { createFlowClient } from "./flow2api.server";
 import { dispatchLinks, purgeAbandonedInputs } from "./inputs.server";
 import { decodeBase64, downloadMedia, extensionFor, validateBytes, type MediaBytes, type MediaKind } from "./media.server";
+import { uploadMedia } from "./media-store.server";
 import { currentTopApiKey } from "./provider-keys.server";
 import { createTopApi } from "./topapi.server";
 import {
@@ -196,8 +197,8 @@ export async function recordSandboxHealth(
 async function upload(job: JobRow, media: MediaBytes): Promise<SaveResult> {
   if (!media.ok) return media;
   const path = `${job.user_id}/${job.id}.${extensionFor(media.mime)}`;
-  const { error } = await supabaseAdmin.storage.from("media").upload(path, media.bytes, { contentType: media.mime, upsert: true });
-  if (error) return { ok: false, code: "media_store_failed", message: "The result could not be saved to private storage", transient: true };
+  const saved = await uploadMedia(path, media.bytes, media.mime);
+  if (!saved) return { ok: false, code: "media_store_failed", message: "The result could not be saved to private storage", transient: true };
   return { ok: true, path, mime: media.mime, bytes: media.bytes.byteLength };
 }
 

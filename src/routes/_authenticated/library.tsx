@@ -7,8 +7,8 @@ import { EmptyState, LoadingRows, PageHeader, RouteError, timeAgo } from "@/comp
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useAuth } from "@/hooks/use-auth";
-import { supabase } from "@/integrations/supabase/client";
-import { formatBytes, providerTestsRoot, testFiles, testRuns, type ProviderTestItem } from "@/lib/provider-tests";
+import { formatBytes, type ProviderTestItem } from "@/lib/provider-tests";
+import { mediaDownloadFn, mediaLinksFn, providerTestsFn } from "@/lib/studio.functions";
 import { stashPrompt } from "@/lib/draft";
 import { libraryQuery } from "@/lib/queries";
 
@@ -18,23 +18,10 @@ export const Route = createFileRoute("/_authenticated/library")({
   component: Library,
 });
 
-/**
- * Files from provider tests, read from the signed-in person's own private folder only. Storage
- * rules decide what comes back, so another person's folder can never be listed from here.
- */
-async function loadProviderTests(userId: string): Promise<ProviderTestItem[]> {
-  const root = providerTestsRoot(userId);
-  if (!root) return [];
-  const bucket = supabase.storage.from("media");
-  const top = await bucket.list(root, { limit: 100 });
-  if (top.error) throw top.error;
-  const found: ProviderTestItem[] = [];
-  for (const run of testRuns(top.data)) {
-    const files = await bucket.list(`${root}/${run}`, { limit: 50, sortBy: { column: "name", order: "asc" } });
-    if (files.error) throw files.error;
-    found.push(...testFiles(root, run, files.data));
-  }
-  return found;
+/** Files from provider tests in the signed-in person's own private folder; the server checks ownership. */
+async function loadProviderTests(): Promise<ProviderTestItem[]> {
+  const { items } = await providerTestsFn();
+  return items;
 }
 
 function Library() {
@@ -43,7 +30,7 @@ function Library() {
   const tests = useQuery({
     queryKey: ["library", "provider-tests", user?.id ?? ""],
     enabled: !!user,
-    queryFn: () => loadProviderTests(user?.id ?? ""),
+    queryFn: () => loadProviderTests(),
   });
   const testItems = tests.data ?? [];
   const [openTestPath, setOpenTestPath] = useState<string | null>(null);
@@ -55,9 +42,8 @@ function Library() {
     enabled: paths.length > 0,
     staleTime: 20 * 60_000,
     queryFn: async () => {
-      const { data, error } = await supabase.storage.from("media").createSignedUrls(paths, 3600);
-      if (error) throw error;
-      return Object.fromEntries(data.flatMap((d) => (d.path && d.signedUrl ? [[d.path, d.signedUrl]] : [])));
+      const { links } = await mediaLinksFn({ data: { paths } });
+      return links;
     },
   });
   const [openId, setOpenId] = useState<string | null>(null);
@@ -65,11 +51,10 @@ function Library() {
   const urlFor = (path: string | null) => (path ? (links.data?.[path] as string | undefined) : undefined);
 
   async function download(path: string) {
-    const name = path.split("/").pop() ?? "flow-studio";
-    const { data, error } = await supabase.storage.from("media").createSignedUrl(path, 120, { download: `flow-studio-${name}` });
-    if (error || !data) return toast.error("The download link couldn't be created. Try again.");
+    const { url } = await mediaDownloadFn({ data: { path } });
+    if (!url) return toast.error("The download link couldn't be created. Try again.");
     const a = document.createElement("a");
-    a.href = data.signedUrl;
+    a.href = url;
     a.rel = "noopener";
     document.body.appendChild(a);
     a.click();

@@ -63,3 +63,21 @@ export function flowTimeoutMs(): number {
   const n = Number(env("FLOW2API_TIMEOUT_MS") ?? "");
   return Number.isFinite(n) && n >= 10_000 && n <= 900_000 ? n : 240_000;
 }
+
+export interface R2Env {
+  accountId: string;
+  accessKeyId: string;
+  secretAccessKey: string;
+  bucket: string;
+}
+
+/** Cloudflare R2 media storage; null until all four values are set, so Supabase storage stays the fallback. */
+export function r2Env(): R2Env | null {
+  const accountId = env("R2_ACCOUNT_ID");
+  const accessKeyId = env("R2_ACCESS_KEY_ID");
+  const secretAccessKey = env("R2_SECRET_ACCESS_KEY");
+  const bucket = env("R2_BUCKET");
+  if (!accountId || !accessKeyId || !secretAccessKey || !bucket) return null;
+  if (!/^[a-z0-9]{16,64}$/i.test(accountId) || !/^[a-z0-9][a-z0-9-]{2,62}$/.test(bucket)) return null;
+  return { accountId, accessKeyId, secretAccessKey, bucket };
+}

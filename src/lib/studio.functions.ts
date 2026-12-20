@@ -8,6 +8,7 @@ import { IMAGE_MODES } from "./video-inputs";
 import { PAYMENT_METHOD_KEYS } from "./payments";
 import { cancelOrder, createTransferOrder, orderInstructions, proofLink, submitProof } from "./server/payments.server";
 import { loadCatalog } from "./server/public.server";
+import { listProviderTests, mediaDownloadLink, mediaLinks } from "./server/media-store.server";
 
 const JOB_COLUMNS =
   "id, batch_key, kind, model_label, prompt, aspect_ratio, credits, status, error_code, error_message, result_path, result_mime, result_bytes, created_at, finished_at";
@@ -215,3 +216,19 @@ export const deletePrompt = createServerFn({ method: "POST" })
     if (error) throw new Error("The prompt could not be deleted");
     return { ok: true };
   });
+
+/** Preview links for the caller's own library files (R2 or Supabase storage, decided server-side). */
+export const mediaLinksFn = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((d) => z.object({ paths: z.array(z.string().min(1).max(300)).max(100) }).parse(d))
+  .handler(async ({ data, context }) => ({ links: await mediaLinks(context.userId, data.paths) }));
+
+export const mediaDownloadFn = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((d) => z.object({ path: z.string().min(1).max(300) }).parse(d))
+  .handler(async ({ data, context }) => ({ url: await mediaDownloadLink(context.userId, data.path) }));
+
+/** Provider-test files in the caller's own private folder. */
+export const providerTestsFn = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }) => ({ items: await listProviderTests(context.userId) }));
