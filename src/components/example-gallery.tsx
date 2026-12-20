@@ -55,6 +55,7 @@ export function ExampleGallery({ onUse }: { onUse: (example: Example) => void })
                 <img
                   src={example.image}
                   alt=""
+                  style={{ objectPosition: example.previewPosition }}
                   width={example.width}
                   height={example.height}
                   loading="lazy"

@@ -10,6 +10,8 @@ export interface Example {
   width: number;
   height: number;
   lang?: string;
+  /** Preserve the subject when the gallery crops a thumbnail. */
+  previewPosition?: string;
 }
 
 // Curated, hand-picked examples. They are illustrations of what a prompt can look like,
@@ -29,6 +31,7 @@ export const EXAMPLES: Example[] = [
   },
   {
     id: "fisherman",
+    previewPosition: "center top",
     title: "Golden hour on Inle",
     prompt:
       "Vertical portrait film still of an elderly fisherman balancing on the stern of a narrow wooden boat on Inle Lake at golden hour, cone-shaped net in hand, soft backlight, mist on the water, 85mm lens, shallow depth of field, warm amber and deep green grade, film grain",
@@ -62,6 +65,7 @@ export const EXAMPLES: Example[] = [
   },
   {
     id: "ballroom",
+    previewPosition: "center 35%",
     title: "The drowned ballroom",
     prompt:
       "A flooded abandoned ballroom seen underwater, a crystal chandelier still glowing, a dancer in a flowing red dress suspended mid-turn, shafts of pale light from tall windows, drifting particles, deep teal with one saturated red accent, dreamlike 35mm",
