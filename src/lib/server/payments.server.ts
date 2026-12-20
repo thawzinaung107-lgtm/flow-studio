@@ -1,4 +1,4 @@
-// Manual KBZPay / WavePay transfers. Amounts, modes and credits are decided by database
+// Manual KBZPay / WavePay / AYA Pay transfers. Amounts, modes and credits are decided by database
 // functions; this file only moves the receipt image and never trusts a number from the browser.
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { checkProof, MAX_PROOF_BYTES, PROOF_EXT, referenceOk } from "../payments";

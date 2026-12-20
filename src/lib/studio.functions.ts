@@ -1,7 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
-import { ASPECT_RATIOS, MAX_VOICE_DESCRIPTION, TOPAPI_VOICES, walletAllowance } from "./catalog";
+import { ASPECT_RATIOS, MAX_VOICE_DESCRIPTION, TOPAPI_VOICES, walletAllowance, customerText, customerLedgerNote, customerModelLabel } from "./catalog";
 import { inputLinks, removeInput, uploadInput } from "./server/inputs.server";
 import { cancelJob, submitJobs } from "./server/jobs.server";
 import { IMAGE_MODES } from "./video-inputs";
@@ -11,7 +11,7 @@ import { loadCatalog } from "./server/public.server";
 import { listProviderTests, mediaDownloadLink, mediaLinks } from "./server/media-store.server";
 
 const JOB_COLUMNS =
-  "id, batch_key, kind, model_label, prompt, aspect_ratio, credits, status, error_code, error_message, result_path, result_mime, result_bytes, created_at, finished_at";
+  "id, batch_key, kind, model_key, model_label, prompt, aspect_ratio, credits, status, error_code, error_message, result_path, result_mime, result_bytes, created_at, finished_at";
 
 /** Public: models, current prices and whether generation is switched on. No private data. */
 export const getCatalog = createServerFn({ method: "GET" }).handler(async () => loadCatalog());
@@ -80,12 +80,21 @@ export const removeVideoInputFn = createServerFn({ method: "POST" })
   .inputValidator((d) => z.object({ id: z.string().uuid() }).parse(d))
   .handler(async ({ data, context }) => removeInput(context.userId, data.id));
 
+function customerJob<T extends { model_key: string; model_label: string; kind: string; error_message: string | null }>(job: T) {
+  const { model_key, ...fields } = job;
+  return {
+    ...fields,
+    model_label: customerModelLabel(job.model_label, job.kind === "image" || model_key.startsWith("video.topapi.") ? "topapi" : "flow2api"),
+    error_message: job.error_message ? customerText(job.error_message) : null,
+  };
+}
+
 export const listJobs = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
     const { data, error } = await context.supabase.from("jobs").select(JOB_COLUMNS).order("created_at", { ascending: false }).limit(100);
     if (error) throw new Error("Could not load your jobs");
-    return data;
+    return data.map(customerJob);
   });
 
 export const listLibrary = createServerFn({ method: "GET" })
@@ -99,7 +108,7 @@ export const listLibrary = createServerFn({ method: "GET" })
       .order("created_at", { ascending: false })
       .limit(60);
     if (error) throw new Error("Could not load your library");
-    return data;
+    return data.map(customerJob);
   });
 
 /**
@@ -139,7 +148,9 @@ export const getBilling = createServerFn({ method: "GET" })
     ]);
     if (ledger.error || orders.error || subs.error) throw new Error("Could not load your credits");
     if (wallet.error) throw new Error("Could not load your balance");
-    return { remaining: walletAllowance(wallet.data), balance: wallet.data?.balance ?? 0, testBalance: wallet.data?.test_balance ?? 0, ledger: ledger.data, orders: orders.data, subscriptions: subs.data };
+    return { remaining: walletAllowance(wallet.data), balance: wallet.data?.balance ?? 0, testBalance: wallet.data?.test_balance ?? 0, ledger: ledger.data.map((entry) => ({
+      ...entry, note: entry.kind === "grant" ? customerText(entry.note) : customerLedgerNote(entry.note),
+    })), orders: orders.data, subscriptions: subs.data };
   });
 
 /** The amount and the mode come from the server; the browser only names a plan and a method. */
@@ -234,4 +245,6 @@ export const mediaDownloadFn = createServerFn({ method: "POST" })
 /** Provider-test files in the caller's own private folder. */
 export const providerTestsFn = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
-  .handler(async ({ context }) => ({ items: await listProviderTests(context.userId) }));
+  .handler(async ({ context }) => ({ items: (await listProviderTests(context.userId)).map((item) => ({
+    ...item, name: customerText(item.name), run: customerText(item.run),
+  })) }));

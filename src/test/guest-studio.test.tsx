@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient } from "@tanstack/react-query";
 import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
@@ -8,6 +8,8 @@ import { EMPTY_DRAFT, restoreStudioDraft, saveGuestDraft } from "@/lib/draft";
 const mocks = vi.hoisted(() => ({
   privateQuery: vi.fn(async () => []),
   submit: vi.fn(),
+  order: vi.fn(async () => ({ ok: true, orderId: "test-order" })),
+  billing: vi.fn(async () => ({ balance: 0, testBalance: 0, subscriptions: [], ledger: [], orders: [] })),
   onSignIn: () => {},
 }));
 
@@ -35,18 +37,27 @@ vi.mock("@/lib/studio.functions", async (orig) => ({
   ...(await orig<Record<string, unknown>>()),
   listLibrary: mocks.privateQuery,
   listJobs: mocks.privateQuery,
-  getBilling: mocks.privateQuery,
+  getBilling: mocks.billing,
+  createOrderFn: mocks.order,
+  getOrderInstructions: async () => ({
+    methodLabel: "AYA Pay", mode: "live", planName: "Scene credits", credits: 1000, amountMmk: 20000,
+    recipient: { name: "Test Recipient", number: "09000000001" },
+  }),
   submitJobsFn: mocks.submit,
   advanceMyJobsFn: async () => ({ waiting: 0 }),
   getAccount: async () => ({ balance: 0, isAdmin: false }),
   getCatalog: async () => ({
     models: [
-      { model_key: "image.medium", kind: "image", label: "Medium", provider: "topapi", credits: 1 },
-      { model_key: "video.veo-3.1-lite", kind: "video", label: "Veo Lite", provider: "flow2api", credits: 10 },
-      { model_key: "video.topapi.omni-flash-10s", kind: "video", label: "Omni Flash", provider: "topapi", credits: 30 },
+      { model_key: "image.medium", kind: "image", label: "Medium · TPI", provider: "topapi", credits: 1 },
+      { model_key: "video.veo-3.1-lite", kind: "video", label: "Veo Lite · FPI", provider: "flow2api", credits: 10 },
+      { model_key: "video.topapi.omni-flash-10s", kind: "video", label: "Omni Flash · 10s · TPI", provider: "topapi", credits: 30 },
     ],
     starterEnabled: true, ready: { image: true, flowVideo: false, topapiVideo: true }, maxActiveJobs: 3, maxBatchSize: 4,
-    payments: { mode: "test", methods: [] }, plans: [{ key: "scene-1000", kind: "pack", credits: 1000, price_mmk: 20000, price_mmk_confirmed: true, name: "Scene credits", id: "pack" }],
+    payments: { mode: "live", methods: [
+      { key: "kbzpay", label: "KBZPay", available: true },
+      { key: "wavepay", label: "WavePay", available: true },
+      { key: "ayapay", label: "AYA Pay", available: true },
+    ] }, plans: [{ key: "scene-1000", kind: "pack", credits: 1000, price_mmk: 20000, price_mmk_confirmed: true, name: "Scene credits", id: "pack" }],
   }),
 }));
 
@@ -71,6 +82,7 @@ afterEach(() => {
   localStorage.clear();
   sessionStorage.clear();
   vi.clearAllMocks();
+  vi.unstubAllGlobals();
 });
 
 it.each([
@@ -83,11 +95,15 @@ it.each([
   expect(router.state.location.pathname).toBe(path);
   expect(screen.getAllByRole("link", { name: "Sign in" }).some((link) => link.getAttribute("href") === "/auth")).toBe(true);
   if (path === "/credits") {
+    expect(screen.getByText("Veo Lite · FPI")).toBeInTheDocument();
+    expect(screen.getByText("Omni Flash · 10s · TPI")).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/TopAPI|Flow2API/i);
     expect(screen.getByText("20,000 MMK")).toBeInTheDocument();
     expect(screen.queryByText("30-day subscriptions")).toBeNull();
     expect(screen.getByText(/No expiry/)).toBeInTheDocument();
   }
   expect(mocks.privateQuery).not.toHaveBeenCalled();
+  expect(mocks.billing).not.toHaveBeenCalled();
 });
 
 it("returns from sign-in with the edited example and settings, without submitting", async () => {
@@ -108,7 +124,7 @@ it("returns from sign-in with the edited example and settings, without submittin
   await waitFor(() => expect(screen.getByRole("textbox", { name: "Prompt" })).toHaveValue(edited));
   expect(router.state.location.pathname).toBe("/");
   expect(screen.getByRole("radio", { name: "Advanced" })).toHaveAttribute("aria-checked", "true");
-  expect(screen.getByTestId("settings-summary")).toHaveTextContent("Medium · 9:16");
+  expect(screen.getByTestId("settings-summary")).toHaveTextContent("Medium · TPI · 9:16");
   const generate = screen.getByRole("button", { name: "Generate" });
   await waitFor(() => expect(generate).toBeEnabled());
   fireEvent.click(generate);
@@ -129,6 +145,23 @@ it("restores video settings but never transfers account-specific image IDs", () 
 it("defaults video examples to a ready provider and shows its actual rate", async () => {
   visit("/");
   fireEvent.click(await screen.findByRole("button", { name: /Use example prompt: Bagan/ }));
-  expect(screen.getByTestId("settings-summary")).toHaveTextContent("Omni Flash");
+  expect(screen.getByTestId("settings-summary")).toHaveTextContent("Omni Flash · TPI · 10s");
   expect(screen.getByText("1 × 30 = 30 credits")).toBeInTheDocument();
+});
+
+it("offers three payment methods and opens the AYA Pay instructions only after ordering", async () => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  visit("/credits");
+  await screen.findByRole("heading", { name: "Sign in to see your credits" });
+  await act(async () => mocks.onSignIn());
+  fireEvent.click(await screen.findByRole("button", { name: "Buy by transfer" }));
+  expect(screen.getByRole("radio", { name: "KBZPay" })).toBeEnabled();
+  expect(screen.getByRole("radio", { name: "WavePay" })).toBeEnabled();
+  fireEvent.click(screen.getByRole("radio", { name: "AYA Pay" }));
+  expect(screen.queryByText("Test Recipient")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+  expect(await screen.findByText("Send to this AYA Pay account")).toBeInTheDocument();
+  expect(mocks.order).toHaveBeenCalledWith({ data: { planId: "pack", method: "ayapay" } });
+  expect(screen.getByText("Test Recipient")).toBeInTheDocument();
+  expect(screen.getByTestId("order-amount")).toHaveTextContent("20,000 MMK");
 });

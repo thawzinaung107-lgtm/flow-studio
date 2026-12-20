@@ -45,8 +45,8 @@ function Queue() {
       <PageHeader title="Queue" lead={jobs.data ? `${active} in progress · ${list.length} shown` : "Your jobs and their history"} />
       {active > 0 ? (
         <p role="note" className="mb-3 rounded-lg border border-border bg-card px-3 py-2 text-xs leading-relaxed text-muted-foreground">
-          TopAPI images and clips move forward while Scene Flow is open and you're signed in. If you close it, they pause safely and pick up
-          when you come back — nothing is sent or charged twice. Flow2API clips are run by the operator's background worker.
+          TPI images and clips move forward while Scene Flow is open and you're signed in. If you close it, they pause safely and pick up
+          when you come back — nothing is sent or charged twice. FPI clips are run by the operator's background worker.
         </p>
       ) : null}
       {jobs.isPending ? (

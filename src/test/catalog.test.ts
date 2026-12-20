@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { outputCost, walletAllowance, STARTER, modelReady, promptLength, providerConnected, quote, readiness, splitBatchPrompts, type ModelOption } from "@/lib/catalog";
+import { customerModelLabel, customerText, customerLedgerNote, outputCost, walletAllowance, STARTER, modelReady, promptLength, providerConnected, quote, readiness, splitBatchPrompts, type ModelOption } from "@/lib/catalog";
 
 const model: ModelOption = { model_key: "image.grok.medium", kind: "image", provider: "topapi", label: "Grok", blurb: "", credits: 6 };
 
@@ -61,4 +61,13 @@ describe("provider readiness", () => {
     expect(providerConnected(image, { topapiKey: false, flowSandbox: true })).toBe(false);
     expect(providerConnected({ kind: "image", provider: "flow2api" }, { topapiKey: true, flowSandbox: true })).toBe(false);
   });
+});
+
+it("shows routing codes after model names and masks historical messages", () => {
+  expect(customerModelLabel("ChatGPT Image · Medium", "topapi")).toBe("ChatGPT Image · Medium · TPI");
+  expect(customerModelLabel("TopAPI · Omni Flash · 10s", "topapi")).toBe("Omni Flash · 10s · TPI");
+  expect(customerModelLabel("Flow2API · Veo 3.1 · Lite", "flow2api")).toBe("Veo 3.1 · Lite · FPI");
+  expect(customerLedgerNote("Free video used for Flow2API · Omni 1.2 · Flash")).toBe("Free video used for Omni 1.2 · Flash · FPI");
+  expect(customerLedgerNote("Reserved for Grok Image · Plus")).toBe("Reserved for Grok Image · Plus · TPI");
+  expect(customerText("TopAPI error, flow2api unavailable")).toBe("TPI error, FPI unavailable");
 });

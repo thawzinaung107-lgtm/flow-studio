@@ -22,7 +22,7 @@ function Help() {
       </section>
       <section>
         <h2>My job hasn’t finished. Should I submit it again?</h2>
-        <p>Check <Link to="/queue">Queue</Link> first. Keep Scene Flow open and stay signed in so TopAPI jobs can progress. If you see “Held for review”, an operator needs to check the outcome. Credits remain reserved during review. Submitting again creates a separate job.</p>
+        <p>Check <Link to="/queue">Queue</Link> first. Keep Scene Flow open and stay signed in so TPI jobs can progress. If you see “Held for review”, an operator needs to check the outcome. Credits remain reserved during review. Submitting again creates a separate job.</p>
       </section>
       <section>
         <h2>Where are my credits?</h2>

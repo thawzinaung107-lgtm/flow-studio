@@ -40,5 +40,19 @@ begin
   assert (select balance=1000 and test_balance=1000 from public.wallets where user_id=u);
   assert not exists (select from public.subscriptions where user_id=u);
 
+  -- Each method has its own reference namespace. AYA Pay follows the same approval guard.
+  assert (public.create_transfer_order(u,'buyer@example.org',p,'ayapay'))->>'code'='method_unavailable';
+  assert (public.save_payment_method(a,'ayapay','Test fixture','09 000 000 001',true))->>'ok'='true';
+  r := public.create_transfer_order(u,'buyer@example.org',p,'ayapay');
+  o := (r->>'order_id')::uuid;
+  assert (select method='ayapay' and mode='live' and amount_mmk=20000 and credits=1000 from public.payment_orders where id=o);
+  assert (public.review_payment_order(o,a,true,''))->>'code'='proof_required';
+  assert (public.submit_payment_proof(u,o,ref,u::text||'/aya.png','image/png',100,true))->>'code'='synthetic_not_allowed';
+  assert (public.submit_payment_proof(u,o,ref,u::text||'/aya.png','image/png',100,false))->>'ok'='true';
+  assert (public.review_payment_order(o,a,true,''))->>'ok'='true';
+  assert (public.review_payment_order(o,a,true,''))->>'code'='not_pending';
+  assert (select balance=2000 and test_balance=1000 from public.wallets where user_id=u);
+  r := public.create_transfer_order(u,'buyer@example.org',p,'ayapay');
+  assert (public.submit_payment_proof(u,(r->>'order_id')::uuid,ref,u::text||'/duplicate.png','image/png',100,false))->>'code'='duplicate_reference';
 end $$;
 rollback;

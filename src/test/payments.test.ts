@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkProof, formatMmk, MAX_PROOF_BYTES, normalizeReference, referenceOk, sniffImageType } from "@/lib/payments";
+import { METHOD_LABEL, isPaymentMethod, checkProof, formatMmk, MAX_PROOF_BYTES, normalizeReference, referenceOk, sniffImageType } from "@/lib/payments";
 import { sampleReceiptBytes } from "@/lib/sample-receipt";
 
 const jpeg = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0, 0x10, 0x4a, 0x46, 0x49, 0x46, 0, 1, 1, 0, 0, 1]);
@@ -51,4 +51,9 @@ describe("receipt images", () => {
     expect(checkProof(jpeg, "live", sample)).toEqual({ ok: true, mime: "image/jpeg", synthetic: false });
     expect(checkProof(sample, "live", sample)).toEqual({ ok: false, code: "sample_not_allowed" });
   });
+});
+
+it("accepts all three transfer methods and rejects unknown keys", () => {
+  expect(["kbzpay", "wavepay", "ayapay", "cash"].filter(isPaymentMethod).map(key => METHOD_LABEL[key]))
+    .toEqual(["KBZPay", "WavePay", "AYA Pay"]);
 });

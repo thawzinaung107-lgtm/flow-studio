@@ -1,7 +1,11 @@
 // Client-safe payment rules shared by the pages, the server and the tests.
-export const PAYMENT_METHOD_KEYS = ["kbzpay", "wavepay"] as const;
+export const PAYMENT_METHOD_KEYS = ["kbzpay", "wavepay", "ayapay"] as const;
 export type PaymentMethodKey = (typeof PAYMENT_METHOD_KEYS)[number];
-export const METHOD_LABEL: Record<string, string> = { kbzpay: "KBZPay", wavepay: "WavePay" };
+export const METHOD_LABEL: Record<string, string> = { kbzpay: "KBZPay", wavepay: "WavePay", ayapay: "AYA Pay" };
+
+export function isPaymentMethod(key: string): key is PaymentMethodKey {
+  return PAYMENT_METHOD_KEYS.some((method) => method === key);
+}
 
 export const MAX_PROOF_BYTES = 5 * 1024 * 1024;
 export const PROOF_ACCEPT = "image/jpeg,image/png,image/webp";
@@ -53,8 +57,8 @@ export function checkProof(bytes: Uint8Array, mode: "test" | "live", sample: Uin
 const ORDER_MESSAGES: Record<string, string> = {
   too_many_pending: "You already have 3 orders waiting. Finish or cancel one first.",
   unknown_plan: "That plan is no longer available.",
-  unknown_method: "Pick KBZPay or WavePay.",
-  method_unavailable: "That payment method isn't available right now. Pick the other one.",
+  unknown_method: "Pick KBZPay, WavePay or AYA Pay.",
+  method_unavailable: "That payment method isn't available right now. Pick another method.",
   price_unset: "This plan has no confirmed price yet, so it can't be ordered.",
   not_found: "That order wasn't found.",
   not_pending: "This order is already closed.",

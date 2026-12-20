@@ -16,7 +16,26 @@ export const VIDEO_MODEL_ALLOWLIST = [
 export const MAX_PROMPT_CHARS = 4000;
 
 export type Provider = "topapi" | "flow2api";
-export const PROVIDER_NAME: Record<Provider, string> = { topapi: "TopAPI", flow2api: "Flow2API" };
+const PROVIDER_CODE = { topapi: "TPI", flow2api: "FPI" } as const;
+
+export function customerText(text: string) {
+  return text.replace(/topapi/gi, PROVIDER_CODE.topapi).replace(/flow2api/gi, PROVIDER_CODE.flow2api);
+}
+
+// Jobs and ledger entries keep their original labels, including older provider prefixes.
+// Only the display name changes. Model keys and billing routes stay untouched.
+export function customerModelLabel(label: string, provider?: Provider) {
+  const cleaned = customerText(label);
+  const prefix = /^(TPI|FPI)\s*·\s*/.exec(cleaned);
+  const code = provider ? PROVIDER_CODE[provider] : prefix?.[1] ?? / · (TPI|FPI)$/.exec(cleaned)?.[1] ?? "TPI";
+  return cleaned.slice(prefix?.[0].length ?? 0).replace(/ · (TPI|FPI)$/, "") + " · " + code;
+}
+
+export function customerLedgerNote(note: string) {
+  const split = note.indexOf(" for ");
+  if (split < 0) return customerText(note);
+  return customerText(note.slice(0, split + 5)) + customerModelLabel(note.slice(split + 5));
+}
 
 /** TopAPI video (Omni Flash): the only choices the provider documents. Length and sound are fixed. */
 export const TOPAPI_VIDEO_RATIOS = ["16:9", "9:16"] as const;

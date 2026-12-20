@@ -16,7 +16,6 @@ import {
   MAX_PROMPT_CHARS,
   MAX_VOICE_DESCRIPTION,
   modelReady,
-  PROVIDER_NAME,
   promptLength,
   TOPAPI_VIDEO_RATIOS,
   TOPAPI_VOICES,
@@ -218,7 +217,7 @@ export function SettingsPanel({ draft, onChange, models, model, cap, ready, jobs
                     <span className="font-mono tabular-nums text-foreground">{creditLabel(m.credits)}</span>
                     <span className="inline-flex items-center gap-1">
                       <span aria-hidden className={`size-1.5 rounded-full ${on ? "bg-success" : "bg-muted-foreground/50"}`} />
-                      {PROVIDER_NAME[m.provider]} {on ? "ready" : "not ready yet"}
+                      {on ? "Ready" : "Currently unavailable"}
                     </span>
                   </span>
                 </span>
@@ -425,7 +424,7 @@ export function AttachPanel({ supported, switchLabel, onSwitch, mode, onMode, sl
   if (!supported) {
     return (
       <div className="space-y-3 text-sm">
-        <p className="text-muted-foreground">Image inputs (start frame, start and end frame, reference images) work with TopAPI · Omni Flash video only. The model you have selected takes text and nothing else, so no image would be sent.</p>
+        <p className="text-muted-foreground">Image inputs (start frame, start and end frame, reference images) work with Omni Flash · TPI only. The model you have selected takes text and nothing else, so no image would be sent.</p>
         {switchLabel ? <Button size="sm" onClick={onSwitch}>Use {switchLabel}</Button> : <p className="text-muted-foreground">That model isn't available right now.</p>}
       </div>
     );

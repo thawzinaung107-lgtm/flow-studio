@@ -32,7 +32,7 @@ import {
   updatePlanFn,
   updateSettingsFn,
 } from "@/lib/admin.functions";
-import { formatMmk, METHOD_LABEL, type PaymentMethodKey } from "@/lib/payments";
+import { formatMmk, isPaymentMethod, METHOD_LABEL, type PaymentMethodKey } from "@/lib/payments";
 import { dashboardQuery } from "@/lib/queries";
 
 const TABS = ["orders", "jobs", "sandboxes", "payments", "pricing", "api-keys", "settings"];
@@ -64,7 +64,7 @@ const REVIEW_ERRORS: Record<string, string> = {
   legacy_order: "This older order can only be rejected.",
 };
 const BLOCKERS: Record<string, string> = {
-  no_method: "Add a recipient name and number to KBZPay or WavePay and switch it on.",
+  no_method: "Add a recipient name and number to KBZPay, WavePay or AYA Pay and switch it on.",
   no_plan: "Make at least one plan available.",
   unconfirmed_price: "Set and confirm the MMK price of every available plan.",
 };
@@ -397,7 +397,7 @@ function Admin() {
             <ul className="divide-y divide-border">
               {data.paymentMethods.map((m) => (
                 <MethodRow key={m.key} label={m.label} name={m.account_name} number={m.account_number} enabled={m.enabled} busy={payMethod.isPending}
-                  onSave={(accountName, accountNumber, enabled) => { if (m.key === "kbzpay" || m.key === "wavepay") payMethod.mutate({ key: m.key, accountName, accountNumber, enabled }); }} />
+                  onSave={(accountName, accountNumber, enabled) => { if (isPaymentMethod(m.key)) payMethod.mutate({ key: m.key, accountName, accountNumber, enabled }); }} />
               ))}
             </ul>
           </Card>

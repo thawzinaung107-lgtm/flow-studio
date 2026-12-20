@@ -29,7 +29,6 @@ import {
   MAX_PROMPT_CHARS,
   MAX_VOICE_DESCRIPTION,
   modelReady,
-  PROVIDER_NAME,
   promptLength,
   splitBatchPrompts,
   submitErrorMessage,
@@ -69,13 +68,9 @@ const MYANMAR = /[\u1000-\u109F\uAA60-\uAA7F\uA9E0-\uA9FF]/;
 const VOICE_NAME: Record<string, string> = { aria: "Aria", helio: "Helio" };
 type PanelName = "settings" | "direction" | "attach";
 
-/** "TopAPI · Omni Flash · 10s" → "Omni Flash", "Flow2API · Veo 3.1 · Fast" → "Veo 3.1 Fast"; the full name is on the model cards. */
 function shortName(model: ModelOption): string {
-  const parts = model.label.split(" · ");
-  if (model.kind !== "video") return model.label;
-  if (parts.length > 1 && parts[0] === PROVIDER_NAME[model.provider]) parts.shift();
-  if (parts.length > 1 && /^\d+s$/.test(parts[parts.length - 1] ?? "")) parts.pop();
-  return parts.join(" ") || model.label;
+  // The duration already appears in the summary. Keep the model code visible.
+  return model.label.replace(/ · \d+s(?= · (TPI|FPI)$)/, "");
 }
 
 /** How far the on-screen keyboard covers the page, so the dock can sit above it. */
@@ -146,7 +141,7 @@ export function Composer({ starterEnabled, draft, onChange, models, ready, maxBa
   const topModel = models.find((m) => isTopapiVideo(m));
   // Readiness belongs to the chosen model's own provider; one video provider never covers for the other.
   const kindReady = model ? modelReady(model, ready) : false;
-  const providerLabel = draft.kind === "image" ? "Image generation" : topVideo ? "TopAPI video" : "Flow2API video";
+  const modelLabel = model ? shortName(model) : "This model";
 
   // ── The prompts exactly as they would be sent. The text the person wrote is never rewritten. ──
   const rawPrompts = draft.batch ? splitBatchPrompts(draft.text) : draft.text.trim() ? [draft.text.trim()] : [];
@@ -423,7 +418,7 @@ export function Composer({ starterEnabled, draft, onChange, models, ready, maxBa
   const notice = blocker
     ? { tone: "text-destructive", text: blocker, alert: true }
     : !kindReady
-      ? { tone: "text-warning", text: `${providerLabel} isn't ready yet. Nothing will be sent or charged${draft.kind === "video" ? ", and a clip is never moved to the other provider" : ""}.`, alert: false }
+      ? { tone: "text-warning", text: `${modelLabel} is unavailable. Choose a ready model to generate.`, alert: false }
       : !user
         ? { tone: "text-muted-foreground", text: starterEnabled ? "Sign in to get 2 free videos and 3 free images on any available model." : "Sign in to generate and save results. Your prompt and settings stay here.", alert: false }
         : account.isError ? { tone: "text-destructive", text: "Could not load your balance. Refresh to try again.", alert: true }
@@ -447,7 +442,7 @@ export function Composer({ starterEnabled, draft, onChange, models, ready, maxBa
           {voiceOpen ? (
             <VoiceTray
               supported={cap.voice}
-              unsupportedText={draft.kind === "image" ? "Voice is for video clips. Images have no sound." : "This provider takes a model and text only, so the speaker can't be chosen here; it decides sound and voice itself. A voice can be picked with TopAPI · Omni Flash."}
+              unsupportedText={draft.kind === "image" ? "Voice is for video clips. Images have no sound." : "This model chooses the voice automatically. To pick a voice, use Omni Flash · TPI."}
               switchLabel={topModel ? topModel.label : null}
               onSwitch={useTopModel}
               draft={draft}
@@ -576,7 +571,7 @@ export function Composer({ starterEnabled, draft, onChange, models, ready, maxBa
               </button>
             </Tip>
             {user ? (
-              <Tip label={kindReady ? "Generate: you confirm the cost first" : `${providerLabel} isn't ready yet`}>
+              <Tip label={kindReady ? "Generate: you confirm the cost first" : `${modelLabel} isn't ready yet`}>
                 <span className="shrink-0">
                   <Button size="icon" aria-label="Generate" className="size-10 rounded-full" disabled={!kindReady || finalPrompts.length === 0 || !!blocker || short || !account.data || account.isError} onClick={() => setConfirmation(quoteKey)}>
                     <ArrowUp className="size-5" />

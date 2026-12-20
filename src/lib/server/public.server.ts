@@ -1,7 +1,7 @@
 import { createClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
-import { readiness, type Connections } from "../catalog";
+import { customerModelLabel, customerText, readiness, type Connections } from "../catalog";
 import { topApiConnected } from "./provider-keys.server";
 import { paymentsPublic } from "./payments.server";
 
@@ -50,6 +50,8 @@ export async function loadCatalog() {
   return {
     models: models.data.map((m) => ({
       ...m,
+      label: customerModelLabel(m.label, m.provider === "flow2api" ? "flow2api" : "topapi"),
+      blurb: customerText(m.blurb),
       kind: m.kind === "video" ? ("video" as const) : ("image" as const),
       provider: m.provider === "flow2api" ? ("flow2api" as const) : ("topapi" as const),
     })),

@@ -14,7 +14,7 @@ import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { useAuth } from "@/hooks/use-auth";
 import { STARTER, STARTER_PACK, creditLabel, modelReady } from "@/lib/catalog";
-import { formatMmk, MAX_PROOF_BYTES, METHOD_LABEL, orderMessage, PROOF_ACCEPT, referenceOk, sniffImageType, type PaymentMethodKey } from "@/lib/payments";
+import { formatMmk, isPaymentMethod, MAX_PROOF_BYTES, METHOD_LABEL, orderMessage, PROOF_ACCEPT, referenceOk, sniffImageType, type PaymentMethodKey } from "@/lib/payments";
 import { billingQuery, catalogQuery } from "@/lib/queries";
 import { SAMPLE_RECEIPT_BASE64, sampleReceiptBytes } from "@/lib/sample-receipt";
 import { cancelOrderFn, createOrderFn, getMyProofLink, getOrderInstructions, submitProofFn } from "@/lib/studio.functions";
@@ -23,9 +23,9 @@ export const Route = createFileRoute("/credits")({
   head: () => ({
     meta: [
       { title: "Credits and plans · Scene Flow" },
-      { name: "description", content: "Scene Flow credits in MMK, paid by KBZPay or WavePay transfer and checked by an operator. Nothing renews automatically." },
+      { name: "description", content: "Scene Flow credits in MMK, paid by KBZPay, WavePay or AYA Pay transfer and checked by an operator. Nothing renews automatically." },
       { property: "og:title", content: "Credits and plans · Scene Flow" },
-      { property: "og:description", content: "Credits in MMK, paid by KBZPay or WavePay transfer. Nothing renews automatically." },
+      { property: "og:description", content: "Credits in MMK, paid by KBZPay, WavePay or AYA Pay transfer. Nothing renews automatically." },
       { property: "og:type", content: "website" },
     ],
   }),
@@ -126,7 +126,7 @@ function Credits() {
       ) : (
         <p className="mb-6 flex gap-2.5 rounded-xl border border-border bg-card p-3.5 text-sm text-muted-foreground">
           <Info className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden />
-          <span>Pay by KBZPay or WavePay transfer, then send us the transaction ID and a screenshot. An operator checks each transfer before credits are added. Nothing renews automatically.</span>
+          <span>Pay by KBZPay, WavePay or AYA Pay transfer, then send us the transaction ID and a screenshot. An operator checks each transfer before credits are added. Nothing renews automatically.</span>
         </p>
       )}
 
@@ -284,7 +284,7 @@ function Credits() {
           >
             <fieldset>
               <legend className="mb-2 text-sm font-medium">How will you pay?</legend>
-              <RadioGroup value={method} onValueChange={(v) => setMethod(v === "kbzpay" || v === "wavepay" ? v : "")} className="grid gap-2">
+              <RadioGroup value={method} onValueChange={(v) => setMethod(isPaymentMethod(v) ? v : "")} className="grid gap-2">
                 {catalog.payments.methods.map((m) => (
                   <Label key={m.key} htmlFor={`method-${m.key}`} className={`flex items-center gap-3 rounded-lg border border-border p-3 ${m.available ? "cursor-pointer has-[:checked]:border-primary" : "opacity-50"}`}>
                     <RadioGroupItem id={`method-${m.key}`} value={m.key} disabled={!m.available} />
@@ -413,7 +413,7 @@ function ProofStep({ orderId, onDone }: { orderId: string; onDone: () => void })
         </div>
       ) : (
         <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm">
-          {o.methodLabel} isn't accepting transfers right now, so no account is shown. Don't send money. Cancel this order and pick the other method.
+          {o.methodLabel} isn't accepting transfers right now, so no account is shown. Don't send money. Cancel this order and pick another method.
         </p>
       )}
 
