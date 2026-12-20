@@ -1,46 +1,82 @@
 import { Clapperboard, CornerLeftUp, Image as ImageIcon } from "lucide-react";
 import { EXAMPLES, type Example } from "@/lib/examples";
 
+// Keep the wide shots together in the first desktop row. Only the preview is cropped.
+const gallery = [
+  ...EXAMPLES.filter((example) => example.ratio === "16:9"),
+  ...EXAMPLES.filter((example) => example.ratio !== "16:9"),
+];
+const grid = "grid gap-4 sm:grid-cols-2 lg:grid-cols-3";
+
+export function StudioLoading() {
+  return (
+    <div role="status" className="mx-auto w-full max-w-6xl overflow-hidden px-3 pt-4 sm:px-5">
+      <span className="sr-only">Loading Scene Flow studio</span>
+      <div aria-hidden className="motion-safe:animate-pulse">
+        <div className="mb-5 h-36 rounded-2xl bg-card sm:h-40" />
+        <div className="mb-3 h-6 w-48 rounded-md bg-secondary" />
+        <div className={grid}>
+          {gallery.map(({ id }) => (
+            <div key={id} className="overflow-hidden rounded-xl border bg-card">
+              <div className="aspect-video bg-secondary" />
+              <div className="space-y-3 p-4">
+                <div className="h-4 w-2/3 rounded bg-muted-foreground/25" />
+                <div className="h-3 rounded bg-muted-foreground/15" />
+                <div className="h-3 w-4/5 rounded bg-muted-foreground/15" />
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function ExampleGallery({ onUse }: { onUse: (example: Example) => void }) {
   return (
-    <section aria-labelledby="examples-heading" >
-      <div className="mb-4 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+    <section aria-labelledby="examples-heading">
+      <div className="mb-3 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
         <h2 id="examples-heading" className="text-lg font-semibold tracking-tight">Start from an example</h2>
-        <p className="text-xs text-muted-foreground">Curated examples to show prompt styles. Not made by your account.</p>
+        <p className="text-[13px] text-muted-foreground">Choose a sample to replace your current prompt.</p>
       </div>
-      <ul className="columns-1 gap-4 min-[520px]:columns-2 lg:columns-3">
-        {EXAMPLES.map((example) => (
-          <li key={example.id} className="mb-4 break-inside-avoid">
+      <ul className={grid}>
+        {gallery.map((example) => (
+          <li key={example.id} className="min-w-0">
             <button
               type="button"
               onClick={() => onUse(example)}
               aria-label={`Use example prompt: ${example.title}`}
-              className="group focus-ring relative block w-full overflow-hidden rounded-xl border border-border bg-card text-left transition-shadow hover:shadow-glow focus-visible:shadow-glow"
+              aria-describedby={`example-${example.id}`}
+              className="group focus-ring flex h-full w-full cursor-pointer flex-col overflow-hidden rounded-xl border border-border bg-card text-left transition-[border-color,box-shadow] hover:border-primary/65 hover:shadow-glow focus-visible:border-primary focus-visible:shadow-glow"
             >
-              <img
-                src={example.image}
-                alt={example.title}
-                width={example.width}
-                height={example.height}
-                loading="lazy"
-                decoding="async"
-                className="block h-auto w-full transition-transform duration-500 group-hover:scale-[1.03] motion-reduce:transition-none"
-              />
-              <span className="absolute left-2.5 top-2.5 flex gap-1.5">
-                <span className="rounded-full bg-primary px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-primary-foreground">Example</span>
-                <span className="inline-flex items-center gap-1 rounded-full bg-background/80 px-2 py-0.5 text-[11px] font-medium backdrop-blur-sm">
-                  {example.kind === "video" ? <Clapperboard className="size-3" aria-hidden /> : <ImageIcon className="size-3" aria-hidden />}
-                  {example.kind === "video" ? "Video prompt · still shown" : "Image prompt"}
+              <span className={`relative block w-full shrink-0 overflow-hidden bg-secondary sm:max-lg:aspect-[4/3] ${
+                example.ratio === "16:9" ? "aspect-video" : "aspect-square lg:aspect-[4/5]"
+              }`}>
+                <img
+                  src={example.image}
+                  alt=""
+                  width={example.width}
+                  height={example.height}
+                  loading="lazy"
+                  decoding="async"
+                  className="absolute inset-0 size-full object-cover motion-safe:transition-transform motion-safe:duration-500 motion-safe:group-hover:scale-[1.03]"
+                />
+                <span className="absolute inset-x-2.5 top-2.5 flex flex-wrap gap-1.5">
+                  <span className="rounded-full bg-primary px-2 py-1 text-xs font-semibold uppercase tracking-wide text-primary-foreground">Example</span>
+                  <span className="inline-flex items-center gap-1 rounded-full bg-background/95 px-2 py-1 text-xs font-medium text-foreground backdrop-blur-md">
+                    {example.kind === "video" ? <Clapperboard className="size-3.5" aria-hidden /> : <ImageIcon className="size-3.5" aria-hidden />}
+                    {example.kind === "video" ? "Video prompt · still shown" : "Image prompt"}
+                  </span>
                 </span>
               </span>
-              <span className="block border-t border-border p-3">
-                <span className="flex items-center justify-between gap-3">
-                  <span className="min-w-0 truncate text-sm font-medium">{example.title}</span>
-                  <span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-primary">
+              <span className="block w-full border-t border-border p-3">
+                <span className="flex flex-wrap items-center justify-between gap-1">
+                  <span className="text-sm font-semibold">{example.title}</span>
+                  <span className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2 py-1 text-xs font-semibold text-primary transition-colors group-hover:bg-primary group-hover:text-primary-foreground group-focus-visible:bg-primary group-focus-visible:text-primary-foreground">
                     <CornerLeftUp className="size-3.5" aria-hidden /> Use prompt
                   </span>
                 </span>
-                <span lang={example.lang} className={`mt-1.5 line-clamp-2 text-xs text-muted-foreground group-hover:line-clamp-none group-focus-visible:line-clamp-none ${example.lang ? "leading-loose" : ""}`}>
+                <span id={`example-${example.id}`} lang={example.lang} className={`mt-2 block text-sm text-muted-foreground ${example.lang === "my" ? "leading-7" : "leading-[1.55]"}`}>
                   {example.prompt}
                 </span>
               </span>

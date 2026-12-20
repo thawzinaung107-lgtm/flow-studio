@@ -1,7 +1,8 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import { Coins, Images, ListChecks, LogOut, NotebookPen, ShieldCheck, Sparkles, UserRound } from "lucide-react";
 import type { ReactNode } from "react";
+import { SiteFooter } from "@/components/site-footer";
 import { JobProgress } from "@/components/job-progress";
 import { Button } from "@/components/ui/button";
 import {
@@ -25,6 +26,7 @@ const NAV = [
 ] as const;
 
 export function AppShell({ children }: { children: ReactNode }) {
+  const studio = useLocation({ select: (location) => location.pathname === "/" });
   const { user, ready } = useAuth();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
@@ -38,12 +40,12 @@ export function AppShell({ children }: { children: ReactNode }) {
   }
 
   return (
-    <div className="flex min-h-dvh flex-col">
+    <div className={studio ? "flex h-dvh flex-col" : "flex min-h-dvh flex-col"}>
       {user ? <JobProgress /> : null}
       <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:left-3 focus:top-3 focus:z-50 focus:rounded-md focus:bg-primary focus:px-3 focus:py-2 focus:text-primary-foreground">
         Skip to content
       </a>
-      <header className="sticky top-0 z-40 border-b border-border bg-background/85 backdrop-blur-md">
+      <header className="sticky top-0 z-40 shrink-0 border-b border-border bg-background/85 backdrop-blur-md">
         <div className="mx-auto flex h-14 w-full max-w-6xl items-center gap-3 px-3 sm:px-5">
           <Link to="/" className="focus-ring shrink-0 rounded-md">
             <img src="/brand/logo.webp" width={492} height={118} alt="Scene Flow" className="h-7 w-auto sm:h-8" />
@@ -94,21 +96,22 @@ export function AppShell({ children }: { children: ReactNode }) {
                 </DropdownMenu>
               </>
             ) : ready ? (
-              <Button asChild size="sm">
+              <Button asChild className="h-10 md:h-9">
                 <Link to="/auth">Sign in</Link>
               </Button>
             ) : (
-              <div className="h-8 w-16 animate-pulse rounded-md bg-muted" aria-hidden />
+              <div className="h-10 w-20 motion-safe:animate-pulse rounded-md bg-muted" aria-hidden />
             )}
           </div>
         </div>
       </header>
 
-      <main id="main" className="mx-auto w-full max-w-6xl flex-1 px-3 pb-24 pt-5 sm:px-5 md:pb-12">
+      <main id="main" className={studio ? "flex min-h-0 flex-1 flex-col" : "mx-auto w-full max-w-6xl flex-1 px-3 py-5 sm:px-5"}>
         {children}
       </main>
+      {!studio && <SiteFooter />}
 
-      <nav aria-label="Main" className="fixed inset-x-0 bottom-0 z-40 border-t border-border bg-background/95 backdrop-blur-md md:hidden">
+      <nav aria-label="Main" className="sticky bottom-0 z-40 shrink-0 border-t border-border bg-background/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md md:hidden">
         <ul className="mx-auto grid max-w-md grid-cols-5">
           {NAV.map((item) => (
             <li key={item.to}>

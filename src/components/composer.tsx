@@ -105,7 +105,7 @@ function Tip({ label, children }: { label: string; children: ReactNode }) {
 }
 
 const ICON_BUTTON =
-  "focus-ring relative inline-flex size-9 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:pointer-events-none disabled:opacity-40 aria-expanded:bg-accent aria-expanded:text-accent-foreground";
+  "focus-ring relative inline-flex size-9 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:pointer-events-none disabled:opacity-40 aria-disabled:cursor-not-allowed aria-disabled:opacity-50 aria-expanded:bg-accent aria-expanded:text-accent-foreground";
 
 export function Composer({ draft, onChange, models, ready, maxBatchSize, maxActiveJobs }: Props) {
   const { user, ready: authReady } = useAuth();
@@ -272,15 +272,7 @@ export function Composer({ draft, onChange, models, ready, maxBatchSize, maxActi
 
   const dockRef = useRef<HTMLElement>(null);
   const promptRef = useRef<HTMLTextAreaElement>(null);
-  const [dockHeight, setDockHeight] = useState(190);
   const keyboard = useKeyboardInset();
-  useEffect(() => {
-    const el = dockRef.current;
-    if (!el) return;
-    const observer = new ResizeObserver(() => setDockHeight(el.offsetHeight));
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
   // The prompt grows with its text up to a share of the screen, then scrolls, so the dock never covers the page.
   useEffect(() => {
     const el = promptRef.current;
@@ -410,14 +402,18 @@ export function Composer({ draft, onChange, models, ready, maxBatchSize, maxActi
         : null;
 
   return (
-    <TooltipProvider delayDuration={300}>
-      {/* Reserves the space the dock covers, so the last examples can always be scrolled into view. */}
-      <div aria-hidden style={{ height: dockHeight + 12 }} />
+    <TooltipProvider delayDuration={200}>
+      {/* The gallery scrolls independently above the dock, even when a draft grows. */}
       <div
-        className="pointer-events-none fixed inset-x-0 bottom-[calc(4rem+env(safe-area-inset-bottom))] z-30 px-2 sm:px-4 md:bottom-4"
-        style={keyboard > 0 ? { bottom: keyboard + 8 } : undefined}
+        className="z-30 shrink-0 border-t bg-background px-2 py-2 [--nav-offset:calc(3.5rem+env(safe-area-inset-bottom))] sm:px-4 md:py-3 md:[--nav-offset:0px]"
+        style={keyboard > 0 ? { marginBottom: `max(0px, ${keyboard}px - var(--nav-offset))` } : undefined}
       >
-        <section ref={dockRef} aria-labelledby="composer-heading" className="pointer-events-auto mx-auto w-full max-w-3xl overflow-hidden rounded-3xl border border-border bg-card/95 shadow-[0_24px_80px_-20px_rgb(0_0_0/0.85)] backdrop-blur-xl">
+        <section
+          ref={dockRef}
+          aria-labelledby="composer-heading"
+          className="mx-auto max-h-[60dvh] w-full max-w-3xl overflow-y-auto rounded-3xl border border-border bg-card shadow-xl"
+          style={keyboard > 0 ? { maxHeight: `max(8rem, calc(100dvh - ${keyboard}px - 5rem))` } : undefined}
+        >
           <h2 id="composer-heading" className="sr-only">What are you making?</h2>
 
           {voiceOpen ? (
@@ -436,11 +432,11 @@ export function Composer({ draft, onChange, models, ready, maxBatchSize, maxActi
             />
           ) : null}
 
-          <div className="px-3 pt-2.5 sm:px-4 sm:pt-3">
+          <div className="px-3 pt-2 sm:px-4">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
-              <Segmented label="Controls" value={draft.mode} onChange={(mode) => onChange({ mode })} options={[{ value: "standard", label: "Standard" }, { value: "advanced", label: "Advanced" }]} />
+              <Segmented label="Controls" className="[&>button]:h-10 [&>button]:text-[13px] md:[&>button]:h-9" value={draft.mode} onChange={(mode) => onChange({ mode })} options={[{ value: "standard", label: "Standard" }, { value: "advanced", label: "Advanced" }]} />
               {draft.mode === "advanced" ? (
-                <button type="button" aria-haspopup="dialog" aria-expanded={panel === "direction"} onClick={() => toggle("direction")} className="focus-ring inline-flex h-8 items-center gap-1.5 rounded-full border border-input px-3 text-xs text-muted-foreground hover:text-foreground aria-expanded:border-primary aria-expanded:text-primary">
+                <button type="button" aria-haspopup="dialog" aria-expanded={panel === "direction"} onClick={() => toggle("direction")} className="focus-ring inline-flex h-9 items-center gap-1.5 rounded-full border border-input px-3 text-xs text-muted-foreground hover:text-foreground aria-expanded:border-primary aria-expanded:text-primary">
                   <Wand2 className="size-3.5" aria-hidden /> Direction{directionCount > 0 ? ` · ${directionCount}` : ""}
                 </button>
               ) : null}
@@ -451,7 +447,7 @@ export function Composer({ draft, onChange, models, ready, maxBatchSize, maxActi
                     onChange(undo);
                     setUndo(null);
                   }}
-                  className="focus-ring inline-flex h-8 items-center gap-1.5 rounded-full border border-input px-3 text-xs text-muted-foreground hover:text-foreground"
+                  className="focus-ring inline-flex h-9 items-center gap-1.5 rounded-full border border-input px-3 text-xs text-muted-foreground hover:text-foreground"
                 >
                   <Undo2 className="size-3.5" aria-hidden /> Undo enhance
                 </button>
@@ -485,9 +481,9 @@ export function Composer({ draft, onChange, models, ready, maxBatchSize, maxActi
               lang={MYANMAR.test(draft.text) ? "my" : undefined}
               dir="auto"
               spellCheck={false}
-              rows={2}
+              rows={draft.batch ? 2 : 1}
               placeholder={draft.batch ? "One prompt per line…" : "Describe the shot: subject, place, light, mood. မြန်မာလိုလည်း ရေးနိုင်ပါတယ်။"}
-              className="mt-2 min-h-16 resize-none rounded-none border-0 bg-transparent px-1 py-1 text-base leading-relaxed shadow-none placeholder:text-muted-foreground/70 focus-visible:ring-0 md:text-[17px]"
+              className="mt-1 min-h-10 resize-none rounded-none border-0 bg-transparent px-1 py-1 text-base leading-relaxed shadow-none placeholder:text-muted-foreground/70 focus-visible:ring-0 md:text-[17px]"
             />
             <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3 px-1 pb-1 text-xs">
               {notice ? (
@@ -505,21 +501,27 @@ export function Composer({ draft, onChange, models, ready, maxBatchSize, maxActi
             </div>
           </div>
 
-          <div className="flex items-center gap-1 px-2 pb-2 sm:px-3 sm:pb-3">
-            <Tip label="Add images: start frame, start and end, or references">
+          <div className="flex items-center gap-1 px-2 pb-2 sm:px-3">
+            <Tip label="Add a start frame, end frame or reference images">
               <button type="button" aria-label="Add images" aria-haspopup="dialog" aria-expanded={panel === "attach"} onClick={() => toggle("attach")} className={ICON_BUTTON}>
                 <Plus className="size-5" aria-hidden />
                 {topVideo && imageMode !== "text" ? <span aria-hidden className="absolute right-1 top-1 size-2 rounded-full bg-primary" /> : null}
               </button>
             </Tip>
-            <Tip label="Voice: who speaks in the clip">
+            <Tip label="Choose who speaks in the clip">
               <button type="button" aria-label="Voice" aria-controls="voice-tray" aria-expanded={voiceOpen} onClick={() => setVoiceOpen((v) => !v)} className={ICON_BUTTON}>
                 <Mic className="size-5" aria-hidden />
                 {topVideo && (draft.voice || voiceText) ? <span aria-hidden className="absolute right-1 top-1 size-2 rounded-full bg-primary" /> : null}
               </button>
             </Tip>
-            <Tip label="Enhance: preview a fuller version of your prompt">
-              <button type="button" aria-label="Enhance prompt" disabled={rawPrompts.length === 0} onClick={openEnhance} className={ICON_BUTTON}>
+            <Tip label={rawPrompts.length ? "Enhance prompt · Preview a more detailed version" : "Enhance prompt · Write a prompt first to preview a more detailed version"}>
+              <button
+                type="button"
+                aria-label="Enhance prompt"
+                aria-disabled={rawPrompts.length === 0}
+                onClick={() => { if (rawPrompts.length) openEnhance(); }}
+                className={ICON_BUTTON}
+              >
                 <Sparkles className="size-5" aria-hidden />
               </button>
             </Tip>
