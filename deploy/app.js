@@ -1,0 +1,18 @@
+// Flow Studio on cPanel: plain Node process behind the subdomain proxy
+// (.htaccess RewriteRule [P] -> 127.0.0.1:34570), same pattern as
+// Agent Drive (34568) and the VPN panel (34569). CommonJS, no top-level await.
+const fs = require("node:fs");
+const path = require("node:path");
+const envPath = path.join(__dirname, ".env");
+if (fs.existsSync(envPath)) {
+  for (const line of fs.readFileSync(envPath, "utf8").split(/\r?\n/)) {
+    const m = line.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)\s*$/);
+    if (m && !(m[1] in process.env)) process.env[m[1]] = m[2].replace(/^["']|["']$/g, "");
+  }
+}
+process.env.NODE_ENV = process.env.NODE_ENV || "production";
+process.env.PORT = process.env.PORT || "34570";
+process.env.HOST = process.env.HOST || "127.0.0.1";
+process.chdir(__dirname);
+import("./.output/server/index.mjs")
+  .catch((err) => { console.error("Failed to start:", err); process.exit(1); });

@@ -1,0 +1,65 @@
+import { createClient } from "@supabase/supabase-js";
+import type { Database } from "@/integrations/supabase/types";
+import { supabaseAdmin } from "@/integrations/supabase/client.server";
+import { readiness, type Connections } from "../catalog";
+import { topApiConnected } from "./provider-keys.server";
+import { paymentsPublic } from "./payments.server";
+
+/** Read-only client for the public catalog tables (anyone may read them). */
+export function publicClient() {
+  const key = process.env["SUPABASE_PUBLISHABLE_KEY"]!;
+  return createClient<Database>(process.env["SUPABASE_URL"]!, key, {
+    auth: { storage: undefined, persistSession: false, autoRefreshToken: false },
+    global: {
+      fetch: (input, init) => {
+        const h = new Headers(init?.headers);
+        if (key.startsWith("sb_") && h.get("Authorization") === `Bearer ${key}`) h.delete("Authorization");
+        h.set("apikey", key);
+        return fetch(input, { ...init, headers: h });
+      },
+    },
+  });
+}
+
+/**
+ * Plain yes/no flags only. TopAPI (images and TopAPI video) needs its key (dashboard or environment); Flow2API video
+ * needs a healthy sandbox. Neither depends on the other.
+ */
+export async function providerReadiness(): Promise<Connections> {
+  const since = new Date(Date.now() - 5 * 60_000).toISOString();
+  const [topapiKey, { count }] = await Promise.all([topApiConnected(), supabaseAdmin
+    .from("sandboxes")
+    .select("id", { count: "exact", head: true })
+    .eq("status", "active")
+    .eq("health", "healthy")
+    .gt("last_ok_at", since)]);
+  return { topapiKey, flowSandbox: (count ?? 0) > 0 };
+}
+
+export async function loadCatalog() {
+  const db = publicClient();
+  const [models, plans, settings, ready, payments] = await Promise.all([
+    db.from("model_prices").select("model_key, kind, provider, label, blurb, credits").eq("active", true).order("sort"),
+    db.from("plans").select("id, key, name, kind, credits, price_mmk, price_mmk_confirmed, period_days, blurb").eq("active", true).order("sort"),
+    db.from("app_settings").select("image_generation_enabled, video_generation_enabled, topapi_video_enabled, commercial_terms_verified, max_batch_size, max_active_jobs_per_user").single(),
+    providerReadiness(),
+    paymentsPublic(),
+  ]);
+  if (models.error || plans.error || settings.error) throw new Error("Catalog unavailable");
+  const s = settings.data;
+  return {
+    models: models.data.map((m) => ({
+      ...m,
+      kind: m.kind === "video" ? ("video" as const) : ("image" as const),
+      provider: m.provider === "flow2api" ? ("flow2api" as const) : ("topapi" as const),
+    })),
+    plans: plans.data,
+    payments,
+    maxBatchSize: s.max_batch_size,
+    maxActiveJobs: s.max_active_jobs_per_user,
+    ready: readiness(
+      { commercial: s.commercial_terms_verified, image: s.image_generation_enabled, video: s.video_generation_enabled, topapiVideo: s.topapi_video_enabled },
+      ready,
+    ),
+  };
+}

@@ -1,0 +1,12 @@
+COMMENT ON TABLE public.provider_credentials IS 'DEPRECATED: unapproved alternative storage. Never read or write this table. Dashboard credentials require Vault and are unavailable until Vault integration is permitted.';
+REVOKE ALL ON TABLE public.provider_credentials FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION public.topapi_key_status() FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION public.topapi_key_read() FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION public.topapi_key_attempt(uuid) FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION public.topapi_key_save(uuid, text, boolean) FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION public.topapi_key_remove(uuid, boolean) FROM PUBLIC, anon, authenticated, service_role;
+COMMENT ON FUNCTION public.topapi_key_status() IS 'DEPRECATED: disabled alternative storage; dashboard key actions are on hold for Vault.';
+COMMENT ON FUNCTION public.topapi_key_read() IS 'DEPRECATED: disabled alternative storage; dashboard key actions are on hold for Vault.';
+COMMENT ON FUNCTION public.topapi_key_attempt(uuid) IS 'DEPRECATED: disabled alternative storage; dashboard key actions are on hold for Vault.';
+COMMENT ON FUNCTION public.topapi_key_save(uuid,text,boolean) IS 'DEPRECATED: disabled alternative storage; dashboard key actions are on hold for Vault.';
+COMMENT ON FUNCTION public.topapi_key_remove(uuid,boolean) IS 'DEPRECATED: disabled alternative storage; dashboard key actions are on hold for Vault.';

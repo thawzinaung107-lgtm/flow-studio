@@ -1,0 +1,62 @@
+{
+  "version": "7",
+  "dialect": "postgresql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1797642849076,
+      "tag": "0000_flow_studio_core",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1797644302030,
+      "tag": "0001_kbzpay_wavepay_transfers",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797660445634,
+      "tag": "0002_topapi_video_provider",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797662288974,
+      "tag": "0003_video_image_inputs",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797663200855,
+      "tag": "0004_video_inputs_policy_speed",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797706978853,
+      "tag": "0005_topapi_dashboard_key",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797711258302,
+      "tag": "0006_hold_dashboard_keys_for_vault",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797772824751,
+      "tag": "0007_claim_own_topapi_jobs",
+      "breakpoints": true
+    }
+  ]
+}

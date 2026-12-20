@@ -1,0 +1,135 @@
+// Shared, browser-safe catalog helpers. Prices shown anywhere in the UI come from the
+// database; the server recalculates every quote, so nothing here is trusted for charging.
+
+export const ASPECT_RATIOS = ["1:1", "16:9", "9:16", "4:3"] as const;
+export type AspectRatio = (typeof ASPECT_RATIOS)[number];
+export type JobKind = "image" | "video";
+
+/** Video models the app may ever request. A sandbox must also list one in its own catalog. */
+export const VIDEO_MODEL_ALLOWLIST = [
+  "veo-3.1-lite",
+  "veo-3.1-fast",
+  "veo-3.1-quality",
+  "omni-1.2-flash",
+] as const;
+
+export const MAX_PROMPT_CHARS = 4000;
+
+export type Provider = "topapi" | "flow2api";
+export const PROVIDER_NAME: Record<Provider, string> = { topapi: "TopAPI", flow2api: "Flow2API" };
+
+/** TopAPI video (Omni Flash): the only choices the provider documents. Length and sound are fixed. */
+export const TOPAPI_VIDEO_RATIOS = ["16:9", "9:16"] as const;
+export type VideoRatio = (typeof TOPAPI_VIDEO_RATIOS)[number];
+export const TOPAPI_VOICES = ["aria", "helio"] as const;
+export type VideoVoice = (typeof TOPAPI_VOICES)[number];
+export const TOPAPI_VIDEO_SECONDS = 10;
+export const MAX_VOICE_DESCRIPTION = 600;
+
+/** Whether each generation path can run right now. The two video providers never stand in for each other. */
+export interface Readiness {
+  image: boolean;
+  flowVideo: boolean;
+  topapiVideo: boolean;
+}
+export interface Switches {
+  commercial: boolean;
+  image: boolean;
+  video: boolean;
+  topapiVideo: boolean;
+}
+export interface Connections {
+  /** The TopAPI key is set on the server (used for images and TopAPI video). */
+  topapiKey: boolean;
+  /** At least one active, recently healthy Flow2API sandbox. */
+  flowSandbox: boolean;
+}
+
+type Routed = { kind: JobKind; provider: Provider };
+
+/** Is the provider behind this exact model connected? A missing one is never replaced by another. */
+export function providerConnected(model: Routed, conn: Connections): boolean {
+  return model.provider === "flow2api" ? model.kind === "video" && conn.flowSandbox : conn.topapiKey;
+}
+
+export function readiness(sw: Switches, conn: Connections): Readiness {
+  return {
+    image: sw.commercial && sw.image && conn.topapiKey,
+    flowVideo: sw.commercial && sw.video && conn.flowSandbox,
+    topapiVideo: sw.commercial && sw.video && sw.topapiVideo && conn.topapiKey,
+  };
+}
+
+export function modelReady(model: Routed, ready: Readiness): boolean {
+  if (model.kind === "image") return model.provider === "topapi" && ready.image;
+  return model.provider === "topapi" ? ready.topapiVideo : ready.flowVideo;
+}
+
+export function isTopapiVideo(model: Routed | undefined): boolean {
+  return model?.kind === "video" && model.provider === "topapi";
+}
+
+export interface ModelOption {
+  model_key: string;
+  kind: JobKind;
+  provider: Provider;
+  label: string;
+  blurb: string;
+  credits: number;
+}
+
+export interface QuoteLine {
+  prompt: string;
+  credits: number;
+}
+export interface Quote {
+  lines: QuoteLine[];
+  total: number;
+}
+
+/** One prompt per non-empty line. Counts characters, not bytes, so Burmese text is fine. */
+export function splitBatchPrompts(text: string): string[] {
+  return text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+}
+
+export function promptLength(text: string): number {
+  return Array.from(text.trim()).length;
+}
+
+/** Whole-credit estimate for display. The server charges from its own price table. */
+export function quote(model: ModelOption | undefined, prompts: string[]): Quote {
+  if (!model) return { lines: [], total: 0 };
+  const lines = prompts.map((prompt) => ({ prompt, credits: model.credits }));
+  return { lines, total: lines.reduce((sum, line) => sum + line.credits, 0) };
+}
+
+const SUBMIT_MESSAGES: Record<string, string> = {
+  generation_disabled: "Generation isn't switched on yet. An operator has to finish setup first.",
+  provider_unconfigured: "The provider behind this model isn't connected yet. Nothing was sent or charged.",
+  insufficient_credits: "You don't have enough credits for this.",
+  concurrency_limit: "You already have the maximum number of jobs in progress. Wait for one to finish.",
+  rate_limit: "You're submitting too quickly. Try again in a minute.",
+  batch_size: "That's more jobs than one submission can hold. Use fewer prompts or outputs.",
+  unknown_model: "That model is no longer available.",
+  bad_prompt: "Each prompt needs between 1 and 4000 characters.",
+  bad_aspect_ratio: "Pick one of the listed shapes for this model.",
+  bad_voice: "Pick a listed voice and keep its description under 600 characters.",
+  bad_images: "The attached images don't fit this mode or are no longer available. Add them again.",
+  bad_request: "That request wasn't valid.",
+};
+export function submitErrorMessage(code: string): string {
+  return SUBMIT_MESSAGES[code] ?? "The job couldn't be submitted. Please try again.";
+}
+
+export const JOB_STATUS_LABEL: Record<string, string> = {
+  queued: "Queued",
+  dispatching: "Starting",
+  running: "Generating",
+  needs_review: "Held for review",
+  succeeded: "Done",
+  failed: "Failed · credits returned",
+  canceled: "Canceled · credits returned",
+};

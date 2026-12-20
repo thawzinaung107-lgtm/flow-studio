@@ -1,0 +1,6 @@
+{
+  "name": "flow-studio",
+  "private": true,
+  "scripts": { "start": "node app.js" },
+  "engines": { "node": ">=20" }
+}

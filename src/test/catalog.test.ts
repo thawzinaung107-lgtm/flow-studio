@@ -1,0 +1,55 @@
+import { describe, expect, it } from "vitest";
+import { modelReady, promptLength, providerConnected, quote, readiness, splitBatchPrompts, type ModelOption } from "@/lib/catalog";
+
+const model: ModelOption = { model_key: "image.grok.medium", kind: "image", provider: "topapi", label: "Grok", blurb: "", credits: 6 };
+
+describe("credit quote", () => {
+  it("charges the model's whole-credit price once per prompt", () => {
+    const q = quote(model, ["a", "b", "c"]);
+    expect(q.total).toBe(18);
+    expect(Number.isInteger(q.total)).toBe(true);
+    expect(q.lines).toHaveLength(3);
+  });
+  it("quotes nothing without a model or prompts", () => {
+    expect(quote(undefined, ["a"]).total).toBe(0);
+    expect(quote(model, []).total).toBe(0);
+  });
+});
+
+describe("batch prompts", () => {
+  it("makes one prompt per non-empty line", () => {
+    expect(splitBatchPrompts("one\n\n  two  \r\nthree\n")).toEqual(["one", "two", "three"]);
+  });
+  it("keeps Burmese text intact and counts characters, not bytes", () => {
+    const burmese = "မိုးရွာပြီးစ ရန်ကုန်";
+    expect(splitBatchPrompts(`${burmese}\nsecond`)).toEqual([burmese, "second"]);
+    expect(promptLength("မြန်")).toBe(4);
+    expect(new TextEncoder().encode("မြန်").length).toBe(12);
+  });
+});
+
+describe("provider readiness", () => {
+  const image = { kind: "image", provider: "topapi" } as const;
+  const flow = { kind: "video", provider: "flow2api" } as const;
+  const top = { kind: "video", provider: "topapi" } as const;
+  const on = { commercial: true, image: true, video: true, topapiVideo: true };
+
+  it("lets TopAPI video run with no Flow sandbox and the image switch off", () => {
+    const r = readiness({ ...on, image: false }, { topapiKey: true, flowSandbox: false });
+    expect(r).toEqual({ image: false, flowVideo: false, topapiVideo: true });
+    expect(modelReady(top, r)).toBe(true);
+    expect(modelReady(flow, r)).toBe(false);
+  });
+  it("keeps TopAPI video off until its own switch, the video switch and the commercial switch are all on", () => {
+    const conn = { topapiKey: true, flowSandbox: true };
+    expect(readiness({ ...on, topapiVideo: false }, conn)).toEqual({ image: true, flowVideo: true, topapiVideo: false });
+    expect(readiness({ ...on, video: false }, conn)).toMatchObject({ flowVideo: false, topapiVideo: false });
+    expect(readiness({ ...on, commercial: false }, conn)).toEqual({ image: false, flowVideo: false, topapiVideo: false });
+  });
+  it("never lets one provider stand in for the other", () => {
+    expect(providerConnected(flow, { topapiKey: true, flowSandbox: false })).toBe(false);
+    expect(providerConnected(top, { topapiKey: false, flowSandbox: true })).toBe(false);
+    expect(providerConnected(image, { topapiKey: false, flowSandbox: true })).toBe(false);
+    expect(providerConnected({ kind: "image", provider: "flow2api" }, { topapiKey: true, flowSandbox: true })).toBe(false);
+  });
+});

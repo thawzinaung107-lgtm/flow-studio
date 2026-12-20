@@ -1,0 +1,46 @@
+name: Test and deploy to cPanel
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    env:
+      VITE_SUPABASE_URL: https://siicgyzsgnpcpqxinxxs.supabase.co
+      VITE_SUPABASE_PUBLISHABLE_KEY: sb_publishable_-usd_Z-99N0fre-yZO2V9w_feWNpPMy
+      VITE_SUPABASE_PROJECT_ID: siicgyzsgnpcpqxinxxs
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - run: bun run test
+      - name: Build (node-server preset)
+        run: NITRO_PRESET=node-server bun run build
+      - name: Bundle
+        run: |
+          rm -rf deploy-bundle && mkdir deploy-bundle
+          cp -r .output deploy-bundle/
+          cp deploy/app.js deploy/package.json deploy/run-server.sh deploy/ensure-running.sh deploy/worker-tick.sh deploy-bundle/
+          tar -czf bundle.tar.gz -C deploy-bundle .
+      - name: Deploy to cPanel via SSH
+        env:
+          SSH_KEY: ${{ secrets.CPANEL_SSH_KEY }}
+          HOST: ${{ secrets.CPANEL_HOST }}
+          USER_NAME: ${{ secrets.CPANEL_USER }}
+          PORT: ${{ secrets.CPANEL_PORT }}
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          scp -o BatchMode=yes -o StrictHostKeyChecking=accept-new -P "${PORT:-22}" -i ~/.ssh/id_deploy bundle.tar.gz "$USER_NAME@$HOST:~/flow-studio/bundle.tar.gz"
+          scp -o BatchMode=yes -o StrictHostKeyChecking=accept-new -P "${PORT:-22}" -i ~/.ssh/id_deploy deploy/remote-deploy.sh "$USER_NAME@$HOST:~/flow-studio-remote-deploy.sh"
+          ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -p "${PORT:-22}" -i ~/.ssh/id_deploy "$USER_NAME@$HOST" 'bash ~/flow-studio-remote-deploy.sh'
+      - name: Health check
+        run: |
+          sleep 3
+          code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 https://flow.aitoolsbydavid.xyz/auth)
+          echo "auth page: $code"
+          test "$code" = "200"
