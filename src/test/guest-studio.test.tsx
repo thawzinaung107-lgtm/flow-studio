@@ -42,7 +42,7 @@ vi.mock("@/lib/studio.functions", async (orig) => ({
   getCatalog: async () => ({
     models: [{ model_key: "image.medium", kind: "image", label: "Medium", provider: "topapi", credits: 8 }],
     ready: { image: true }, maxActiveJobs: 3, maxBatchSize: 4,
-    payments: { mode: "test" }, plans: [],
+    payments: { mode: "test", methods: [] }, plans: [],
   }),
 }));
 
