@@ -26,9 +26,9 @@ function field<T>(obj: unknown, key: string): T | undefined {
 
 /**
  * Prices, limits and the balance are all decided inside one database transaction. The browser
- * only supplies which model and prompt; it cannot name a price or a user.
+ * supplies generation options and a quoted total for comparison only.
  */
-export async function submitJobs(userId: string, batchKey: string, items: SubmitItem[], outputs = 1): Promise<SubmitResult> {
+export async function submitJobs(userId: string, batchKey: string, items: SubmitItem[], outputs = 1, expectedTotal?: number): Promise<SubmitResult> {
   if (!Number.isInteger(outputs) || outputs < 1 || outputs > 4) return { ok: false, code: "bad_request" };
   const keys = [...new Set(items.map((i) => i.modelKey))];
   const { data: models, error } = await supabaseAdmin.from("model_prices").select("model_key, kind, provider").in("model_key", keys).eq("active", true);
@@ -78,6 +78,8 @@ export async function submitJobs(userId: string, batchKey: string, items: Submit
     _user: userId,
     _batch_key: batchKey,
     _items: expanded.map((i) => ({
+      // A stale quote may veto the transaction, never set its price.
+      ...(expectedTotal === undefined ? {} : { expected_total: expectedTotal }),
       model_key: i.modelKey,
       prompt: i.prompt,
       aspect_ratio: i.aspectRatio ?? null,

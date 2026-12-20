@@ -1,7 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
-import { ASPECT_RATIOS, MAX_VOICE_DESCRIPTION, TOPAPI_VOICES } from "./catalog";
+import { ASPECT_RATIOS, MAX_VOICE_DESCRIPTION, TOPAPI_VOICES, walletAllowance } from "./catalog";
 import { inputLinks, removeInput, uploadInput } from "./server/inputs.server";
 import { cancelJob, submitJobs } from "./server/jobs.server";
 import { IMAGE_MODES } from "./video-inputs";
@@ -13,21 +13,23 @@ import { listProviderTests, mediaDownloadLink, mediaLinks } from "./server/media
 const JOB_COLUMNS =
   "id, batch_key, kind, model_label, prompt, aspect_ratio, credits, status, error_code, error_message, result_path, result_mime, result_bytes, created_at, finished_at";
 
-/** Public: models, illustrative prices and whether generation is switched on. No private data. */
+/** Public: models, current prices and whether generation is switched on. No private data. */
 export const getCatalog = createServerFn({ method: "GET" }).handler(async () => loadCatalog());
 
 export const getAccount = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
     const [wallet, admin] = await Promise.all([
-      context.supabase.from("wallets").select("balance").maybeSingle(),
+      context.supabase.from("wallets").select("*").maybeSingle(),
       context.supabase.rpc("has_role", { _user_id: context.userId, _role: "admin" }),
     ]);
-    return { balance: wallet.data?.balance ?? 0, isAdmin: admin.data === true };
+    if (wallet.error) throw new Error("Could not load your balance");
+    return { remaining: walletAllowance(wallet.data), balance: wallet.data?.balance ?? 0, isAdmin: admin.data === true };
   });
 
 const submitSchema = z.object({
   batchKey: z.string().uuid(),
+  expectedTotal: z.number().int().nonnegative(),
   items: z
     .array(
       z.object({
@@ -54,7 +56,7 @@ const submitSchema = z.object({
 export const submitJobsFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d) => submitSchema.parse(d))
-  .handler(async ({ data, context }) => submitJobs(context.userId, data.batchKey, data.items, data.outputs));
+  .handler(async ({ data, context }) => submitJobs(context.userId, data.batchKey, data.items, data.outputs, data.expectedTotal));
 
 // Image inputs for image-to-video: private uploads, owner-only, checked by their first bytes.
 export const uploadVideoInputFn = createServerFn({ method: "POST" })
@@ -126,7 +128,7 @@ export const getBilling = createServerFn({ method: "GET" })
   .handler(async ({ context }) => {
     const db = context.supabase;
     const [wallet, ledger, orders, subs] = await Promise.all([
-      db.from("wallets").select("balance, test_balance").maybeSingle(),
+      db.from("wallets").select("*").maybeSingle(),
       db.from("credit_ledger").select("id, kind, delta, balance_after, note, mode, created_at").order("id", { ascending: false }).limit(100),
       db
         .from("payment_orders")
@@ -136,7 +138,8 @@ export const getBilling = createServerFn({ method: "GET" })
       db.from("subscriptions").select("id, plan_name, credits_granted, period_start, period_end, mode").order("period_end", { ascending: false }).limit(20),
     ]);
     if (ledger.error || orders.error || subs.error) throw new Error("Could not load your credits");
-    return { balance: wallet.data?.balance ?? 0, testBalance: wallet.data?.test_balance ?? 0, ledger: ledger.data, orders: orders.data, subscriptions: subs.data };
+    if (wallet.error) throw new Error("Could not load your balance");
+    return { remaining: walletAllowance(wallet.data), balance: wallet.data?.balance ?? 0, testBalance: wallet.data?.test_balance ?? 0, ledger: ledger.data, orders: orders.data, subscriptions: subs.data };
   });
 
 /** The amount and the mode come from the server; the browser only names a plan and a method. */

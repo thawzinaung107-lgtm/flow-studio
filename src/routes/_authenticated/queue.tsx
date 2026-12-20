@@ -28,7 +28,7 @@ function Queue() {
   const cancelMutation = useMutation({
     mutationFn: (jobId: string) => cancel({ data: { jobId } }),
     onSuccess: ({ result }) => {
-      if (result === "ok") toast.success("Canceled. Credits returned.");
+      if (result === "ok") toast.success("Canceled. Your credits or free output have been returned.");
       else toast.error("This job has already started and can't be canceled.");
       void queryClient.invalidateQueries({ queryKey: ["jobs"] });
       void queryClient.invalidateQueries({ queryKey: ["account"] });
@@ -71,14 +71,14 @@ function Queue() {
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                   <StatusPill status={job.status} label={JOB_STATUS_LABEL[job.status] ?? job.status} />
                   <span className="text-xs text-muted-foreground">{job.model_label}{job.aspect_ratio ? ` · ${job.aspect_ratio}` : ""}</span>
-                  <span className="font-mono text-xs tabular-nums text-muted-foreground">{job.credits} credits</span>
+                  <span className="font-mono text-xs tabular-nums text-muted-foreground">{job.credits === 0 ? "Free" : job.credits === 1 ? "1 credit" : job.credits + " credits"}</span>
                   <span className="text-xs text-muted-foreground">{timeAgo(job.created_at)}</span>
                 </div>
                 <p dir="auto" className="leading-loose mt-1.5 line-clamp-2 break-words text-sm">{job.prompt}</p>
                 {job.error_message && job.status !== "succeeded" ? (
                   <p className="mt-1.5 text-xs text-muted-foreground">
                     {job.status === "needs_review"
-                      ? "We couldn't confirm what happened to this job, so it wasn't sent again. An operator will review it; your credits stay reserved until then."
+                      ? "We couldn't confirm what happened to this job, so it wasn't sent again. An operator will review it; your credits or free output stay reserved until then."
                       : job.error_message}
                   </p>
                 ) : null}

@@ -12,6 +12,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useIsMobile } from "@/hooks/use-mobile";
 import {
   ASPECT_RATIOS,
+  creditLabel,
   MAX_PROMPT_CHARS,
   MAX_VOICE_DESCRIPTION,
   modelReady,
@@ -214,7 +215,7 @@ export function SettingsPanel({ draft, onChange, models, model, cap, ready, jobs
                 <span className="min-w-0">
                   <span className="block truncate text-sm font-medium">{m.label}</span>
                   <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
-                    <span className="font-mono tabular-nums text-foreground">{m.credits} credits</span>
+                    <span className="font-mono tabular-nums text-foreground">{creditLabel(m.credits)}</span>
                     <span className="inline-flex items-center gap-1">
                       <span aria-hidden className={`size-1.5 rounded-full ${on ? "bg-success" : "bg-muted-foreground/50"}`} />
                       {PROVIDER_NAME[m.provider]} {on ? "ready" : "not ready yet"}
@@ -279,7 +280,7 @@ export function SettingsPanel({ draft, onChange, models, model, cap, ready, jobs
       ) : null}
 
       <section aria-labelledby="set-outputs">
-        <SectionTitle id="set-outputs" note={model ? `${model.credits} credits each` : undefined}>Outputs per prompt</SectionTitle>
+        <SectionTitle id="set-outputs" note={model ? `${creditLabel(model.credits)} per paid output` : undefined}>Outputs per prompt</SectionTitle>
         <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-xl border border-input bg-background px-3 py-2">
           <p className="min-w-0 text-xs text-muted-foreground">
             Each output is its own job and its own charge.

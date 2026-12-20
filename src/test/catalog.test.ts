@@ -1,9 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { modelReady, promptLength, providerConnected, quote, readiness, splitBatchPrompts, type ModelOption } from "@/lib/catalog";
+import { outputCost, walletAllowance, STARTER, modelReady, promptLength, providerConnected, quote, readiness, splitBatchPrompts, type ModelOption } from "@/lib/catalog";
 
 const model: ModelOption = { model_key: "image.grok.medium", kind: "image", provider: "topapi", label: "Grok", blurb: "", credits: 6 };
 
 describe("credit quote", () => {
+  it("counts free outputs per kind across models and prices only the remainder", () => {
+    expect(outputCost({ ...model, credits: 1 }, 4, STARTER)).toEqual({ free: 3, paid: 1, total: 1 });
+    const video = { ...model, kind: "video" as const, credits: 30 };
+    expect(outputCost(video, 2, STARTER).total).toBe(0);
+    expect(outputCost(video, 3, STARTER).total).toBe(30);
+    expect(outputCost(video, 2, walletAllowance({ free_videos: 0, free_images: 3 })).total).toBe(60);
+    expect(outputCost(video, 1, walletAllowance({ balance: 100 })).total).toBe(30);
+    expect(walletAllowance(null)).toBeNull();
+  });
   it("charges the model's whole-credit price once per prompt", () => {
     const q = quote(model, ["a", "b", "c"]);
     expect(q.total).toBe(18);

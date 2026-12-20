@@ -41,8 +41,8 @@ vi.mock("@/lib/studio.functions", async (orig) => ({
   getAccount: async () => ({ balance: 0, isAdmin: false }),
   getCatalog: async () => ({
     models: [{ model_key: "image.medium", kind: "image", label: "Medium", provider: "topapi", credits: 8 }],
-    ready: { image: true }, maxActiveJobs: 3, maxBatchSize: 4,
-    payments: { mode: "test", methods: [] }, plans: [],
+    starterEnabled: true, ready: { image: true }, maxActiveJobs: 3, maxBatchSize: 4,
+    payments: { mode: "test", methods: [] }, plans: [{ key: "scene-1000", kind: "pack", credits: 1000, price_mmk: 20000, price_mmk_confirmed: true, name: "Scene credits", id: "pack" }],
   }),
 }));
 
@@ -78,12 +78,18 @@ it.each([
   await screen.findByRole("heading", { name: title });
   expect(router.state.location.pathname).toBe(path);
   expect(screen.getAllByRole("link", { name: "Sign in" }).some((link) => link.getAttribute("href") === "/auth")).toBe(true);
+  if (path === "/credits") {
+    expect(screen.getByText("20,000 MMK")).toBeInTheDocument();
+    expect(screen.queryByText("30-day subscriptions")).toBeNull();
+    expect(screen.getByText(/No expiry/)).toBeInTheDocument();
+  }
   expect(mocks.privateQuery).not.toHaveBeenCalled();
 });
 
 it("returns from sign-in with the edited example and settings, without submitting", async () => {
   const router = visit("/");
   fireEvent.click(await screen.findByRole("button", { name: /Use example prompt: Golden hour/ }));
+  expect(screen.getByText(/Sign in to get 2 free videos/)).toBeInTheDocument();
   const prompt = screen.getByRole("textbox", { name: "Prompt" });
   expect((prompt as HTMLTextAreaElement).value).toContain("fisherman");
   const edited = "အင်းလေးကန်မှာ နေဝင်ချိန်";
@@ -99,7 +105,10 @@ it("returns from sign-in with the edited example and settings, without submittin
   expect(router.state.location.pathname).toBe("/");
   expect(screen.getByRole("radio", { name: "Advanced" })).toHaveAttribute("aria-checked", "true");
   expect(screen.getByTestId("settings-summary")).toHaveTextContent("Medium · 9:16");
-  expect(screen.getByRole("button", { name: "Generate" })).toBeInTheDocument();
+  const generate = screen.getByRole("button", { name: "Generate" });
+  await waitFor(() => expect(generate).toBeEnabled());
+  fireEvent.click(generate);
+  expect(await screen.findByRole("button", { name: "Generate for free" })).toBeEnabled();
   expect(mocks.submit).not.toHaveBeenCalled();
 });
 

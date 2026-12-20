@@ -188,7 +188,7 @@ function Library() {
             <>
               <DialogHeader>
                 <DialogTitle>{open.model_label}</DialogTitle>
-                <DialogDescription>{timeAgo(open.created_at)} · {open.credits} credits{open.aspect_ratio ? ` · ${open.aspect_ratio}` : ""}</DialogDescription>
+                <DialogDescription>{timeAgo(open.created_at)} · {open.credits === 0 ? "Free" : open.credits === 1 ? "1 credit" : open.credits + " credits"}{open.aspect_ratio ? ` · ${open.aspect_ratio}` : ""}</DialogDescription>
               </DialogHeader>
               <div className="overflow-hidden rounded-lg bg-background">
                 {!urlFor(open.result_path) ? (

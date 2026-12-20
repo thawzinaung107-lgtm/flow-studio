@@ -13,6 +13,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { useAuth } from "@/hooks/use-auth";
+import { STARTER, STARTER_PACK, creditLabel } from "@/lib/catalog";
 import { formatMmk, MAX_PROOF_BYTES, METHOD_LABEL, orderMessage, PROOF_ACCEPT, referenceOk, sniffImageType, type PaymentMethodKey } from "@/lib/payments";
 import { billingQuery, catalogQuery } from "@/lib/queries";
 import { SAMPLE_RECEIPT_BASE64, sampleReceiptBytes } from "@/lib/sample-receipt";
@@ -22,9 +23,9 @@ export const Route = createFileRoute("/credits")({
   head: () => ({
     meta: [
       { title: "Credits and plans · Scene Flow" },
-      { name: "description", content: "Scene Flow credit packs and 30-day plans in MMK, paid by KBZPay or WavePay transfer and checked by an operator. Nothing renews automatically." },
+      { name: "description", content: "Scene Flow credits in MMK, paid by KBZPay or WavePay transfer and checked by an operator. Nothing renews automatically." },
       { property: "og:title", content: "Credits and plans · Scene Flow" },
-      { property: "og:description", content: "Credit packs and 30-day plans in MMK, paid by KBZPay or WavePay transfer. Nothing renews automatically." },
+      { property: "og:description", content: "Credits in MMK, paid by KBZPay or WavePay transfer. Nothing renews automatically." },
       { property: "og:type", content: "website" },
     ],
   }),
@@ -64,6 +65,9 @@ function Credits() {
   const [flow, setFlow] = useState<Flow>(null);
   const [method, setMethod] = useState<PaymentMethodKey | "">("");
   const [viewProof, setViewProof] = useState<string | null>(null);
+  const starter = catalog.starterEnabled;
+  const hasPack = catalog.plans.some((p) => p.key === STARTER_PACK);
+  const remaining = billing.data?.remaining ?? STARTER;
   const test = catalog.payments.mode === "test";
   const plan = flow?.step === "method" ? catalog.plans.find((p) => p.id === flow.planId) : undefined;
   const refresh = () => {
@@ -93,15 +97,30 @@ function Credits() {
 
   return (
     <div>
-      <PageHeader title="Credits" lead="Plans, packs and every credit movement." />
+      <PageHeader title="Credits" lead={hasPack ? "One-time credit packs. No expiry or automatic renewal." : "Plans, packs and every credit movement."} />
 
       {!ready ? <LoadingRows label="Checking your session" rows={1} /> : !user ? <GuestState section="credits" /> : null}
+
+      {(starter || hasPack) && (
+        <section aria-label="Free outputs and prices" className="mb-6 rounded-xl border border-primary/30 bg-primary/5 p-4">
+          <h2 className="font-semibold text-primary">{!starter ? "Credits per output" : user ? "Free outputs left" : "Sign in for 2 free videos and 3 free images"}</h2>
+          {starter && user && <p className="mt-1 font-mono text-lg tabular-nums">{billing.data ? `${remaining.video} videos · ${remaining.image} images` : billing.isError ? "Unavailable" : "…"}</p>}
+          {starter && <p className="mt-1 text-sm text-muted-foreground">Once per account, across all available models. Free outputs are used first. Each additional output costs the rate below.</p>}
+          <ul className="mt-4 grid gap-x-6 gap-y-2 text-sm sm:grid-cols-2">
+            {catalog.models.map((m) => (
+              <li key={m.model_key} className="flex justify-between gap-3 border-t border-border pt-2">
+                <span>{m.label}</span><span className="shrink-0 font-mono tabular-nums">{creditLabel(m.credits)}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {test ? (
         <p className="mb-6 flex gap-2.5 rounded-xl border border-warning/30 bg-warning/10 p-3.5 text-sm text-warning">
           <FlaskConical className="mt-0.5 size-4 shrink-0" aria-hidden />
           <span>
-            <strong className="font-semibold">Test mode. Don't send any money.</strong> Orders here are simulations with a built-in sample receipt, and the prices are examples. An approved test order adds test credits, which can't be used to generate. Nothing renews automatically.
+            <strong className="font-semibold">Test mode. Don't send any money.</strong> Orders here are simulations with a built-in sample receipt. An approved test order adds test credits, which can't be used to generate. Nothing renews automatically.
           </span>
         </p>
       ) : (
@@ -125,6 +144,13 @@ function Credits() {
               <p className="text-xs text-muted-foreground">from test orders · can't be spent</p>
             </div>
           ) : null}
+          {hasPack && !current ? (
+            <div className="rounded-xl border border-border bg-card p-4">
+              <p className="text-xs uppercase tracking-wide text-muted-foreground">Purchased credits</p>
+              <p className="mt-1 text-lg font-medium">No expiry</p>
+              <p className="text-xs text-muted-foreground">Use your balance at any time.</p>
+            </div>
+          ) : (
           <div className="rounded-xl border border-border bg-card p-4">
             <p className="text-xs uppercase tracking-wide text-muted-foreground">Current period</p>
             {current ? (
@@ -136,15 +162,16 @@ function Credits() {
               <p className="mt-1 text-sm text-muted-foreground">{billing.isPending ? "…" : "No active subscription period"}</p>
             )}
           </div>
+          )}
         </div>
       ) : null}
 
-      {(["subscription", "pack"] as const).map((kind) => (
+      {(["subscription", "pack"] as const).filter((kind) => catalog.plans.some((p) => p.kind === kind)).map((kind) => (
         <section key={kind} aria-labelledby={`${kind}-heading`} className="mb-8">
           <h2 id={`${kind}-heading`} className="mb-3 text-base font-semibold tracking-tight">{kind === "subscription" ? "30-day subscriptions" : "Credit packs"}</h2>
           <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {catalog.plans.filter((p) => p.kind === kind).map((p) => {
-              const example = test || !p.price_mmk_confirmed;
+              const example = !p.price_mmk_confirmed;
               return (
                 <li key={p.id} className="flex flex-col rounded-xl border border-border bg-card p-4">
                   <h3 className="text-sm font-medium">{p.name}</h3>
@@ -224,7 +251,7 @@ function Credits() {
                   {billing.data.ledger.map((l) => (
                     <li key={l.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 p-3.5">
                       <div className="min-w-0">
-                        <p className="truncate text-sm">{LEDGER_LABEL[l.kind] ?? l.kind} · <span className="text-muted-foreground">{l.note}</span></p>
+                        <p className="truncate text-sm">{l.note.startsWith("Free ") && l.kind === "settle" ? "Used" : LEDGER_LABEL[l.kind] ?? l.kind} · <span className="text-muted-foreground">{l.note}</span></p>
                         <p className="text-xs text-muted-foreground">{timeAgo(l.created_at)} {l.mode === "test" ? <TestTag /> : null}</p>
                       </div>
                       <div className="text-right font-mono text-sm tabular-nums">
@@ -268,7 +295,7 @@ function Credits() {
               </RadioGroup>
             </fieldset>
             <div className="rounded-lg bg-secondary p-3">
-              <p className="text-xs text-muted-foreground">{test ? "Simulated amount (example price)" : "Amount to transfer"}</p>
+              <p className="text-xs text-muted-foreground">{test ? "Simulated amount" : "Amount to transfer"}</p>
               <p className="font-mono text-xl font-semibold tabular-nums">{plan ? formatMmk(plan.price_mmk) : ""}</p>
             </div>
             <DialogFooter>
@@ -358,7 +385,7 @@ function ProofStep({ orderId, onDone }: { orderId: string; onDone: () => void })
       </DialogHeader>
 
       <div className="rounded-lg bg-secondary p-3">
-        <p className="text-xs text-muted-foreground">{test ? "Simulated amount (example price)" : "Transfer exactly"}</p>
+        <p className="text-xs text-muted-foreground">{test ? "Simulated amount" : "Transfer exactly"}</p>
         <div className="flex items-center justify-between gap-2">
           <p className="font-mono text-2xl font-semibold tabular-nums" data-testid="order-amount">{formatMmk(o.amountMmk)}</p>
           {!test ? <Button type="button" size="sm" variant="outline" onClick={() => void copy(String(o.amountMmk), "Amount")}><Copy aria-hidden /> Copy</Button> : null}

@@ -22,6 +22,9 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import { AttachPanel, DirectionPanel, ResponsivePanel, Segmented, SettingsPanel, VoiceTray, type Slot } from "@/components/composer-panels";
 import { useAuth } from "@/hooks/use-auth";
 import {
+  creditLabel,
+  outputCost,
+  STARTER,
   isTopapiVideo,
   MAX_PROMPT_CHARS,
   MAX_VOICE_DESCRIPTION,
@@ -59,6 +62,7 @@ interface Props {
   ready: Readiness;
   maxBatchSize: number;
   maxActiveJobs: number;
+  starterEnabled?: boolean;
 }
 
 const MYANMAR = /[\u1000-\u109F\uAA60-\uAA7F\uA9E0-\uA9FF]/;
@@ -116,7 +120,7 @@ function Tip({ label, children }: { label: string; children: ReactNode }) {
 const ICON_BUTTON =
   "focus-ring relative inline-flex size-9 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:pointer-events-none disabled:opacity-40 aria-disabled:cursor-not-allowed aria-disabled:opacity-50 aria-expanded:bg-accent aria-expanded:text-accent-foreground";
 
-export function Composer({ draft, onChange, models, ready, maxBatchSize, maxActiveJobs }: Props) {
+export function Composer({ starterEnabled, draft, onChange, models, ready, maxBatchSize, maxActiveJobs }: Props) {
   const { user, ready: authReady } = useAuth();
   const userId = user?.id ?? null;
   const queryClient = useQueryClient();
@@ -146,7 +150,8 @@ export function Composer({ draft, onChange, models, ready, maxBatchSize, maxActi
   const suffix = directionSuffix(draft.mode === "advanced" ? draft.guidance : null, draft.composition, draft.kind, cap);
   const finalPrompts = rawPrompts.map((p) => composePrompt(p, suffix));
   const jobs = finalPrompts.length * draft.outputs;
-  const total = (model?.credits ?? 0) * jobs;
+  const remaining = user && account.data ? account.data.remaining ?? (starterEnabled ? STARTER : null) : null;
+  const { free, paid, total } = outputCost(model, jobs, remaining);
   const maxJobs = Math.min(maxBatchSize, maxActiveJobs);
   const directionCount = guidanceCount(draft.guidance, draft.kind);
 
@@ -269,7 +274,7 @@ export function Composer({ draft, onChange, models, ready, maxBatchSize, maxActi
   // ── Dock state ──
   const [panel, setPanel] = useState<PanelName | null>(null);
   const [voiceOpen, setVoiceOpen] = useState(false);
-  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [confirmation, setConfirmation] = useState<string | null>(null);
   const [saveOpen, setSaveOpen] = useState(false);
   const [title, setTitle] = useState("");
   const [enhance, setEnhance] = useState<{ suggestion: string; text: string } | null>(null);
@@ -334,6 +339,9 @@ export function Composer({ draft, onChange, models, ready, maxBatchSize, maxActi
   // One key per confirmed submission. A retry after a dropped connection reuses it, so the same work
   // can never be charged or queued twice; any change to what would be sent starts a fresh key.
   const signature = JSON.stringify(payload);
+  const quoteKey = JSON.stringify([signature, total, free]);
+  const confirmOpen = confirmation !== null;
+  const changed = confirmation !== quoteKey;
   const batchKey = useRef<string | null>(null);
   useEffect(() => {
     batchKey.current = null;
@@ -343,15 +351,19 @@ export function Composer({ draft, onChange, models, ready, maxBatchSize, maxActi
     mutationFn: async () => {
       if (!payload) throw new Error("no model");
       batchKey.current ??= crypto.randomUUID();
-      return submit({ data: { batchKey: batchKey.current, ...payload } });
+      return submit({ data: { batchKey: batchKey.current, expectedTotal: total, ...payload } });
     },
     onSuccess: (result) => {
       if (!result.ok) {
+        if (["quote_changed", "insufficient_credits", "unknown_model"].includes(result.code)) {
+          setConfirmation(null);
+          for (const key of ["account", "billing", "catalog"]) void queryClient.invalidateQueries({ queryKey: [key] });
+        }
         toast.error(submitErrorMessage(result.code));
         if (result.code === "bad_images") void queryClient.invalidateQueries({ queryKey: ["input-links"] });
         return;
       }
-      setConfirmOpen(false);
+      setConfirmation(null);
       batchKey.current = null;
       setUndo(null);
       onChange({ text: "", ...(draftRef.current.keepVoice ? {} : { voice: "", voiceDescription: "" }) });
@@ -361,7 +373,7 @@ export function Composer({ draft, onChange, models, ready, maxBatchSize, maxActi
       toast.success(result.jobIds.length === 1 ? "Added to your queue" : `${result.jobIds.length} jobs added to your queue`);
       void navigate({ to: "/queue" });
     },
-    onError: () => toast.error("We couldn't reach the server. Nothing was charged; you can try again safely."),
+    onError: () => toast.error("Submission unconfirmed. Check Queue or retry the same request."),
   });
 
   const saveMutation = useMutation({
@@ -401,13 +413,17 @@ export function Composer({ draft, onChange, models, ready, maxBatchSize, maxActi
   const clipLine = topVideo
     ? [draft.videoRatio, "10s", "sound on", `voice: ${draft.voice ? (VOICE_NAME[draft.voice] ?? draft.voice) : "provider default"}`, imageMode === "text" ? "text only" : `${IMAGE_MODE_LABEL[imageMode].toLowerCase()} (${slots.length})`].join(" · ")
     : null;
-  const costLine = model && jobs > 0 ? `${jobs} × ${model.credits} = ${total.toLocaleString()} credits` : model ? `${model.credits} credits each` : "";
+  const costLine = !model ? "" : !jobs
+    ? remaining?.[model.kind] ? `${remaining[model.kind]} free left · then ${creditLabel(model.credits)} each` : `${creditLabel(model.credits)} each`
+    : free ? `${free} free${paid ? ` + ${paid} × ${model.credits}` : ""} = ${creditLabel(total)}`
+    : `${jobs} × ${model.credits} = ${creditLabel(total)}`;
   const notice = blocker
     ? { tone: "text-destructive", text: blocker, alert: true }
     : !kindReady
       ? { tone: "text-warning", text: `${providerLabel} isn't ready yet. Nothing will be sent or charged${draft.kind === "video" ? ", and a clip is never moved to the other provider" : ""}.`, alert: false }
       : !user
-        ? { tone: "text-muted-foreground", text: "Sign in to generate and save results. Your prompt and settings stay here.", alert: false }
+        ? { tone: "text-muted-foreground", text: starterEnabled ? "Sign in to get 2 free videos and 3 free images on any available model." : "Sign in to generate and save results. Your prompt and settings stay here.", alert: false }
+        : account.isError ? { tone: "text-destructive", text: "Could not load your balance. Refresh to try again.", alert: true }
         : null;
 
   return (
@@ -559,7 +575,7 @@ export function Composer({ draft, onChange, models, ready, maxBatchSize, maxActi
             {user ? (
               <Tip label={kindReady ? "Generate: you confirm the cost first" : `${providerLabel} isn't ready yet`}>
                 <span className="shrink-0">
-                  <Button size="icon" aria-label="Generate" className="size-10 rounded-full" disabled={!kindReady || finalPrompts.length === 0 || !!blocker || short} onClick={() => setConfirmOpen(true)}>
+                  <Button size="icon" aria-label="Generate" className="size-10 rounded-full" disabled={!kindReady || finalPrompts.length === 0 || !!blocker || short || !account.data || account.isError} onClick={() => setConfirmation(quoteKey)}>
                     <ArrowUp className="size-5" />
                   </Button>
                 </span>
@@ -657,17 +673,19 @@ export function Composer({ draft, onChange, models, ready, maxBatchSize, maxActi
         </DialogContent>
       </Dialog>
 
-      <AlertDialog open={confirmOpen} onOpenChange={(open) => !submitMutation.isPending && setConfirmOpen(open)}>
+      <AlertDialog open={confirmOpen} onOpenChange={(open) => !submitMutation.isPending && setConfirmation(open ? quoteKey : null)}>
         <AlertDialogContent className="max-h-[90dvh] overflow-y-auto">
           <AlertDialogHeader>
-            <AlertDialogTitle>Confirm {total.toLocaleString()} credits</AlertDialogTitle>
+            <AlertDialogTitle>{total === 0 ? "Confirm free generation" : "Confirm " + creditLabel(total)}</AlertDialogTitle>
             <AlertDialogDescription asChild>
               <div className="space-y-3 text-left">
                 <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-sm">
                   <dt className="text-muted-foreground">Model</dt><dd className="truncate text-foreground">{model?.label}</dd>
                   {clipLine ? (<><dt className="text-muted-foreground">Clip</dt><dd className="text-xs text-foreground">{clipLine}</dd></>) : null}
                   <dt className="text-muted-foreground">Jobs</dt>
-                  <dd className="text-foreground">{finalPrompts.length} prompt{finalPrompts.length === 1 ? "" : "s"} × {draft.outputs} output{draft.outputs === 1 ? "" : "s"} = {jobs} × {model?.credits} credits</dd>
+                  <dd className="text-foreground">{finalPrompts.length} prompt{finalPrompts.length === 1 ? "" : "s"} × {draft.outputs} output{draft.outputs === 1 ? "" : "s"} = {jobs}</dd>
+                  <dt className="text-muted-foreground">Cost</dt>
+                  <dd className="text-foreground">{costLine}</dd>
                   <dt className="text-muted-foreground">Balance after</dt>
                   <dd className="font-mono tabular-nums text-foreground">{balance !== undefined ? (balance - total).toLocaleString() : "…"}</dd>
                 </dl>
@@ -675,14 +693,15 @@ export function Composer({ draft, onChange, models, ready, maxBatchSize, maxActi
                   <p className="mb-1 text-xs text-muted-foreground">{finalPrompts.length > 1 ? `Prompt 1 of ${finalPrompts.length}, as sent` : "Prompt as sent"}</p>
                   <p dir="auto" className="max-h-32 overflow-y-auto whitespace-pre-wrap break-words rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground">{finalPrompts[0]}</p>
                 </div>
-                <p>Credits are set aside now and returned automatically if a job fails or you cancel it before it starts. The final amount is calculated on the server.</p>
+                {changed && <p role="alert" className="text-warning">Your quote changed. Close this dialog and review the new cost.</p>}
+                <p>{starterEnabled ? "Free outputs are used first. " : ""}If a job fails or you cancel before it starts, the reservation is returned.</p>
               </div>
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel disabled={submitMutation.isPending}>Not yet</AlertDialogCancel>
-            <Button onClick={() => submitMutation.mutate()} disabled={submitMutation.isPending}>
-              {submitMutation.isPending ? "Submitting…" : `Submit for ${total.toLocaleString()} credits`}
+            <Button onClick={() => submitMutation.mutate()} disabled={submitMutation.isPending || short || account.isError || changed}>
+              {submitMutation.isPending ? "Submitting…" : total === 0 ? "Generate for free" : `Submit for ${creditLabel(total)}`}
             </Button>
           </AlertDialogFooter>
         </AlertDialogContent>

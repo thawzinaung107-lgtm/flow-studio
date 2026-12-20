@@ -106,9 +106,33 @@ export function quote(model: ModelOption | undefined, prompts: string[]): Quote 
   return { lines, total: lines.reduce((sum, line) => sum + line.credits, 0) };
 }
 
+// The pack can go live independently of the starter allowance.
+export const STARTER_PACK = "scene-1000";
+export const STARTER = { video: 2, image: 3 } as const;
+export type Allowance = Record<JobKind, number>;
+
+/** No wallet means no submissions yet. Existing pre-rollout wallets have no allowance fields. */
+export function walletAllowance(wallet: unknown): Allowance | null {
+  if (!wallet || typeof wallet !== "object") return null;
+  const { free_images, free_videos } = wallet as Record<string, unknown>;
+  if (typeof free_images !== "number" || typeof free_videos !== "number") return { image: 0, video: 0 };
+  return { image: free_images, video: free_videos };
+}
+
+export function outputCost(model: ModelOption | undefined, jobs: number, remaining?: Allowance | null) {
+  const free = model ? Math.min(jobs, remaining?.[model.kind] ?? 0) : 0;
+  const paid = jobs - free;
+  return { free, paid, total: paid * (model?.credits ?? 0) };
+}
+
+export function creditLabel(n: number) {
+  return n.toLocaleString() + (n === 1 ? " credit" : " credits");
+}
+
 const SUBMIT_MESSAGES: Record<string, string> = {
   generation_disabled: "Generation isn't switched on yet. An operator has to finish setup first.",
   provider_unconfigured: "The provider behind this model isn't connected yet. Nothing was sent or charged.",
+  quote_changed: "Your free allowance or price changed. Review the updated cost before submitting.",
   insufficient_credits: "You don't have enough credits for this.",
   concurrency_limit: "You already have the maximum number of jobs in progress. Wait for one to finish.",
   rate_limit: "You're submitting too quickly. Try again in a minute.",

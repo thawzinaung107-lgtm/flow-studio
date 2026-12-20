@@ -54,6 +54,16 @@ describe("submitting jobs", () => {
     state.inputLookups = 0;
   });
 
+  it("forwards zero as a quote check across multiple outputs without setting a price", async () => {
+    await submitJobs("u1", KEY, [{ modelKey: TOP, prompt: "x", aspectRatio: "9:16" }], 2, 0);
+    const items = state.rpc[0]?.args._items ?? [];
+    expect(items).toHaveLength(2);
+    for (const item of items) {
+      expect(item).toHaveProperty("expected_total", 0);
+      expect(item).not.toHaveProperty("credits");
+    }
+  });
+
   it("queues a TopAPI clip with no Flow sandbox, passing only the stored model key and its own inputs", async () => {
     const res = await submitJobs("u1", KEY, [
       { modelKey: "video.topapi.omni-flash-10s", prompt: "a", aspectRatio: "9:16", voice: "aria", voiceDescription: "calm" },

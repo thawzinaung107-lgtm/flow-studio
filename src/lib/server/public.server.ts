@@ -41,7 +41,7 @@ export async function loadCatalog() {
   const [models, plans, settings, ready, payments] = await Promise.all([
     db.from("model_prices").select("model_key, kind, provider, label, blurb, credits").eq("active", true).order("sort"),
     db.from("plans").select("id, key, name, kind, credits, price_mmk, price_mmk_confirmed, period_days, blurb").eq("active", true).order("sort"),
-    db.from("app_settings").select("image_generation_enabled, video_generation_enabled, topapi_video_enabled, commercial_terms_verified, max_batch_size, max_active_jobs_per_user").single(),
+    db.from("app_settings").select("*").single(),
     providerReadiness(),
     paymentsPublic(),
   ]);
@@ -54,6 +54,8 @@ export async function loadCatalog() {
       provider: m.provider === "flow2api" ? ("flow2api" as const) : ("topapi" as const),
     })),
     plans: plans.data,
+    // Only advertise free outputs when the database has enabled reservations.
+    starterEnabled: "starter_enabled" in s && s.starter_enabled === true,
     payments,
     maxBatchSize: s.max_batch_size,
     maxActiveJobs: s.max_active_jobs_per_user,

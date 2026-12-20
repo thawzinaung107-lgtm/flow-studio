@@ -258,13 +258,13 @@ function Admin() {
                 {data.reviewJobs.map((j) => (
                   <li key={j.id} className="grid gap-2 py-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
                     <div className="min-w-0">
-                      <p className="truncate text-sm font-medium">{j.model_label} · {j.credits} credits · {j.error_code}</p>
+                      <p className="truncate text-sm font-medium">{j.model_label} · {j.credits === 0 ? "Free" : j.credits + " cr"} · {j.error_code}</p>
                       <p className="text-xs text-muted-foreground">{j.error_message}</p>
                       <p className="truncate font-mono text-[11px] text-muted-foreground">{j.id}{j.provider_job_id ? ` · provider ${j.provider_job_id}` : ""}</p>
                     </div>
                     <div className="flex gap-2">
                       {j.provider_job_id ? <Button size="sm" variant="outline" disabled={job.isPending} onClick={() => job.mutate({ jobId: j.id, action: "recheck" })}>Check provider again</Button> : null}
-                      <Button size="sm" disabled={job.isPending} onClick={() => job.mutate({ jobId: j.id, action: "refund" })}>Return credits</Button>
+                      <Button size="sm" disabled={job.isPending} onClick={() => job.mutate({ jobId: j.id, action: "refund" })}>{j.credits === 0 ? "Return free output" : "Return credits"}</Button>
                     </div>
                   </li>
                 ))}
@@ -344,7 +344,7 @@ function Admin() {
         </TabsContent>
 
         <TabsContent value="pricing" className="space-y-4">
-          <Card title="Model prices (credits per job)" aside={<span className="text-xs text-muted-foreground">Example prices until you set real ones</span>}>
+          <Card title="Model prices (credits per job)" aside={<span className="text-xs text-muted-foreground">Paid rate per output</span>}>
             <ul className="divide-y divide-border">
               {data.models.map((m) => (
                 <PriceRow key={m.model_key} label={m.label} a={m.credits} active={m.active} busy={model.isPending}

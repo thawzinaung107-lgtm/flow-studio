@@ -74,6 +74,7 @@ function Studio() {
       <Composer
         draft={draft}
         onChange={update}
+        starterEnabled={catalog.starterEnabled}
         models={catalog.models}
         ready={catalog.ready}
         maxBatchSize={catalog.maxBatchSize}
