@@ -18,4 +18,9 @@ insert into public.plans (key,name,kind,credits,price_minor,currency,period_days
 values ('scene-1000','Scene Flow 1,000','pack',1000,0,'MMK',null,'One-time purchase. Credits never expire.',1,20000,true);
 update public.plans set active=false where active and key <> 'scene-1000';
 update public.model_prices set credits=1 where kind='image';
+-- Fixed per-output rates selected by the operator. Omni uses the 10s/720p
+-- benchmark even when the provider chooses the actual duration or resolution.
+update public.model_prices set credits=10 where model_key='video.veo-3.1-lite';
+update public.model_prices set credits=30 where model_key in ('video.omni-1.2-flash','video.topapi.omni-flash-10s');
+update public.model_prices set active=false where model_key in ('video.veo-3.1-fast','video.veo-3.1-quality');
 commit;

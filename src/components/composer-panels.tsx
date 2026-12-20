@@ -199,7 +199,7 @@ export function SettingsPanel({ draft, onChange, models, model, cap, ready, jobs
         <SectionTitle id="set-model">Model</SectionTitle>
         {kindModels.length === 0 ? <p className="text-sm text-muted-foreground">No models are available for this type right now.</p> : null}
         <div role="radiogroup" aria-labelledby="set-model" onKeyDown={radioKeys} className="space-y-1.5">
-          {kindModels.map((m) => {
+          {kindModels.map((m, index) => {
             const selected = model?.model_key === m.model_key;
             const on = modelReady(m, ready);
             return (
@@ -208,7 +208,7 @@ export function SettingsPanel({ draft, onChange, models, model, cap, ready, jobs
                 type="button"
                 role="radio"
                 aria-checked={selected}
-                tabIndex={selected ? 0 : -1}
+                tabIndex={selected || (!model && index === 0) ? 0 : -1}
                 onClick={() => onChange({ modelKey: m.model_key })}
                 className="focus-ring grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-xl border border-input bg-background px-3 py-2.5 text-left transition-colors hover:border-muted-foreground/40 aria-checked:border-primary aria-checked:bg-accent"
               >

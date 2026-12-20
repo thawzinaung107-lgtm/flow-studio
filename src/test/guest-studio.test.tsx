@@ -40,8 +40,12 @@ vi.mock("@/lib/studio.functions", async (orig) => ({
   advanceMyJobsFn: async () => ({ waiting: 0 }),
   getAccount: async () => ({ balance: 0, isAdmin: false }),
   getCatalog: async () => ({
-    models: [{ model_key: "image.medium", kind: "image", label: "Medium", provider: "topapi", credits: 8 }],
-    starterEnabled: true, ready: { image: true }, maxActiveJobs: 3, maxBatchSize: 4,
+    models: [
+      { model_key: "image.medium", kind: "image", label: "Medium", provider: "topapi", credits: 1 },
+      { model_key: "video.veo-3.1-lite", kind: "video", label: "Veo Lite", provider: "flow2api", credits: 10 },
+      { model_key: "video.topapi.omni-flash-10s", kind: "video", label: "Omni Flash", provider: "topapi", credits: 30 },
+    ],
+    starterEnabled: true, ready: { image: true, flowVideo: false, topapiVideo: true }, maxActiveJobs: 3, maxBatchSize: 4,
     payments: { mode: "test", methods: [] }, plans: [{ key: "scene-1000", kind: "pack", credits: 1000, price_mmk: 20000, price_mmk_confirmed: true, name: "Scene credits", id: "pack" }],
   }),
 }));
@@ -120,4 +124,11 @@ it("restores video settings but never transfers account-specific image IDs", () 
   };
   saveGuestDraft({ ...draft, imageIds: ["40daeb4d-9269-4e5d-9a94-bf9cc81132ab"], inputOwner: "other" }, "video.omni");
   expect(restoreStudioDraft()).toEqual({ ...draft, modelKey: "video.omni" });
+});
+
+it("defaults video examples to a ready provider and shows its actual rate", async () => {
+  visit("/");
+  fireEvent.click(await screen.findByRole("button", { name: /Use example prompt: Bagan/ }));
+  expect(screen.getByTestId("settings-summary")).toHaveTextContent("Omni Flash");
+  expect(screen.getByText("1 × 30 = 30 credits")).toBeInTheDocument();
 });

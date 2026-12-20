@@ -15,6 +15,12 @@ begin
   assert (select count(*) from public.plans where active)=1;
   assert not exists (select from public.model_prices where kind='image' and credits<>1);
 
+  assert (select credits=10 from public.model_prices where model_key='video.veo-3.1-lite');
+  assert (select count(*) from public.model_prices where model_key in
+    ('video.omni-1.2-flash','video.topapi.omni-flash-10s') and credits=30)=2;
+  assert not exists (select from public.model_prices where active and model_key in
+    ('video.veo-3.1-fast','video.veo-3.1-quality'));
+
   -- Both step-by-step payment paths use the same pack, but spendable balances stay separate.
   r := public.create_transfer_order(u, 'buyer@example.org', p, 'wavepay');
   o := (r->>'order_id')::uuid;

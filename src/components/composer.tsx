@@ -137,7 +137,10 @@ export function Composer({ starterEnabled, draft, onChange, models, ready, maxBa
 
   // ── What is selected, and what that model can really do ──
   const kindModels = models.filter((m) => m.kind === draft.kind);
-  const model = kindModels.find((m) => m.model_key === draft.modelKey) ?? kindModels[0];
+  // Default a new draft to an available model. Never replace an explicit selection.
+  const model = draft.modelKey
+    ? kindModels.find((m) => m.model_key === draft.modelKey)
+    : kindModels.find((m) => modelReady(m, ready)) ?? kindModels[0];
   const cap = capabilityOf(model);
   const topVideo = isTopapiVideo(model);
   const topModel = models.find((m) => isTopapiVideo(m));
@@ -301,7 +304,7 @@ export function Composer({ starterEnabled, draft, onChange, models, ready, maxBa
   const tooLong = finalPrompts.some((p) => promptLength(p) > MAX_PROMPT_CHARS);
   const imagesWrong = topVideo && imageMode !== "text" && !imageCountOk(imageMode, slots.length);
   const blocker = !model
-    ? "No models are available for this type right now."
+    ? kindModels.length ? "Your previous model is unavailable. Choose another in Model and settings." : "No models are available for this type right now."
     : finalPrompts.length === 0
       ? null
       : tooLong

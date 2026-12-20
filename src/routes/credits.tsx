@@ -13,7 +13,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { useAuth } from "@/hooks/use-auth";
-import { STARTER, STARTER_PACK, creditLabel } from "@/lib/catalog";
+import { STARTER, STARTER_PACK, creditLabel, modelReady } from "@/lib/catalog";
 import { formatMmk, MAX_PROOF_BYTES, METHOD_LABEL, orderMessage, PROOF_ACCEPT, referenceOk, sniffImageType, type PaymentMethodKey } from "@/lib/payments";
 import { billingQuery, catalogQuery } from "@/lib/queries";
 import { SAMPLE_RECEIPT_BASE64, sampleReceiptBytes } from "@/lib/sample-receipt";
@@ -109,7 +109,7 @@ function Credits() {
           <ul className="mt-4 grid gap-x-6 gap-y-2 text-sm sm:grid-cols-2">
             {catalog.models.map((m) => (
               <li key={m.model_key} className="flex justify-between gap-3 border-t border-border pt-2">
-                <span>{m.label}</span><span className="shrink-0 font-mono tabular-nums">{creditLabel(m.credits)}</span>
+                <span>{m.label}{!modelReady(m, catalog.ready) && <span className="block text-xs text-muted-foreground">Currently unavailable</span>}</span><span className="shrink-0 font-mono tabular-nums">{creditLabel(m.credits)}</span>
               </li>
             ))}
           </ul>
