@@ -57,3 +57,8 @@ Generation test PASSED 2026-12-20 23:03 Yangon: operator grant 100 live
 credits (ledger), user submitted ChatGPT Image Medium (8 credits) in the
 app, job succeeded, settle once, balance 92, 3.3 MB PNG in private media
 bucket. End-to-end migration verified.
+R2 media storage LIVE 2026-12-21: user created bucket flow-studio-media +
+scoped token, filled R2 lines in server .env himself. Verified PUT/GET/LIST/
+DELETE from cPanel; existing library image copied Supabase -> R2 byte-identical
+(3,343,330 bytes, sha256 match). App restarted with R2 env; Supabase media
+bucket kept as fallback copy. Daily DB backup live since 2026-12-20.
