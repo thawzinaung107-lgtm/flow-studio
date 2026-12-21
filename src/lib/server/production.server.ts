@@ -24,6 +24,7 @@ export function startProductionWorker() {
     }
   };
   const interval = setInterval(tick, 60_000);
+  if (typeof interval === "object") interval.unref?.();
   void tick();
   return () => clearInterval(interval);
 }

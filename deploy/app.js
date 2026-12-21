@@ -16,5 +16,12 @@ process.env.HOST = process.env.HOST || "127.0.0.1";
 // Run the queue in this long-lived Node process unless an external scheduler is selected.
 process.env.FLOW_STUDIO_WORKER ??= "internal";
 process.chdir(__dirname);
+// Nitro drains HTTP requests for five seconds. Do not let a pending background
+// connection hold the old cPanel process open indefinitely after that drain.
+function finishShutdown() {
+  setTimeout(() => process.exit(0), 7000).unref();
+}
+process.once("SIGTERM", finishShutdown);
+process.once("SIGINT", finishShutdown);
 import("./.output/server/index.mjs")
   .catch((err) => { console.error("Failed to start:", err); process.exit(1); });

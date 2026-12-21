@@ -11,11 +11,27 @@ rm -f bundle.tar.gz
 chmod +x run-server.sh ensure-running.sh worker-tick.sh
 # Keep the server environment private and do not replace it during code deploys.
 if [ -f .env ]; then chmod 600 .env; fi
-# Restart this app only
-for pid in $(pgrep -u "$USER" -f 'node app.js' 2>/dev/null); do
-  if [ "$(readlink /proc/$pid/cwd 2>/dev/null)" = "$HOME/flow-studio" ]; then kill "$pid" || true; fi
+# Limit restarts to this account's Node process in this exact application directory.
+# Older releases kept polling after the HTTP listener closed on SIGTERM.
+stopping=()
+for pid in $(pgrep -u "$USER" -f 'node app.js$' 2>/dev/null); do
+  if [[ /proc/$pid/cwd -ef "$PWD" ]]; then
+    stopping+=("$pid")
+    kill -TERM "$pid" 2>/dev/null || true
+  fi
 done
-sleep 2
+if (( ${#stopping[@]} )); then
+  for poll in {1..8}; do
+    kill -0 "${stopping[@]}" 2>/dev/null || break
+    sleep 1
+  done
+  for pid in "${stopping[@]}"; do
+    if [[ /proc/$pid/cwd -ef "$PWD" ]] && pgrep -u "$USER" -f 'node app.js$' | grep -qx "$pid"; then
+      echo "Stopping a previous Scene Flow process still running after shutdown"
+      kill -KILL "$pid" 2>/dev/null || true
+    fi
+  done
+fi
 # A slow start or a transient process failure must not leave the proxy without a backend.
 for attempt in 1 2 3; do
   ./ensure-running.sh </dev/null

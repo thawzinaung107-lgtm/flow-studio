@@ -6,7 +6,12 @@ import { renderErrorPage } from "./lib/error-page";
 // Only the persistent cPanel process opts in. No timers on edge or development builds.
 if (typeof process !== "undefined" && process.env["FLOW_STUDIO_WORKER"] === "internal") {
   void import("./lib/server/production.server")
-    .then(({ startProductionWorker }) => startProductionWorker())
+    .then(({ startProductionWorker }) => {
+      // Stop polling when the HTTP listener shuts down between releases.
+      const stop = startProductionWorker();
+      process.once("SIGTERM", stop);
+      process.once("SIGINT", stop);
+    })
     .catch(() => console.error("[worker] Could not start the cPanel scheduler"));
 }
 
