@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" version="1.2" baseProfile="tiny-ps" viewBox="0 0 512 512">
+<title>Flow Studio</title>
+<rect width="512" height="512" fill="#b8e62e"/>
+<path d="M150 150 h212 a26 26 0 0 1 26 26 v34 h-34 v-26 H176 a34 34 0 1 0 34 34 h92 a86 86 0 0 1 86 86 v6 a86 86 0 0 1-86 86 H150 a26 26 0 0 1-26-26 v-34 h34 v26 h144 a34 34 0 1 0-34-34 h-92 a86 86 0 0 1-86-86 v-6 a86 86 0 0 1 60-82z" fill="#111111" transform="translate(0,-14)"/>
+<path d="M228 206 l92 50 -92 50 z" fill="#b8e62e" stroke="#111111" stroke-width="14" stroke-linejoin="round"/>
+</svg>

@@ -62,3 +62,8 @@ scoped token, filled R2 lines in server .env himself. Verified PUT/GET/LIST/
 DELETE from cPanel; existing library image copied Supabase -> R2 byte-identical
 (3,343,330 bytes, sha256 match). App restarted with R2 env; Supabase media
 bucket kept as fallback copy. Daily DB backup live since 2026-12-20.
+Auth brand email LIVE 2026-12-22: cPanel SMTP blocked from Supabase, moved to
+Resend (domain verified, DKIM/SPF DNS in cPanel zone), Supabase SMTP
+smtp.resend.com:587 user resend, sender Flow Studio <noreply@aitoolsbydavid.xyz>,
+branded templates installed. Recovery test mail returned 200.
+Register collects phone (metadata, +95 normalised, no verification).
