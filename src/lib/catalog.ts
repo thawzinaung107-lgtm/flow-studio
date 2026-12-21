@@ -19,7 +19,9 @@ export type Provider = "topapi" | "flow2api";
 const PROVIDER_CODE = { topapi: "TPI", flow2api: "FPI" } as const;
 
 export function customerText(text: string) {
-  return text.replace(/topapi/gi, PROVIDER_CODE.topapi).replace(/flow2api/gi, PROVIDER_CODE.flow2api);
+  return text
+    .replace(/topapi/gi, PROVIDER_CODE.topapi)
+    .replace(/flow2api/gi, PROVIDER_CODE.flow2api);
 }
 
 // Jobs and ledger entries keep their original labels, including older provider prefixes.
@@ -27,7 +29,9 @@ export function customerText(text: string) {
 export function customerModelLabel(label: string, provider?: Provider) {
   const cleaned = customerText(label);
   const prefix = /^(TPI|FPI)\s*·\s*/.exec(cleaned);
-  const code = provider ? PROVIDER_CODE[provider] : prefix?.[1] ?? / · (TPI|FPI)$/.exec(cleaned)?.[1] ?? "TPI";
+  const code = provider
+    ? PROVIDER_CODE[provider]
+    : (prefix?.[1] ?? / · (TPI|FPI)$/.exec(cleaned)?.[1] ?? "TPI");
   return cleaned.slice(prefix?.[0].length ?? 0).replace(/ · (TPI|FPI)$/, "") + " · " + code;
 }
 
@@ -68,7 +72,9 @@ type Routed = { kind: JobKind; provider: Provider };
 
 /** Is the provider behind this exact model connected? A missing one is never replaced by another. */
 export function providerConnected(model: Routed, conn: Connections): boolean {
-  return model.provider === "flow2api" ? model.kind === "video" && conn.flowSandbox : conn.topapiKey;
+  return model.provider === "flow2api"
+    ? model.kind === "video" && conn.flowSandbox
+    : conn.topapiKey;
 }
 
 export function readiness(sw: Switches, conn: Connections): Readiness {
@@ -134,11 +140,16 @@ export type Allowance = Record<JobKind, number>;
 export function walletAllowance(wallet: unknown): Allowance | null {
   if (!wallet || typeof wallet !== "object") return null;
   const { free_images, free_videos } = wallet as Record<string, unknown>;
-  if (typeof free_images !== "number" || typeof free_videos !== "number") return { image: 0, video: 0 };
+  if (typeof free_images !== "number" || typeof free_videos !== "number")
+    return { image: 0, video: 0 };
   return { image: free_images, video: free_videos };
 }
 
-export function outputCost(model: ModelOption | undefined, jobs: number, remaining?: Allowance | null) {
+export function outputCost(
+  model: ModelOption | undefined,
+  jobs: number,
+  remaining?: Allowance | null,
+) {
   const free = model ? Math.min(jobs, remaining?.[model.kind] ?? 0) : 0;
   const paid = jobs - free;
   return { free, paid, total: paid * (model?.credits ?? 0) };
@@ -150,11 +161,15 @@ export function creditLabel(n: number) {
 
 const SUBMIT_MESSAGES: Record<string, string> = {
   generation_disabled: "Generation isn't switched on yet. An operator has to finish setup first.",
-  provider_unconfigured: "The provider behind this model isn't connected yet. Nothing was sent or charged.",
+  provider_unconfigured:
+    "The provider behind this model isn't connected yet. Nothing was sent or charged.",
   quote_changed: "Your free allowance or price changed. Review the updated cost before submitting.",
   insufficient_credits: "You don't have enough credits for this.",
-  concurrency_limit: "You already have the maximum number of jobs in progress. Wait for one to finish.",
+  concurrency_limit:
+    "You already have the maximum number of jobs in progress. Wait for one to finish.",
   rate_limit: "You're submitting too quickly. Try again in a minute.",
+  suspended:
+    "Your account is suspended. You can still view your Library and Credits history, but new jobs are blocked.",
   batch_size: "That's more jobs than one submission can hold. Use fewer prompts or outputs.",
   unknown_model: "That model is no longer available.",
   bad_prompt: "Each prompt needs between 1 and 4000 characters.",

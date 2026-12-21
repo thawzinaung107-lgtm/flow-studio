@@ -13,6 +13,9 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as AuthenticatedRouteRouteImport } from './routes/_authenticated/route'
 import { Route as AuthRouteImport } from './routes/auth'
 import { Route as CreditsRouteImport } from './routes/credits'
+import { Route as DataUseRouteImport } from './routes/data-use'
+import { Route as GuideRouteImport } from './routes/guide'
+import { Route as HelpRouteImport } from './routes/help'
 import { Route as PromptsRouteImport } from './routes/prompts'
 import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as AuthenticatedAdminRouteImport } from './routes/_authenticated/admin'
@@ -37,6 +40,21 @@ const AuthRoute = AuthRouteImport.update({
 const CreditsRoute = CreditsRouteImport.update({
   id: '/credits',
   path: '/credits',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const DataUseRoute = DataUseRouteImport.update({
+  id: '/data-use',
+  path: '/data-use',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const GuideRoute = GuideRouteImport.update({
+  id: '/guide',
+  path: '/guide',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const HelpRoute = HelpRouteImport.update({
+  id: '/help',
+  path: '/help',
   getParentRoute: () => rootRouteImport,
 } as any)
 const PromptsRoute = PromptsRouteImport.update({
@@ -74,6 +92,9 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/auth': typeof AuthRoute
   '/credits': typeof CreditsRoute
+  '/data-use': typeof DataUseRoute
+  '/guide': typeof GuideRoute
+  '/help': typeof HelpRoute
   '/prompts': typeof PromptsRoute
   '/reset-password': typeof ResetPasswordRoute
   '/admin': typeof AuthenticatedAdminRoute
@@ -85,6 +106,9 @@ export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/auth': typeof AuthRoute
   '/credits': typeof CreditsRoute
+  '/data-use': typeof DataUseRoute
+  '/guide': typeof GuideRoute
+  '/help': typeof HelpRoute
   '/prompts': typeof PromptsRoute
   '/reset-password': typeof ResetPasswordRoute
   '/admin': typeof AuthenticatedAdminRoute
@@ -98,6 +122,9 @@ export interface FileRoutesById {
   '/_authenticated': typeof AuthenticatedRouteRouteWithChildren
   '/auth': typeof AuthRoute
   '/credits': typeof CreditsRoute
+  '/data-use': typeof DataUseRoute
+  '/guide': typeof GuideRoute
+  '/help': typeof HelpRoute
   '/prompts': typeof PromptsRoute
   '/reset-password': typeof ResetPasswordRoute
   '/_authenticated/admin': typeof AuthenticatedAdminRoute
@@ -111,6 +138,9 @@ export interface FileRouteTypes {
     | '/'
     | '/auth'
     | '/credits'
+    | '/data-use'
+    | '/guide'
+    | '/help'
     | '/prompts'
     | '/reset-password'
     | '/admin'
@@ -122,6 +152,9 @@ export interface FileRouteTypes {
     | '/'
     | '/auth'
     | '/credits'
+    | '/data-use'
+    | '/guide'
+    | '/help'
     | '/prompts'
     | '/reset-password'
     | '/admin'
@@ -134,6 +167,9 @@ export interface FileRouteTypes {
     | '/_authenticated'
     | '/auth'
     | '/credits'
+    | '/data-use'
+    | '/guide'
+    | '/help'
     | '/prompts'
     | '/reset-password'
     | '/_authenticated/admin'
@@ -147,6 +183,9 @@ export interface RootRouteChildren {
   AuthenticatedRouteRoute: typeof AuthenticatedRouteRouteWithChildren
   AuthRoute: typeof AuthRoute
   CreditsRoute: typeof CreditsRoute
+  DataUseRoute: typeof DataUseRoute
+  GuideRoute: typeof GuideRoute
+  HelpRoute: typeof HelpRoute
   PromptsRoute: typeof PromptsRoute
   ResetPasswordRoute: typeof ResetPasswordRoute
   ApiPublicWorkerTickRoute: typeof ApiPublicWorkerTickRoute
@@ -180,6 +219,27 @@ declare module '@tanstack/react-router' {
       path: '/credits'
       fullPath: '/credits'
       preLoaderRoute: typeof CreditsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/data-use': {
+      id: '/data-use'
+      path: '/data-use'
+      fullPath: '/data-use'
+      preLoaderRoute: typeof DataUseRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/guide': {
+      id: '/guide'
+      path: '/guide'
+      fullPath: '/guide'
+      preLoaderRoute: typeof GuideRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/help': {
+      id: '/help'
+      path: '/help'
+      fullPath: '/help'
+      preLoaderRoute: typeof HelpRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/prompts': {
@@ -247,6 +307,9 @@ const rootRouteChildren: RootRouteChildren = {
   AuthenticatedRouteRoute: AuthenticatedRouteRouteWithChildren,
   AuthRoute: AuthRoute,
   CreditsRoute: CreditsRoute,
+  DataUseRoute: DataUseRoute,
+  GuideRoute: GuideRoute,
+  HelpRoute: HelpRoute,
   PromptsRoute: PromptsRoute,
   ResetPasswordRoute: ResetPasswordRoute,
   ApiPublicWorkerTickRoute: ApiPublicWorkerTickRoute,

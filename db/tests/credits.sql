@@ -4,7 +4,8 @@
 do $$
 declare
   u uuid := gen_random_uuid(); admin_a uuid := gen_random_uuid(); admin_b uuid := gen_random_uuid();
-  tp integer; bal0 integer; j3 uuid;
+  managed_u uuid := gen_random_uuid(); managed_v uuid := gen_random_uuid(); rate_u uuid := gen_random_uuid();
+  tp integer; bal0 integer; j3 uuid; pack_credits integer; sub_credits integer; base_credits integer;
   i1 uuid; i2 uuid; i3 uuid; paths text[]; price integer; k integer;
   r jsonb; r2 jsonb; j1 uuid; j2 uuid; o uuid; plan uuid; sub_plan uuid; t text; n integer; sb1 uuid; sb2 uuid; got record;
 begin
@@ -12,9 +13,75 @@ begin
   insert into public.user_roles (user_id, role) values (admin_a, 'admin'), (admin_b, 'admin');
   -- A known starting point whatever the operator has switched on; undone with everything else.
   update public.app_settings set commercial_terms_verified = false, image_generation_enabled = false, video_generation_enabled = false,
-    topapi_video_enabled = false, payments_mode = 'test', max_jobs_per_minute = 10, max_active_jobs_per_user = 4, max_batch_size = 10;
-  select id into plan from public.plans where key = 'pack-spark';
-  select id into sub_plan from public.plans where key = 'creator-30';
+    topapi_video_enabled = false, starter_enabled = false, payments_mode = 'test', max_jobs_per_minute = 10, max_active_jobs_per_user = 4, max_batch_size = 10;
+  -- Keep the suite independent of the currently enabled commercial catalog.
+  update public.plans set active = true where key in ('pack-spark', 'creator-30');
+  select id, credits into plan, base_credits from public.plans where key = 'pack-spark';
+  select id, credits into sub_plan, sub_credits from public.plans where key = 'creator-30';
+
+  -- User management, redemption and suspension controls.
+  insert into auth.users (id, email, aud, role, created_at, updated_at)
+    values (u, 'user-management-test@example.invalid', 'authenticated', 'authenticated', now(), now()),
+           (managed_u, 'managed-user@example.invalid', 'authenticated', 'authenticated', now(), now()),
+           (managed_v, 'managed-user-2@example.invalid', 'authenticated', 'authenticated', now(), now()),
+           (rate_u, 'rate-limit-user@example.invalid', 'authenticated', 'authenticated', now(), now());
+  insert into auth.users (id, email, aud, role, created_at, updated_at)
+    values (admin_a, 'admin-a-test@example.invalid', 'authenticated', 'authenticated', now(), now()),
+           (admin_b, 'admin-b-test@example.invalid', 'authenticated', 'authenticated', now(), now());
+  insert into public.wallets(user_id) values(u), (managed_u), (managed_v), (rate_u) on conflict do nothing;
+  assert (public.admin_set_user_status(admin_a, managed_u, 'suspend', 'test suspension'))->>'ok' = 'true', 'suspend user';
+  assert (public.create_jobs(managed_u, 'suspend-test-01', '[{"model_key":"image.grok.medium","prompt":"x","aspect_ratio":"1:1"}]'))->>'code' = 'suspended', 'suspended job submission';
+  assert (public.redeem_code(managed_u, 'NOT-A-CODE', '127.0.0.1'))->>'code' = 'suspended', 'suspended redemption';
+  assert (public.admin_set_user_status(admin_a, managed_u, 'unsuspend', 'test restoration'))->>'ok' = 'true', 'unsuspend user';
+  assert (public.admin_set_user_status(admin_a, admin_a, 'suspend', 'self'))->>'code' = 'self_protection', 'self suspension protection';
+  assert (public.admin_set_user_role(admin_a, admin_a, 'user'))->>'code' = 'self_protection', 'self role protection';
+  assert (public.admin_set_user_status(admin_a, admin_b, 'suspend', 'operator'))->>'code' = 'operator_protected', 'operator suspension protection';
+  assert (public.admin_adjust_credits(admin_a, managed_u, 10, 'manual grant'))->>'balance' = '10', 'credit adjustment';
+  assert (public.admin_adjust_credits(admin_a, managed_u, -11, 'too much'))->>'code' = 'negative_balance', 'negative adjustment guard';
+  assert (public.admin_set_user_limits(admin_a, managed_u, 2, 20))->>'ok' = 'true', 'user limits';
+  assert (select max_concurrent_jobs = 2 and max_jobs_per_minute = 20 from public.user_profiles where user_id = managed_u), 'limits persisted';
+  assert (public.admin_set_free_outputs(admin_a, managed_u, 1, 2, 'starter allowance'))->>'ok' = 'true', 'free output controls';
+  assert (select free_images = 1 and free_videos = 2 from public.wallets where user_id = managed_u), 'free outputs persisted';
+  assert (public.admin_list_users(admin_a, 'managed-user@example.invalid', 'all', 'created_at', 1, 25))->>'ok' = 'true', 'user list';
+  assert (public.admin_user_detail(admin_a, managed_u))->>'ok' = 'true', 'user detail';
+  assert (public.admin_update_chat_purchase_settings(admin_a, true, 'https://t.me/test', 'https://m.me/test'))->>'ok' = 'true', 'chat purchase settings';
+  assert (select chat_purchase_enabled and telegram_purchase_url = 'https://t.me/test' and messenger_purchase_url = 'https://m.me/test' from public.app_settings), 'chat purchase settings persisted';
+
+  r := public.admin_create_redeem_codes(admin_a, 125, 1, 1, null, 'test', 'atomic redemption');
+  t := r->'codes'->0->>'code';
+  assert t like 'SF-%', 'generated redeem code';
+  assert (public.redeem_code(managed_u, t, '127.0.0.1'))->>'ok' = 'true', 'redeem code';
+  assert (public.redeem_code(managed_u, t, '127.0.0.1'))->>'code' = 'already_redeemed', 'duplicate redemption';
+  assert (select balance from public.wallets where user_id=managed_u) = 135, 'redeem balance';
+  assert (select count(*) from public.credit_ledger where user_id=managed_u and kind='redeem') = 1, 'one redeem ledger row';
+  assert (select sum(delta) from public.credit_ledger where user_id=managed_u and mode='live') = (select balance from public.wallets where user_id=managed_u), 'redeem ledger matches wallet';
+
+  r := public.admin_create_redeem_codes(admin_a, 25, 1, 1, now() - interval '1 minute', 'test', 'expired');
+  t := r->'codes'->0->>'code';
+  assert (public.redeem_code(managed_v, t, '127.0.0.2'))->>'code' = 'expired', 'expired code';
+  r := public.admin_create_redeem_codes(admin_a, 25, 1, 1, null, 'test', 'revoked');
+  t := r->'codes'->0->>'code';
+  assert (public.admin_revoke_redeem_code(admin_a, t))->>'ok' = 'true', 'revoke code';
+  assert (public.redeem_code(managed_v, t, '127.0.0.2'))->>'code' = 'revoked', 'revoked code';
+  r := public.admin_create_redeem_codes(admin_a, 25, 1, 1, null, 'test', 'used up');
+  t := r->'codes'->0->>'code';
+  assert (public.redeem_code(managed_v, t, '127.0.0.2'))->>'ok' = 'true', 'single-use code';
+  assert (public.redeem_code(u, t, '127.0.0.3'))->>'code' = 'used_up', 'used-up code';
+  for k in 1..5 loop assert (public.redeem_code(rate_u, 'INVALID-' || k, '127.0.0.4'))->>'code' = 'invalid', 'invalid attempt'; end loop;
+  assert (public.redeem_code(rate_u, 'INVALID-6', '127.0.0.4'))->>'code' = 'rate_limited', 'rate limiting';
+
+  -- A changed allowance must not let a failed free job exceed the admin-set cap.
+  update public.app_settings set commercial_terms_verified = true, image_generation_enabled = true, starter_enabled = true;
+  assert (public.admin_set_free_outputs(admin_a, rate_u, 1, 0, 'free rollback'))->>'ok' = 'true', 'free rollback setup';
+  r := public.create_jobs(rate_u, 'free-rollback-01', '[{"model_key":"image.grok.medium","prompt":"free","aspect_ratio":"1:1"}]');
+  assert r->>'ok' = 'true' and (r->>'total')::int = 0, 'free job reservation';
+  j3 := (r->'job_ids'->>0)::uuid;
+  assert (select free_images = 0 from public.wallets where user_id = rate_u), 'free allowance reserved';
+  assert (public.admin_set_free_outputs(admin_a, rate_u, 3, 0, 'admin changed allowance'))->>'ok' = 'true', 'allowance change';
+  assert public.finalize_job(j3, 'failed') = 'ok', 'free job refund';
+  assert (select free_images = 3 from public.wallets where user_id = rate_u), 'free refund respects changed cap';
+  assert (select sum(delta) from public.credit_ledger where user_id = rate_u and mode = 'live') = (select balance from public.wallets where user_id = rate_u), 'free rollback ledger';
+  update public.app_settings set starter_enabled = false, commercial_terms_verified = false;
 
   -- Generation off: nothing is queued or reserved.
   r := public.create_jobs(u, 'batch-key-0001', '[{"model_key":"image.grok.medium","prompt":"x","aspect_ratio":"1:1"}]');
@@ -44,6 +111,8 @@ begin
   assert (public.create_transfer_order(u, 'u@test', plan, 'cash'))->>'code' = 'unknown_method', 'only KBZPay and WavePay';
 
   -- A test order: server price in whole MMK, proof required, sample proof only, test credits only.
+  update public.app_settings set payments_mode = 'test';
+  update public.plans set price_mmk_confirmed = false where key in ('pack-spark', 'creator-30');
   r := public.create_transfer_order(u, 'u@test', plan, 'kbzpay');
   o := (r->>'order_id')::uuid;
   assert r->>'mode' = 'test' and (r->>'amount_mmk')::int = (select price_mmk from public.plans where id = plan), 'server quotes the amount';
@@ -80,6 +149,7 @@ begin
   assert (public.review_payment_order((r->>'order_id')::uuid, admin_a, true, ''))->>'code' = 'self_review', 'self approval must be refused';
 
   -- Live payments can't be switched on without a recipient and confirmed prices.
+  update public.payment_methods set enabled = false;
   assert (public.set_payments_mode(u, 'live'))->>'code' = 'forbidden', 'only an operator switches modes';
   r := public.set_payments_mode(admin_a, 'live');
   assert r->>'code' = 'not_ready' and r->'blockers' ? 'no_method' and r->'blockers' ? 'unconfirmed_price', 'guard lists what is missing: ' || r::text;
@@ -131,12 +201,13 @@ begin
   assert (select balance from public.wallets where user_id = u) = 1800, 'balance after two periods';
 
   -- Reserve: server price, integers, idempotent per user.
+  update public.model_prices set active = true where model_key = 'video.veo-3.1-fast';
   r := public.create_jobs(u, 'batch-key-0002', '[{"model_key":"image.grok.medium","prompt":" a ","aspect_ratio":"1:1","credits":0},{"model_key":"video.veo-3.1-fast","prompt":"b"}]');
-  assert r->>'ok' = 'true' and (r->>'total')::int = 66, 'reserve failed: ' || r::text;
-  assert (r->>'balance')::int = 1734, 'balance after reserve';
+  assert r->>'ok' = 'true' and (r->>'total')::int = 61, 'reserve failed: ' || r::text;
+  assert (r->>'balance')::int = 1739, 'balance after reserve';
   r2 := public.create_jobs(u, 'batch-key-0002', '[{"model_key":"image.grok.quality","prompt":"different","aspect_ratio":"1:1"}]');
   assert r2->>'replayed' = 'true' and r2->'job_ids' = r->'job_ids', 'same key must replay, not charge again';
-  assert (select balance from public.wallets where user_id = u) = 1734, 'replay must not charge';
+  assert (select balance from public.wallets where user_id = u) = 1739, 'replay must not charge';
   assert (select count(*) from public.jobs where user_id = u) = 2, 'replay must not add jobs';
   j1 := (r->'job_ids'->>0)::uuid; j2 := (r->'job_ids'->>1)::uuid;
   assert (select prompt from public.jobs where id = j1) = 'a', 'prompt trimmed';
@@ -161,7 +232,7 @@ begin
   assert public.cancel_job(u, j2) = 'ok', 'owner cancels a queued job';
   assert public.cancel_job(u, j2) = 'not_cancelable', 'cannot cancel twice';
   assert public.finalize_job(j2, 'failed') = 'already_final', 'refund once';
-  assert (select balance from public.wallets where user_id = u) = 1794, 'only the canceled job is returned';
+  assert (select balance from public.wallets where user_id = u) = 1799, 'only the canceled job is returned';
   assert (select count(*) from public.credit_ledger where job_id in (j1, j2) and kind in ('settle','refund')) = 2, 'one closing row per job';
   assert (select sum(delta) from public.credit_ledger where user_id = u and mode = 'live') = (select balance from public.wallets where user_id = u), 'ledger equals wallet';
   assert (select sum(delta) from public.credit_ledger where user_id = u and mode = 'test') = (select test_balance from public.wallets where user_id = u), 'test ledger equals test credits';
@@ -228,12 +299,12 @@ begin
   assert (select balance from public.wallets where user_id = u) = bal0, 'refused requests reserve nothing';
   -- One batch, both providers: each job keeps its own provider, price and inputs.
   r := public.create_jobs(u, 'batch-key-0011', '[{"model_key":"video.topapi.omni-flash-10s","prompt":"t1","aspect_ratio":"9:16","voice":"aria","voice_description":" calm ","credits":1,"provider":"flow2api"},{"model_key":"video.omni-1.2-flash","prompt":"f1","aspect_ratio":"16:9","voice":"aria"}]');
-  assert r->>'ok' = 'true' and (r->>'total')::int = tp + 50, 'mixed batch: ' || r::text;
+  assert r->>'ok' = 'true' and (r->>'total')::int = tp + 30, 'mixed batch: ' || r::text;
   j1 := (r->'job_ids'->>0)::uuid; j2 := (r->'job_ids'->>1)::uuid;
   assert (select provider || '/' || provider_service || '/' || provider_model || '/' || aspect_ratio || '/' || credits from public.jobs where id = j1)
     = 'topapi/veo/omniFlash/9:16/' || tp, 'TopAPI clip keeps its provider, model, shape and server price';
   assert (select provider_inputs from public.jobs where id = j1) = '{"duration":10,"video_image_mode":"text","voice":"aria","voice_description":"calm"}'::jsonb, 'inputs stored once';
-  assert (select provider = 'flow2api' and aspect_ratio is null and provider_inputs = '{}'::jsonb and credits = 50 from public.jobs where id = j2), 'Flow2API clip takes no TopAPI inputs or price';
+  assert (select provider = 'flow2api' and aspect_ratio is null and provider_inputs = '{}'::jsonb and credits = 30 from public.jobs where id = j2), 'Flow2API clip takes no TopAPI inputs or price';
   assert (select count(*) from public.credit_ledger where job_id in (j1, j2) and kind = 'reserve') = 2, 'one reserve per job';
   assert (select -delta from public.credit_ledger where job_id = j1 and kind = 'reserve') = tp, 'TopAPI clip billed at its own price';
   -- The price is its own and editable; an already-queued job keeps what it was quoted.
@@ -277,7 +348,7 @@ begin
   assert public.finalize_job(j1, 'failed', 'policy', 'blocked') = 'ok', 'provider failure refunds';
   assert public.finalize_job(j1, 'failed') = 'already_final' and public.finalize_job(j1, 'succeeded') = 'already_final', 'closed once';
   assert (select sum(delta) from public.credit_ledger where job_id = j1) = 0 and (select sum(delta) from public.credit_ledger where job_id = j3) = 0, 'each clip gets back exactly what it reserved';
-  assert (select balance from public.wallets where user_id = u) = bal0 - 50, 'only the Flow2API clip is still reserved';
+  assert (select balance from public.wallets where user_id = u) = bal0 - 30, 'only the Flow2API clip is still reserved';
   assert public.cancel_job(u, j2) = 'ok', 'Flow2API clip cancels on its own';
   assert (select balance from public.wallets where user_id = u) = bal0, 'no cross-billing between providers';
   assert ((public.admin_stats())->>'ledger_drift')::int = 0, 'no drift after TopAPI video';

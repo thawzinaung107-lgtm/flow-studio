@@ -1,6 +1,10 @@
 // Manual KBZPay / WavePay / AYA Pay transfers. Amounts, modes and credits are decided by database
 // functions; this file only moves the receipt image and never trusts a number from the browser.
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
+
+// The Lovable-managed generated schema may lag the manually applied test-only columns.
+const db = supabaseAdmin as unknown as SupabaseClient;
 import { checkProof, MAX_PROOF_BYTES, PROOF_EXT, referenceOk } from "../payments";
 import { sampleReceiptBytes } from "../sample-receipt";
 
@@ -8,31 +12,61 @@ const BUCKET = "payment-proofs";
 const LINK_SECONDS = 60;
 
 function field<T>(obj: unknown, key: string): T | undefined {
-  return obj && typeof obj === "object" ? ((obj as Record<string, unknown>)[key] as T | undefined) : undefined;
+  return obj && typeof obj === "object"
+    ? ((obj as Record<string, unknown>)[key] as T | undefined)
+    : undefined;
 }
 const filled = (v: string) => v.trim() !== "";
 
 /** Safe for anyone: the mode and which methods can be picked. Never a recipient. */
 export async function paymentsPublic() {
   const [settings, methods] = await Promise.all([
-    supabaseAdmin.from("app_settings").select("payments_mode").single(),
-    supabaseAdmin.from("payment_methods").select("key, label, account_name, account_number, enabled").order("sort"),
+    db
+      .from("app_settings")
+      .select("payments_mode, chat_purchase_enabled, telegram_purchase_url, messenger_purchase_url")
+      .single(),
+    db
+      .from("payment_methods")
+      .select("key, label, account_name, account_number, enabled")
+      .order("sort"),
   ]);
   if (settings.error || methods.error) throw new Error("Payment settings unavailable");
-  const mode = settings.data.payments_mode === "live" ? ("live" as const) : ("test" as const);
+  const mode = settings.data["payments_mode"] === "live" ? ("live" as const) : ("test" as const);
   return {
     mode,
     methods: methods.data.map((m) => ({
       key: m.key,
       label: m.label,
       // Test orders are simulations, so they never need a real recipient.
-      available: mode === "test" || (m.enabled && filled(m.account_name) && filled(m.account_number)),
+      available:
+        mode === "test" || (m.enabled && filled(m.account_name) && filled(m.account_number)),
     })),
+    chatPurchase: {
+      enabled: settings.data["chat_purchase_enabled"] === true,
+      telegram:
+        typeof settings.data["telegram_purchase_url"] === "string"
+          ? settings.data["telegram_purchase_url"]
+          : "",
+      messenger:
+        typeof settings.data["messenger_purchase_url"] === "string"
+          ? settings.data["messenger_purchase_url"]
+          : "",
+    },
   };
 }
 
-export async function createTransferOrder(userId: string, email: string, planId: string, method: string) {
-  const res = await supabaseAdmin.rpc("create_transfer_order", { _user: userId, _email: email, _plan: planId, _method: method });
+export async function createTransferOrder(
+  userId: string,
+  email: string,
+  planId: string,
+  method: string,
+) {
+  const res = await supabaseAdmin.rpc("create_transfer_order", {
+    _user: userId,
+    _email: email,
+    _plan: planId,
+    _method: method,
+  });
   if (res.error) throw new Error("The order could not be created");
   const orderId = field<string>(res.data, "order_id");
   return field<boolean>(res.data, "ok") === true && orderId
@@ -44,13 +78,25 @@ export async function createTransferOrder(userId: string, email: string, planId:
 export async function orderInstructions(userId: string, orderId: string) {
   const { data: o } = await supabaseAdmin
     .from("payment_orders")
-    .select("id, plan_name, credits, mode, method, amount_mmk, status, payer_reference, proof_uploaded_at")
+    .select(
+      "id, plan_name, credits, mode, method, amount_mmk, status, payer_reference, proof_uploaded_at",
+    )
     .eq("id", orderId)
     .eq("user_id", userId)
     .maybeSingle();
   if (!o || !o.method) return null;
-  const { data: m } = await supabaseAdmin.from("payment_methods").select("label, account_name, account_number, enabled").eq("key", o.method).maybeSingle();
-  const payable = o.mode === "live" && o.status === "pending" && !!m && m.enabled && filled(m.account_name) && filled(m.account_number);
+  const { data: m } = await supabaseAdmin
+    .from("payment_methods")
+    .select("label, account_name, account_number, enabled")
+    .eq("key", o.method)
+    .maybeSingle();
+  const payable =
+    o.mode === "live" &&
+    o.status === "pending" &&
+    !!m &&
+    m.enabled &&
+    filled(m.account_name) &&
+    filled(m.account_number);
   return {
     orderId: o.id,
     planName: o.plan_name,
@@ -68,10 +114,20 @@ export async function orderInstructions(userId: string, orderId: string) {
 
 export type ProofResult = { ok: true } | { ok: false; code: string };
 
-export async function submitProof(userId: string, orderId: string, reference: string, file: File): Promise<ProofResult> {
+export async function submitProof(
+  userId: string,
+  orderId: string,
+  reference: string,
+  file: File,
+): Promise<ProofResult> {
   if (!referenceOk(reference)) return { ok: false, code: "bad_reference" };
   if (file.size > MAX_PROOF_BYTES) return { ok: false, code: "too_large" };
-  const { data: o } = await supabaseAdmin.from("payment_orders").select("mode, status, method, proof_path").eq("id", orderId).eq("user_id", userId).maybeSingle();
+  const { data: o } = await supabaseAdmin
+    .from("payment_orders")
+    .select("mode, status, method, proof_path")
+    .eq("id", orderId)
+    .eq("user_id", userId)
+    .maybeSingle();
   if (!o) return { ok: false, code: "not_found" };
   if (o.status !== "pending") return { ok: false, code: "not_pending" };
   if (!o.method) return { ok: false, code: "legacy_order" };
@@ -81,7 +137,9 @@ export async function submitProof(userId: string, orderId: string, reference: st
   if (!checked.ok) return checked;
 
   const path = `${userId}/${orderId}-${crypto.randomUUID()}.${PROOF_EXT[checked.mime]}`;
-  const up = await supabaseAdmin.storage.from(BUCKET).upload(path, bytes, { contentType: checked.mime, upsert: false });
+  const up = await supabaseAdmin.storage
+    .from(BUCKET)
+    .upload(path, bytes, { contentType: checked.mime, upsert: false });
   if (up.error) throw new Error("The receipt could not be stored");
 
   const res = await supabaseAdmin.rpc("submit_payment_proof", {
@@ -108,14 +166,22 @@ export async function proofLink(orderId: string, ownerId: string | null): Promis
   if (ownerId) q = q.eq("user_id", ownerId);
   const { data } = await q.maybeSingle();
   if (!data?.proof_path) return null;
-  const signed = await supabaseAdmin.storage.from(BUCKET).createSignedUrl(data.proof_path, LINK_SECONDS);
+  const signed = await supabaseAdmin.storage
+    .from(BUCKET)
+    .createSignedUrl(data.proof_path, LINK_SECONDS);
   return signed.data?.signedUrl ?? null;
 }
 
 export async function cancelOrder(userId: string, orderId: string): Promise<boolean> {
-  const { data: o } = await supabaseAdmin.from("payment_orders").select("proof_path").eq("id", orderId).eq("user_id", userId).maybeSingle();
+  const { data: o } = await supabaseAdmin
+    .from("payment_orders")
+    .select("proof_path")
+    .eq("id", orderId)
+    .eq("user_id", userId)
+    .maybeSingle();
   const res = await supabaseAdmin.rpc("cancel_payment_order", { _user: userId, _order: orderId });
   if (res.error) throw new Error("The order could not be canceled");
-  if (res.data === true && o?.proof_path) await supabaseAdmin.storage.from(BUCKET).remove([o.proof_path]);
+  if (res.data === true && o?.proof_path)
+    await supabaseAdmin.storage.from(BUCKET).remove([o.proof_path]);
   return res.data === true;
 }

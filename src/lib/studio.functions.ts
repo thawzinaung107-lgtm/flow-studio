@@ -1,12 +1,27 @@
 import { createServerFn } from "@tanstack/react-start";
+import { getRequest } from "@tanstack/react-start/server";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
-import { ASPECT_RATIOS, MAX_VOICE_DESCRIPTION, TOPAPI_VOICES, walletAllowance, customerText, customerLedgerNote, customerModelLabel } from "./catalog";
+import {
+  ASPECT_RATIOS,
+  MAX_VOICE_DESCRIPTION,
+  TOPAPI_VOICES,
+  walletAllowance,
+  customerText,
+  customerLedgerNote,
+  customerModelLabel,
+} from "./catalog";
 import { inputLinks, removeInput, uploadInput } from "./server/inputs.server";
 import { cancelJob, submitJobs } from "./server/jobs.server";
 import { IMAGE_MODES } from "./video-inputs";
 import { PAYMENT_METHOD_KEYS } from "./payments";
-import { cancelOrder, createTransferOrder, orderInstructions, proofLink, submitProof } from "./server/payments.server";
+import {
+  cancelOrder,
+  createTransferOrder,
+  orderInstructions,
+  proofLink,
+  submitProof,
+} from "./server/payments.server";
 import { loadCatalog } from "./server/public.server";
 import { listProviderTests, mediaDownloadLink, mediaLinks } from "./server/media-store.server";
 
@@ -24,7 +39,11 @@ export const getAccount = createServerFn({ method: "GET" })
       context.supabase.rpc("has_role", { _user_id: context.userId, _role: "admin" }),
     ]);
     if (wallet.error) throw new Error("Could not load your balance");
-    return { remaining: walletAllowance(wallet.data), balance: wallet.data?.balance ?? 0, isAdmin: admin.data === true };
+    return {
+      remaining: walletAllowance(wallet.data),
+      balance: wallet.data?.balance ?? 0,
+      isAdmin: admin.data === true,
+    };
   });
 
 const submitSchema = z.object({
@@ -56,7 +75,9 @@ const submitSchema = z.object({
 export const submitJobsFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d) => submitSchema.parse(d))
-  .handler(async ({ data, context }) => submitJobs(context.userId, data.batchKey, data.items, data.outputs, data.expectedTotal));
+  .handler(async ({ data, context }) =>
+    submitJobs(context.userId, data.batchKey, data.items, data.outputs, data.expectedTotal),
+  );
 
 // Image inputs for image-to-video: private uploads, owner-only, checked by their first bytes.
 export const uploadVideoInputFn = createServerFn({ method: "POST" })
@@ -80,11 +101,16 @@ export const removeVideoInputFn = createServerFn({ method: "POST" })
   .inputValidator((d) => z.object({ id: z.string().uuid() }).parse(d))
   .handler(async ({ data, context }) => removeInput(context.userId, data.id));
 
-function customerJob<T extends { model_key: string; model_label: string; kind: string; error_message: string | null }>(job: T) {
+function customerJob<
+  T extends { model_key: string; model_label: string; kind: string; error_message: string | null },
+>(job: T) {
   const { model_key, ...fields } = job;
   return {
     ...fields,
-    model_label: customerModelLabel(job.model_label, job.kind === "image" || model_key.startsWith("video.topapi.") ? "topapi" : "flow2api"),
+    model_label: customerModelLabel(
+      job.model_label,
+      job.kind === "image" || model_key.startsWith("video.topapi.") ? "topapi" : "flow2api",
+    ),
     error_message: job.error_message ? customerText(job.error_message) : null,
   };
 }
@@ -92,7 +118,11 @@ function customerJob<T extends { model_key: string; model_label: string; kind: s
 export const listJobs = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
-    const { data, error } = await context.supabase.from("jobs").select(JOB_COLUMNS).order("created_at", { ascending: false }).limit(100);
+    const { data, error } = await context.supabase
+      .from("jobs")
+      .select(JOB_COLUMNS)
+      .order("created_at", { ascending: false })
+      .limit(100);
     if (error) throw new Error("Could not load your jobs");
     return data.map(customerJob);
   });
@@ -122,7 +152,10 @@ export const advanceMyJobsFn = createServerFn({ method: "POST" })
     try {
       return await advanceOwnJobs(context.userId);
     } catch (error) {
-      console.error("[progress] own jobs step failed", error instanceof Error ? error.message : "unknown");
+      console.error(
+        "[progress] own jobs step failed",
+        error instanceof Error ? error.message : "unknown",
+      );
       return { waiting: 1, advanced: 0, nextInMs: 30_000 };
     }
   });
@@ -132,31 +165,71 @@ export const cancelJobFn = createServerFn({ method: "POST" })
   .inputValidator((d) => z.object({ jobId: z.string().uuid() }).parse(d))
   .handler(async ({ data, context }) => ({ result: await cancelJob(context.userId, data.jobId) }));
 
+export const redeemCodeFn = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((d) => z.object({ code: z.string().trim().min(8).max(30) }).parse(d))
+  .handler(async ({ data, context }) => {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    // The test-only redeem RPC is applied manually and is not in the Lovable-generated schema yet.
+    const db = supabaseAdmin as unknown as import("@supabase/supabase-js").SupabaseClient;
+    const ip =
+      getRequest()?.headers.get("cf-connecting-ip") ??
+      getRequest()?.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ??
+      "";
+    const res = await db.rpc("redeem_code", {
+      _user: context.userId,
+      _code: data.code,
+      _ip: ip,
+    });
+    if (res.error) throw new Error("The code could not be redeemed");
+    return res.data as { ok: boolean; code?: string; credits?: number; balance?: number };
+  });
+
 export const getBilling = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
     const db = context.supabase;
     const [wallet, ledger, orders, subs] = await Promise.all([
       db.from("wallets").select("*").maybeSingle(),
-      db.from("credit_ledger").select("id, kind, delta, balance_after, note, mode, created_at").order("id", { ascending: false }).limit(100),
+      db
+        .from("credit_ledger")
+        .select("id, kind, delta, balance_after, note, mode, created_at")
+        .order("id", { ascending: false })
+        .limit(100),
       db
         .from("payment_orders")
-        .select("id, plan_name, kind, credits, amount_mmk, mode, method, status, payer_reference, review_note, proof_uploaded_at, created_at, reviewed_at")
+        .select(
+          "id, plan_name, kind, credits, amount_mmk, mode, method, status, payer_reference, review_note, proof_uploaded_at, created_at, reviewed_at",
+        )
         .order("created_at", { ascending: false })
         .limit(50),
-      db.from("subscriptions").select("id, plan_name, credits_granted, period_start, period_end, mode").order("period_end", { ascending: false }).limit(20),
+      db
+        .from("subscriptions")
+        .select("id, plan_name, credits_granted, period_start, period_end, mode")
+        .order("period_end", { ascending: false })
+        .limit(20),
     ]);
     if (ledger.error || orders.error || subs.error) throw new Error("Could not load your credits");
     if (wallet.error) throw new Error("Could not load your balance");
-    return { remaining: walletAllowance(wallet.data), balance: wallet.data?.balance ?? 0, testBalance: wallet.data?.test_balance ?? 0, ledger: ledger.data.map((entry) => ({
-      ...entry, note: entry.kind === "grant" ? customerText(entry.note) : customerLedgerNote(entry.note),
-    })), orders: orders.data, subscriptions: subs.data };
+    return {
+      remaining: walletAllowance(wallet.data),
+      balance: wallet.data?.balance ?? 0,
+      testBalance: wallet.data?.test_balance ?? 0,
+      ledger: ledger.data.map((entry) => ({
+        ...entry,
+        note: entry.kind === "grant" ? customerText(entry.note) : customerLedgerNote(entry.note),
+      })),
+      orders: orders.data,
+      subscriptions: subs.data,
+    };
   });
 
 /** The amount and the mode come from the server; the browser only names a plan and a method. */
 export const createOrderFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((d) => z.object({ planId: z.string().uuid(), method: z.enum(PAYMENT_METHOD_KEYS) }).parse(d))
+  .inputValidator((d) =>
+    z.object({ planId: z.string().uuid(), method: z.enum(PAYMENT_METHOD_KEYS) }).parse(d),
+  )
   .handler(async ({ data, context }) => {
     const email = typeof context.claims["email"] === "string" ? context.claims["email"] : "";
     return createTransferOrder(context.userId, email, data.planId, data.method);
@@ -178,7 +251,9 @@ export const submitProofFn = createServerFn({ method: "POST" })
       .parse({ orderId: d.get("orderId"), reference: d.get("reference") });
     return { ...fields, file };
   })
-  .handler(async ({ data, context }) => submitProof(context.userId, data.orderId, data.reference, data.file));
+  .handler(async ({ data, context }) =>
+    submitProof(context.userId, data.orderId, data.reference, data.file),
+  );
 
 /** A link to the caller's own receipt that stops working after a minute. */
 export const getMyProofLink = createServerFn({ method: "POST" })
@@ -189,7 +264,9 @@ export const getMyProofLink = createServerFn({ method: "POST" })
 export const cancelOrderFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d) => z.object({ orderId: z.string().uuid() }).parse(d))
-  .handler(async ({ data, context }) => ({ canceled: await cancelOrder(context.userId, data.orderId) }));
+  .handler(async ({ data, context }) => ({
+    canceled: await cancelOrder(context.userId, data.orderId),
+  }));
 
 // Saved prompts: plain owner-only rows, so these run as the signed-in user.
 export const listPrompts = createServerFn({ method: "GET" })
@@ -216,7 +293,10 @@ export const savePrompt = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     const row = { title: data.title, prompt: data.prompt, kind: data.kind };
     const res = data.id
-      ? await context.supabase.from("saved_prompts").update({ ...row, updated_at: new Date().toISOString() }).eq("id", data.id)
+      ? await context.supabase
+          .from("saved_prompts")
+          .update({ ...row, updated_at: new Date().toISOString() })
+          .eq("id", data.id)
       : await context.supabase.from("saved_prompts").insert({ ...row, user_id: context.userId });
     if (res.error) throw new Error("The prompt could not be saved");
     return { ok: true };
@@ -240,11 +320,17 @@ export const mediaLinksFn = createServerFn({ method: "POST" })
 export const mediaDownloadFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d) => z.object({ path: z.string().min(1).max(300) }).parse(d))
-  .handler(async ({ data, context }) => ({ url: await mediaDownloadLink(context.userId, data.path) }));
+  .handler(async ({ data, context }) => ({
+    url: await mediaDownloadLink(context.userId, data.path),
+  }));
 
 /** Provider-test files in the caller's own private folder. */
 export const providerTestsFn = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
-  .handler(async ({ context }) => ({ items: (await listProviderTests(context.userId)).map((item) => ({
-    ...item, name: customerText(item.name), run: customerText(item.run),
-  })) }));
+  .handler(async ({ context }) => ({
+    items: (await listProviderTests(context.userId)).map((item) => ({
+      ...item,
+      name: customerText(item.name),
+      run: customerText(item.run),
+    })),
+  }));
