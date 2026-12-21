@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, redirect } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { FlaskConical } from "lucide-react";
 import { useState, type ReactNode } from "react";
@@ -33,7 +33,7 @@ import {
   updateSettingsFn,
 } from "@/lib/admin.functions";
 import { formatMmk, isPaymentMethod, METHOD_LABEL, type PaymentMethodKey } from "@/lib/payments";
-import { dashboardQuery } from "@/lib/queries";
+import { accountQuery, dashboardQuery } from "@/lib/queries";
 
 const TABS = ["orders", "jobs", "sandboxes", "payments", "pricing", "api-keys", "settings"];
 
@@ -48,6 +48,10 @@ export const Route = createFileRoute("/_authenticated/admin")({
     { property: "og:type", content: "website" },
     { name: "robots", content: "noindex" },
   ] }),
+  beforeLoad: async ({ context }) => {
+    const account = await context.queryClient.fetchQuery(accountQuery);
+    if (!account.isAdmin) throw redirect({ to: "/" });
+  },
   loader: ({ context }) => context.queryClient.ensureQueryData(dashboardQuery),
   pendingComponent: () => <LoadingRows label="Loading operations" />,
   errorComponent: RouteError,

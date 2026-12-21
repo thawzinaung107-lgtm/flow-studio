@@ -531,28 +531,34 @@ export function Composer({ starterEnabled, draft, onChange, models, ready, maxBa
                 {topVideo && imageMode !== "text" ? <span aria-hidden className="absolute right-1 top-1 size-2 rounded-full bg-primary" /> : null}
               </button>
             </Tip>
-            <Tip label="Voice · Choose who speaks in the clip">
-              <button type="button" aria-label="Voice" aria-controls="voice-tray" aria-expanded={voiceOpen} onClick={() => setVoiceOpen((v) => !v)} className={ICON_BUTTON}>
-                <Mic className="size-5" aria-hidden />
-                {topVideo && (draft.voice || voiceText) ? <span aria-hidden className="absolute right-1 top-1 size-2 rounded-full bg-primary" /> : null}
-              </button>
+            <Tip label={rawPrompts.length ? "Voice · Choose who speaks in the clip" : "Enter a prompt to choose a voice"}>
+              <span className="inline-flex">
+                <button type="button" aria-label="Voice" aria-controls="voice-tray" aria-expanded={voiceOpen} disabled={!rawPrompts.length} onClick={() => setVoiceOpen((v) => !v)} className={ICON_BUTTON}>
+                  <Mic className="size-5" aria-hidden />
+                  {topVideo && (draft.voice || voiceText) ? <span aria-hidden className="absolute right-1 top-1 size-2 rounded-full bg-primary" /> : null}
+                </button>
+              </span>
             </Tip>
-            <Tip label={rawPrompts.length ? "Enhance prompt · Preview a more detailed version" : "Enhance prompt · Write a prompt first to preview a more detailed version"}>
-              <button
-                type="button"
-                aria-label="Enhance prompt"
-                aria-disabled={rawPrompts.length === 0}
-                onClick={() => { if (rawPrompts.length) openEnhance(); }}
-                className={ICON_BUTTON}
-              >
-                <Sparkles className="size-5" aria-hidden />
-              </button>
+            <Tip label={rawPrompts.length ? "Enhance prompt · Preview a more detailed version" : "Enter a prompt to enhance"}>
+              <span className="inline-flex">
+                <button
+                  type="button"
+                  aria-label="Enhance prompt"
+                  disabled={!rawPrompts.length}
+                  onClick={openEnhance}
+                  className={ICON_BUTTON}
+                >
+                  <Sparkles className="size-5" aria-hidden />
+                </button>
+              </span>
             </Tip>
             {user ? (
-              <Tip label="Save this prompt">
-                <button type="button" aria-label="Save prompt" disabled={!draft.text.trim() || draft.batch} onClick={() => setSaveOpen(true)} className={ICON_BUTTON}>
-                  <BookmarkPlus className="size-5" aria-hidden />
-                </button>
+              <Tip label={!draft.text.trim() ? "Enter a prompt to save" : draft.batch ? "Save one prompt at a time" : "Save this prompt"}>
+                <span className="inline-flex">
+                  <button type="button" aria-label="Save prompt" disabled={!draft.text.trim() || draft.batch} onClick={() => setSaveOpen(true)} className={ICON_BUTTON}>
+                    <BookmarkPlus className="size-5" aria-hidden />
+                  </button>
+                </span>
               </Tip>
             ) : null}
 

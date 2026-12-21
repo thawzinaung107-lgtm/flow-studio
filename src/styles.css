@@ -141,6 +141,22 @@
       url("/brand/hero.webp") center / cover;
   }
 
+  .studio-gallery-scroll {
+    position: relative;
+  }
+
+  .studio-gallery-scroll::before {
+    content: "";
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    display: block;
+    height: 1.25rem;
+    margin-bottom: -1.25rem;
+    pointer-events: none;
+    background: linear-gradient(to bottom, var(--background), transparent);
+  }
+
   @media (min-width: 48rem) {
     .studio-hero::before {
       content: "";

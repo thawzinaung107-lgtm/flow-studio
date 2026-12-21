@@ -51,7 +51,7 @@ function Studio() {
   return (
     <>
       <div id="studio-gallery" role="region" aria-label="Studio examples" tabIndex={0}
-        className="min-h-0 flex-1 overflow-y-auto scroll-py-3 focus-visible:outline-primary focus-visible:-outline-offset-2">
+        className="studio-gallery-scroll min-h-0 flex-1 overflow-y-auto scroll-py-3 focus-visible:outline-primary focus-visible:-outline-offset-2">
         <div className="mx-auto w-full max-w-6xl px-3 py-4 sm:px-5">
           <header className="studio-hero relative mb-4 overflow-hidden rounded-2xl border border-border px-5 py-4 sm:px-7 sm:py-5 lg:px-9 lg:py-6">
             <div className="relative md:w-1/2">
