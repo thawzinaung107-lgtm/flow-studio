@@ -9,6 +9,8 @@ fi
 tar -xzf bundle.tar.gz
 rm -f bundle.tar.gz
 chmod +x run-server.sh ensure-running.sh worker-tick.sh
+# Keep the server environment private and do not replace it during code deploys.
+if [ -f .env ]; then chmod 600 .env; fi
 # Restart this app only
 for pid in $(pgrep -u "$USER" -f 'node app.js' 2>/dev/null); do
   if [ "$(readlink /proc/$pid/cwd 2>/dev/null)" = "$HOME/flow-studio" ]; then kill "$pid" || true; fi

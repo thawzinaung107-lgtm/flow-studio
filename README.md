@@ -12,14 +12,26 @@ Open your project in the [Lovable editor](https://lovable.dev) and keep building
 
 ## Development
 
-Prefer working locally? You need Node.js and npm — [install with nvm](https://github.com/nvm-sh/nvm#installing-and-updating).
+This repository is configured for a **test/development environment**. Use the separate test Supabase project and keep provider generation disabled until an intentional smoke test.
+
+Prefer working locally? You need Node.js 20+ and Bun — [install Bun](https://bun.sh/docs/installation).
 
 ```sh
-git clone <this-repository-url>
-cd <repository-name>
-npm i
-npm run dev
+git clone https://github.com/thawzinaung107-lgtm/flow-studio.git
+cd flow-studio
+cp .env.example .env
+# Fill only test Supabase values in .env; never commit .env
+bun install --frozen-lockfile
+bun run dev
 ```
+
+### Supabase and cPanel
+
+The app reads `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` during the build, and reads `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, and `SUPABASE_SERVICE_ROLE_KEY` at runtime. On cPanel, put runtime values in `~/flow-studio/.env` with file mode `0600`; do not add them to GitHub. The GitHub Actions workflow uses repository **Actions variables** named `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, and `SUPABASE_PROJECT_ID` for the public build-time values.
+
+For cPanel deployment, configure the existing `CPANEL_HOST`, `CPANEL_PORT`, `CPANEL_USER`, and `CPANEL_SSH_KEY` repository secrets. The workflow deploys only the built bundle and preserves the server `.env` file. The worker remains disabled until `LOVABLE_CRON_SECRET` is configured and a cron job is deliberately enabled.
+
+See [`docs/setup.md`](docs/setup.md) for the operator checklist and [`MIGRATION.md`](MIGRATION.md) for the current test deployment state.
 
 ## Built with
 

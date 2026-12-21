@@ -9,14 +9,19 @@ jobs:
   build-and-deploy:
     runs-on: ubuntu-latest
     env:
-      VITE_SUPABASE_URL: https://siicgyzsgnpcpqxinxxs.supabase.co
-      VITE_SUPABASE_PUBLISHABLE_KEY: sb_publishable_-usd_Z-99N0fre-yZO2V9w_feWNpPMy
-      VITE_SUPABASE_PROJECT_ID: siicgyzsgnpcpqxinxxs
+      VITE_SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+      VITE_SUPABASE_PUBLISHABLE_KEY: ${{ vars.SUPABASE_PUBLISHABLE_KEY }}
+      VITE_SUPABASE_PROJECT_ID: ${{ vars.SUPABASE_PROJECT_ID }}
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
       - run: bun run test
+      - name: Check required Supabase build settings
+        run: |
+          test -n "$VITE_SUPABASE_URL"
+          test -n "$VITE_SUPABASE_PUBLISHABLE_KEY"
+          test -n "$VITE_SUPABASE_PROJECT_ID"
       - name: Build (node-server preset)
         run: NITRO_PRESET=node-server bun run build
       - name: Bundle
