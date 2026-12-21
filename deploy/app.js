@@ -13,6 +13,8 @@ if (fs.existsSync(envPath)) {
 process.env.NODE_ENV = process.env.NODE_ENV || "production";
 process.env.PORT = process.env.PORT || "34570";
 process.env.HOST = process.env.HOST || "127.0.0.1";
+// Run the queue in this long-lived Node process unless an external scheduler is selected.
+process.env.FLOW_STUDIO_WORKER ??= "internal";
 process.chdir(__dirname);
 import("./.output/server/index.mjs")
   .catch((err) => { console.error("Failed to start:", err); process.exit(1); });

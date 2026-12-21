@@ -3,6 +3,13 @@ import "./lib/error-capture";
 import { consumeLastCapturedError } from "./lib/error-capture";
 import { renderErrorPage } from "./lib/error-page";
 
+// Only the persistent cPanel process opts in. No timers on edge or development builds.
+if (typeof process !== "undefined" && process.env["FLOW_STUDIO_WORKER"] === "internal") {
+  void import("./lib/server/production.server")
+    .then(({ startProductionWorker }) => startProductionWorker())
+    .catch(() => console.error("[worker] Could not start the cPanel scheduler"));
+}
+
 type ServerEntry = {
   fetch: (request: Request, env: unknown, ctx: unknown) => Promise<Response> | Response;
 };

@@ -15,8 +15,7 @@ export type VerifyResult =
       status?: number;
     };
 
-// Kept as pure, fixture-tested logic for the eventual Vault integration. It is NOT called by any
-// app handler while dashboard key management is on hold.
+// Check only the provider's model catalogue. Dashboard key management stays disabled.
 function plausibleCatalogue(body: unknown): boolean {
   const root = asRecord(body);
   if (!root) return false;
@@ -85,6 +84,23 @@ export function loadHeldKeyStatus(): TopApiKeyStatus {
 export async function currentTopApiKey(): Promise<string | null> {
   return topApiEnvKey();
 }
+// The cPanel process has a fixed environment until restart. Cache the result
+// only, and share a single free catalogue request between concurrent visitors.
+let nextCheck = 0;
+let connected = false;
+let checking: Promise<boolean> | undefined;
 export async function topApiConnected(): Promise<boolean> {
-  return topApiEnvKey() !== null;
+  const key = topApiEnvKey();
+  if (!key) return false;
+  if (process.env["FLOW_STUDIO_WORKER"] !== "internal") return true;
+  if (Date.now() < nextCheck) return connected;
+  checking ??= verifyKey(fetch, key, 5_000)
+    .then((result) => {
+      connected = result.ok;
+      nextCheck = Date.now() + (connected ? 900_000 : 60_000);
+      if (!result.ok) console.warn("[provider] Catalogue check failed", result.code);
+      return connected;
+    })
+    .finally(() => { checking = undefined; });
+  return checking;
 }
