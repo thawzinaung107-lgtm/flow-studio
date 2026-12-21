@@ -5,7 +5,7 @@ import { supabaseAdmin } from "@/integrations/supabase/client.server";
 
 // The Lovable-managed generated schema may lag the manually applied test-only columns.
 const db = supabaseAdmin as unknown as SupabaseClient;
-import { checkProof, MAX_PROOF_BYTES, PROOF_EXT, referenceOk } from "../payments";
+import { checkProof, MAX_PROOF_BYTES, PROOF_EXT, purchaseUrl } from "../payments";
 import { sampleReceiptBytes } from "../sample-receipt";
 
 const BUCKET = "payment-proofs";
@@ -43,14 +43,8 @@ export async function paymentsPublic() {
     })),
     chatPurchase: {
       enabled: settings.data["chat_purchase_enabled"] === true,
-      telegram:
-        typeof settings.data["telegram_purchase_url"] === "string"
-          ? settings.data["telegram_purchase_url"]
-          : "",
-      messenger:
-        typeof settings.data["messenger_purchase_url"] === "string"
-          ? settings.data["messenger_purchase_url"]
-          : "",
+      telegram: purchaseUrl("telegram", settings.data["telegram_purchase_url"]),
+      messenger: purchaseUrl("messenger", settings.data["messenger_purchase_url"]),
     },
   };
 }
@@ -79,7 +73,7 @@ export async function orderInstructions(userId: string, orderId: string) {
   const { data: o } = await supabaseAdmin
     .from("payment_orders")
     .select(
-      "id, plan_name, credits, mode, method, amount_mmk, status, payer_reference, proof_uploaded_at",
+      "id, plan_name, credits, mode, method, amount_mmk, status, proof_uploaded_at",
     )
     .eq("id", orderId)
     .eq("user_id", userId)
@@ -106,7 +100,6 @@ export async function orderInstructions(userId: string, orderId: string) {
     methodLabel: m?.label ?? o.method,
     amountMmk: o.amount_mmk,
     status: o.status,
-    reference: o.payer_reference,
     hasProof: o.proof_uploaded_at !== null,
     recipient: payable && m ? { name: m.account_name, number: m.account_number } : null,
   };
@@ -117,10 +110,8 @@ export type ProofResult = { ok: true } | { ok: false; code: string };
 export async function submitProof(
   userId: string,
   orderId: string,
-  reference: string,
   file: File,
 ): Promise<ProofResult> {
-  if (!referenceOk(reference)) return { ok: false, code: "bad_reference" };
   if (file.size > MAX_PROOF_BYTES) return { ok: false, code: "too_large" };
   const { data: o } = await supabaseAdmin
     .from("payment_orders")
@@ -136,6 +127,12 @@ export async function submitProof(
   const checked = checkProof(bytes, o.mode === "live" ? "live" : "test", sampleReceiptBytes());
   if (!checked.ok) return checked;
 
+  // Only the server derives the receipt identifier. A renamed copy has the same digest.
+  const reference = checked.synthetic
+    ? `sample:${orderId}`
+    : "receipt:" + Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)))
+        .map((byte) => byte.toString(16).padStart(2, "0"))
+        .join("");
   const path = `${userId}/${orderId}-${crypto.randomUUID()}.${PROOF_EXT[checked.mime]}`;
   const up = await supabaseAdmin.storage
     .from(BUCKET)

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { METHOD_LABEL, isPaymentMethod, checkProof, formatMmk, MAX_PROOF_BYTES, normalizeReference, referenceOk, sniffImageType } from "@/lib/payments";
+import { METHOD_LABEL, isPaymentMethod, checkProof, formatMmk, MAX_PROOF_BYTES, purchaseUrl, orderMessage, sniffImageType } from "@/lib/payments";
 import { sampleReceiptBytes } from "@/lib/sample-receipt";
 
 const jpeg = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0, 0x10, 0x4a, 0x46, 0x49, 0x46, 0, 1, 1, 0, 0, 1]);
@@ -13,16 +13,19 @@ describe("MMK prices", () => {
   });
 });
 
-describe("transaction IDs", () => {
-  it("are compared without spaces, dashes or letter case", () => {
-    expect(normalizeReference(" ab-12 34_cd ")).toBe("AB1234CD");
-    expect(normalizeReference("0100 2345-6789")).toBe(normalizeReference("010023456789"));
+describe("redeem code purchases", () => {
+  it("uses direct HTTPS links for the selected channel", () => {
+    expect(purchaseUrl("telegram", "t.me/aitoolsandnewsbydavid")).toBe("https://t.me/aitoolsandnewsbydavid");
+    expect(purchaseUrl("telegram", "@example")).toBe("https://t.me/example");
+    expect(purchaseUrl("messenger", "https://m.me/1142186085646810")).toBe("https://m.me/1142186085646810");
   });
-  it("need 6 to 40 letters or digits", () => {
-    expect(referenceOk("12-34")).toBe(false);
-    expect(referenceOk("123456")).toBe(true);
-    expect(referenceOk("1".repeat(41))).toBe(false);
-    expect(referenceOk("------------")).toBe(false);
+  it("hides unsafe or unconfigured links", () => {
+    for (const url of [null, "", "https://t.me/", "https://t.me.example.org/test", "javascript:alert(1)", "https://m.me/test"]) {
+      expect(purchaseUrl("telegram", url)).toBe("");
+    }
+  });
+  it("points buyers to their orders for a duplicate receipt", () => {
+    expect(orderMessage("duplicate_receipt")).toContain("Check your orders");
   });
 });
 

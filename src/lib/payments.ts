@@ -17,13 +17,21 @@ export function formatMmk(amount: number): string {
   return `${Math.trunc(amount).toLocaleString("en-US")} MMK`;
 }
 
-/** Same rule as the database: letters and digits only, upper case. */
-export function normalizeReference(raw: string): string {
-  return raw.replace(/[^A-Za-z0-9]/g, "").toUpperCase();
-}
-export function referenceOk(raw: string): boolean {
-  const n = normalizeReference(raw);
-  return n.length >= 6 && n.length <= 40;
+/** Public purchase buttons only link to the configured messaging service. */
+export function purchaseUrl(channel: "telegram" | "messenger", value: unknown): string {
+  if (typeof value !== "string") return "";
+  const raw = value.trim();
+  const host = channel === "telegram" ? "t.me" : "m.me";
+  if (channel === "telegram" && /^@?[a-zA-Z0-9_]+$/.test(raw)) {
+    return `https://t.me/${raw.replace(/^@/, "")}`;
+  }
+  try {
+    const url = new URL(raw.startsWith(host + "/") ? "https://" + raw : raw);
+    if (url.protocol !== "https:" || url.host !== host || url.username || url.password || url.pathname === "/") return "";
+    return url.href;
+  } catch {
+    return "";
+  }
 }
 
 /** Decides the type from the file's first bytes, never from its name or declared type. */
@@ -63,8 +71,7 @@ const ORDER_MESSAGES: Record<string, string> = {
   not_found: "That order wasn't found.",
   not_pending: "This order is already closed.",
   legacy_order: "This older order can't be continued. Cancel it and start a new one.",
-  bad_reference: "The transaction ID needs 6 to 40 letters or digits.",
-  duplicate_reference: "That transaction ID was already used for another order.",
+  duplicate_receipt: "This receipt is already attached to another order. Check your orders before paying again.",
   bad_type: "The receipt has to be a JPEG, PNG or WebP image.",
   too_large: "The receipt image has to be 5 MB or smaller.",
   bad_proof: "The receipt couldn't be accepted. Try another image.",

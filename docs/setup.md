@@ -237,7 +237,7 @@ period, and a new period needs a new order.
 ### Test mode (the default)
 
 - Orders are simulations. No recipient is ever shown and the customer is told not to send money.
-- Proof is a made-up transaction ID plus the built-in sample receipt. The server accepts only that
+- Test orders use the built-in sample receipt. The server accepts only that
   exact image for a test order, so no real screenshot or personal detail is stored.
 - Approval adds **test credits**, kept apart from the real balance. They cannot be spent on
   generation. Test orders, credit history rows and periods are all marked `test`.
@@ -260,22 +260,23 @@ created in, so a test order approved later still adds test credits only.
 1. Picks a plan and a method. The amount comes from the server's price at that moment and is
    fixed on the order; the browser never sends an amount or a credit count.
 2. Sees the exact amount and the recipient (each with a copy button), sends the transfer in their
-   wallet app, then enters the transaction ID and uploads a screenshot: JPEG, PNG or WebP, 5 MB
-   at most. The type is decided from the file's first bytes, not its name.
-3. Watches the order: needs proof → in review → approved or rejected, with the operator's reason.
+   wallet app, then uploads a receipt photo or screenshot (JPEG, PNG or WebP, up to 5 MB).
+   The server checks the file type and computes its SHA-256 digest.
+3. Watches the order: needs receipt → in review → approved or rejected, with the operator's reason.
 
 ### What the operator does (Operations → Orders)
 
-Each waiting order shows the amount, the channel, the transaction ID and the receipt. **Find the
-transfer in your own KBZPay or WavePay statement before approving**: a screenshot can be edited
-and is never proof by itself. A live approval needs that confirmation ticked; a rejection needs a
-reason, which the customer sees.
+Match the receipt amount, time and transfer reference against the receiving wallet statement
+before you approve an order. Check that the transfer has not already been credited. Different
+images of the same transfer can pass the file check. Explain any rejection to the buyer.
 
 ### Rules the database keeps
 
-- A transaction ID can be used once per method. IDs are compared without spaces, dashes or
-  letter case. A rejected or canceled order frees its ID.
-- No approval without a transaction ID and receipt. No sample receipt on a live order.
+- Apply the standalone receipt migration before deploying the receipt-only form. The server
+  passes a file digest in the existing proof RPC. Legacy payments keep their original references.
+- An identical receipt cannot be attached to another pending or approved live order, even
+  across payment methods. Rejection or cancellation releases the receipt.
+- A live approval requires a receipt. Test samples cannot be submitted for live orders.
 - An operator cannot review their own order. One grant per order, ever.
 - Approval adds the credits and, for a subscription, one period that starts when the current one
   of the same mode ends. Every review, recipient change and mode switch is written to the

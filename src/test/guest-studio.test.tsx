@@ -8,6 +8,7 @@ import { EMPTY_DRAFT, restoreStudioDraft, saveGuestDraft } from "@/lib/draft";
 const mocks = vi.hoisted(() => ({
   privateQuery: vi.fn(async () => []),
   submit: vi.fn(),
+  sendReceipt: vi.fn(async (_input: { data: FormData }) => ({ ok: true })),
   order: vi.fn(async () => ({ ok: true, orderId: "test-order" })),
   billing: vi.fn(async () => ({ balance: 0, testBalance: 0, subscriptions: [], ledger: [], orders: [] })),
   onSignIn: () => {},
@@ -39,6 +40,7 @@ vi.mock("@/lib/studio.functions", async (orig) => ({
   listJobs: mocks.privateQuery,
   getBilling: mocks.billing,
   createOrderFn: mocks.order,
+  submitProofFn: mocks.sendReceipt,
   getOrderInstructions: async () => ({
     methodLabel: "AYA Pay", mode: "live", planName: "Scene credits", credits: 1000, amountMmk: 20000,
     recipient: { name: "Test Recipient", number: "09000000001" },
@@ -53,7 +55,7 @@ vi.mock("@/lib/studio.functions", async (orig) => ({
       { model_key: "video.topapi.omni-flash-10s", kind: "video", label: "Omni Flash · 10s · TPI", provider: "topapi", credits: 30 },
     ],
     starterEnabled: true, ready: { image: true, flowVideo: false, topapiVideo: true }, maxActiveJobs: 3, maxBatchSize: 4,
-    payments: { mode: "live", methods: [
+    payments: { mode: "live", chatPurchase: { enabled: true, telegram: "https://t.me/aitoolsandnewsbydavid", messenger: "https://m.me/1142186085646810" }, methods: [
       { key: "kbzpay", label: "KBZPay", available: true },
       { key: "wavepay", label: "WavePay", available: true },
       { key: "ayapay", label: "AYA Pay", available: true },
@@ -95,6 +97,8 @@ it.each([
   expect(router.state.location.pathname).toBe(path);
   expect(screen.getAllByRole("link", { name: "Sign in" }).some((link) => link.getAttribute("href") === "/auth")).toBe(true);
   if (path === "/credits") {
+    expect(screen.getByRole("link", { name: "Telegram" })).toHaveAttribute("href", "https://t.me/aitoolsandnewsbydavid");
+    expect(screen.getByRole("link", { name: "Messenger" })).toHaveAttribute("href", "https://m.me/1142186085646810");
     expect(screen.getByText("Veo Lite · FPI")).toBeInTheDocument();
     expect(screen.getByText("Omni Flash · 10s · TPI")).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/TopAPI|Flow2API/i);
@@ -164,4 +168,20 @@ it("offers three payment methods and opens the AYA Pay instructions only after o
   expect(mocks.order).toHaveBeenCalledWith({ data: { planId: "pack", method: "ayapay" } });
   expect(screen.getByText("Test Recipient")).toBeInTheDocument();
   expect(screen.getByTestId("order-amount")).toHaveTextContent("20,000 MMK");
+  expect(screen.queryByLabelText(/transaction id/i)).toBeNull();
+  const send = screen.getByRole("button", { name: "Send receipt for review" });
+  expect(send).toBeDisabled();
+  const header = Uint8Array.from([255,216,255,224,0,16,74,70,73,70,0,1,1,0,0,1]);
+  const image = new File([header], "receipt.jpg", { type: "image/jpeg" });
+  // jsdom versions without Blob.arrayBuffer still need a readable slice.
+  Object.defineProperty(image, "slice", { value: () => ({ arrayBuffer: async () => header.buffer }) });
+  fireEvent.change(screen.getByLabelText("Receipt photo or screenshot"), { target: { files: [image] } });
+  await waitFor(() => expect(send).toBeEnabled());
+  // jsdom does not populate the native file list when firing a synthetic change.
+  fireEvent.submit(send.closest("form")!);
+  await waitFor(() => expect(mocks.sendReceipt).toHaveBeenCalledTimes(1));
+  const form = mocks.sendReceipt.mock.calls[0][0].data;
+  expect(form.get("orderId")).toBe("test-order");
+  expect(form.has("reference")).toBe(false);
+  expect((form.get("file") as File).name).toBe("receipt.jpg");
 });

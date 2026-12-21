@@ -246,13 +246,11 @@ export const submitProofFn = createServerFn({ method: "POST" })
     if (!(d instanceof FormData)) throw new Error("Expected a form");
     const file = d.get("file");
     if (!(file instanceof File)) throw new Error("A receipt image is required");
-    const fields = z
-      .object({ orderId: z.string().uuid(), reference: z.string().trim().min(1).max(60) })
-      .parse({ orderId: d.get("orderId"), reference: d.get("reference") });
-    return { ...fields, file };
+    const orderId = z.string().uuid().parse(d.get("orderId"));
+    return { orderId, file };
   })
   .handler(async ({ data, context }) =>
-    submitProof(context.userId, data.orderId, data.reference, data.file),
+    submitProof(context.userId, data.orderId, data.file),
   );
 
 /** A link to the caller's own receipt that stops working after a minute. */

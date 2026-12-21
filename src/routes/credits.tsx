@@ -28,7 +28,6 @@ import {
   METHOD_LABEL,
   orderMessage,
   PROOF_ACCEPT,
-  referenceOk,
   sniffImageType,
   type PaymentMethodKey,
 } from "@/lib/payments";
@@ -253,9 +252,8 @@ function Credits() {
         <p className="mb-6 flex gap-2.5 rounded-xl border border-border bg-card p-3.5 text-sm text-muted-foreground">
           <Info className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden />
           <span>
-            Pay by KBZPay, WavePay or AYA Pay transfer, then send us the transaction ID and a
-            screenshot. An operator checks each transfer before credits are added. Nothing renews
-            automatically.
+            Pay by KBZPay, WavePay or AYA Pay, then upload a photo or screenshot of your receipt.
+            An operator checks the transfer before adding credits.
           </span>
         </p>
       )}
@@ -312,6 +310,38 @@ function Credits() {
             </div>
           )}
         </div>
+      ) : null}
+
+      {chatPurchase.enabled && (chatPurchase.telegram || chatPurchase.messenger) ? (
+        <section
+          aria-labelledby="buy-code-heading"
+          className="mb-4 flex flex-wrap items-center justify-between gap-4 rounded-xl border border-border bg-card p-4"
+        >
+          <div>
+            <h2 id="buy-code-heading" className="text-base font-semibold tracking-tight">
+              Buy a redeem code
+            </h2>
+            <p className="mt-1 text-sm text-muted-foreground" lang="my">
+              Redeem Code ဝယ်ယူရန် ကြိုက်ရာချန်နယ်မှ ဆက်သွယ်ပါ။
+            </p>
+          </div>
+          <div className="flex w-full flex-wrap gap-2 sm:w-auto">
+            {chatPurchase.telegram ? (
+              <Button asChild className="min-h-10 flex-1" variant="secondary">
+                <a href={chatPurchase.telegram} target="_blank" rel="noopener noreferrer">
+                  <Send aria-hidden /> Telegram
+                </a>
+              </Button>
+            ) : null}
+            {chatPurchase.messenger ? (
+              <Button asChild className="min-h-10 flex-1" variant="secondary">
+                <a href={chatPurchase.messenger} target="_blank" rel="noopener noreferrer">
+                  <MessageCircle aria-hidden /> Messenger
+                </a>
+              </Button>
+            ) : null}
+          </div>
+        </section>
       ) : null}
 
       {user ? (
@@ -400,24 +430,6 @@ function Credits() {
                           >
                             {test ? "Try a test order" : "Buy by transfer"}
                           </Button>
-                          {chatPurchase.enabled && kind === "pack" ? (
-                            <div className="grid grid-cols-2 gap-2">
-                              {chatPurchase.messenger ? (
-                                <Button asChild className="min-h-10" size="sm" variant="secondary">
-                                  <a href={chatPurchase.messenger} target="_blank" rel="noreferrer">
-                                    <MessageCircle aria-hidden /> Messenger
-                                  </a>
-                                </Button>
-                              ) : null}
-                              {chatPurchase.telegram ? (
-                                <Button asChild className="min-h-10" size="sm" variant="secondary">
-                                  <a href={chatPurchase.telegram} target="_blank" rel="noreferrer">
-                                    <Send aria-hidden /> Telegram
-                                  </a>
-                                </Button>
-                              ) : null}
-                            </div>
-                          ) : null}
                         </div>
                       ) : (
                         <Button asChild className="mt-4" variant="outline">
@@ -481,7 +493,7 @@ function Credits() {
                           </div>
                           <StatusPill
                             status={o.status}
-                            label={pending ? (hasProof ? "in review" : "needs proof") : o.status}
+                            label={pending ? (hasProof ? "in review" : "needs receipt") : o.status}
                           />
                         </div>
                         {o.status === "rejected" && o.review_note ? (
@@ -502,7 +514,7 @@ function Credits() {
                                 variant={hasProof ? "outline" : "default"}
                                 onClick={() => setFlow({ step: "proof", orderId: o.id })}
                               >
-                                {hasProof ? "Replace proof" : "Add proof"}
+                                {hasProof ? "Replace receipt" : "Upload receipt"}
                               </Button>
                             ) : null}
                             {hasProof ? (
@@ -669,14 +681,6 @@ function Credits() {
   );
 }
 
-function sampleReference(): string {
-  const bytes = crypto.getRandomValues(new Uint8Array(4));
-  return `TEST-${[...bytes]
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("")
-    .toUpperCase()}`;
-}
-
 function ProofStep({ orderId, onDone }: { orderId: string; onDone: () => void }) {
   const instructions = useServerFn(getOrderInstructions);
   const submitProof = useServerFn(submitProofFn);
@@ -685,17 +689,14 @@ function ProofStep({ orderId, onDone }: { orderId: string; onDone: () => void })
     queryFn: () => instructions({ data: { orderId } }),
     staleTime: 0,
   });
-  const [reference, setReference] = useState<string | null>(null);
   const [file, setFile] = useState<File | null>(null);
   const [fileError, setFileError] = useState("");
-  const [sample] = useState(sampleReference);
 
   const submit = useMutation({
-    mutationFn: (v: { reference: string; file: File }) => {
+    mutationFn: (receipt: File) => {
       const form = new FormData();
       form.set("orderId", orderId);
-      form.set("reference", v.reference);
-      form.set("file", v.file);
+      form.set("file", receipt);
       return submitProof({ data: form });
     },
     onSuccess: (res) => {
@@ -703,7 +704,7 @@ function ProofStep({ orderId, onDone }: { orderId: string; onDone: () => void })
       toast.success("Sent. An operator will review it.");
       onDone();
     },
-    onError: () => toast.error("The proof couldn't be sent. Nothing was changed."),
+    onError: () => toast.error("The receipt couldn't be sent. Check the order and try again."),
   });
 
   if (info.isPending) {
@@ -729,7 +730,6 @@ function ProofStep({ orderId, onDone }: { orderId: string; onDone: () => void })
   }
   const o = info.data;
   const test = o.mode === "test";
-  const ref = reference ?? (test ? sample : (o.reference ?? ""));
   const blocked = !test && !o.recipient;
 
   async function pick(f: File | null) {
@@ -778,8 +778,8 @@ function ProofStep({ orderId, onDone }: { orderId: string; onDone: () => void })
         <p className="flex gap-2.5 rounded-lg border border-warning/30 bg-warning/10 p-3 text-sm text-warning">
           <FlaskConical className="mt-0.5 size-4 shrink-0" aria-hidden />
           <span>
-            This is a simulation. No recipient is shown and no money should be sent. A sample
-            transaction ID and a built-in sample receipt are used instead of real ones.
+            This is a simulation. No recipient is shown and no money should be sent. Use the built-in
+            sample receipt.
           </span>
         </p>
       ) : o.recipient ? (
@@ -802,7 +802,7 @@ function ProofStep({ orderId, onDone }: { orderId: string; onDone: () => void })
               Open {o.methodLabel} and send exactly {formatMmk(o.amountMmk)} to this number.
             </li>
             <li>Check that the account name matches before you confirm.</li>
-            <li>Enter the transaction ID from your receipt and attach a screenshot below.</li>
+            <li>Upload a clear receipt showing the amount, recipient, transfer time and reference.</li>
           </ol>
         </div>
       ) : (
@@ -822,26 +822,9 @@ function ProofStep({ orderId, onDone }: { orderId: string; onDone: () => void })
           const proof = test
             ? new File([sampleReceiptBytes()], "sample-receipt.png", { type: "image/png" })
             : file;
-          if (proof) submit.mutate({ reference: ref, file: proof });
+          if (proof) submit.mutate(proof);
         }}
       >
-        <div className="space-y-1.5">
-          <Label htmlFor="order-ref">Transaction ID</Label>
-          <Input
-            id="order-ref"
-            maxLength={60}
-            autoComplete="off"
-            className="font-mono"
-            value={ref}
-            onChange={(e) => setReference(e.target.value)}
-            placeholder={test ? "" : "From your transfer receipt"}
-          />
-          <p className="text-xs text-muted-foreground">
-            {test
-              ? "A made-up sample. You can change it; it must not be a real one."
-              : "6 to 40 letters or digits. Each ID can be used once."}
-          </p>
-        </div>
         {test ? (
           <div className="space-y-1.5">
             <p className="text-sm font-medium">Receipt</p>
@@ -856,12 +839,13 @@ function ProofStep({ orderId, onDone }: { orderId: string; onDone: () => void })
           </div>
         ) : (
           <div className="space-y-1.5">
-            <Label htmlFor="order-proof">Receipt screenshot</Label>
+            <Label htmlFor="order-proof">Receipt photo or screenshot</Label>
             <Input
               id="order-proof"
               type="file"
               accept={PROOF_ACCEPT}
-              disabled={blocked}
+              required
+              disabled={blocked || submit.isPending}
               aria-describedby="order-proof-hint"
               onChange={(e) => void pick(e.target.files?.[0] ?? null)}
             />
@@ -871,20 +855,20 @@ function ProofStep({ orderId, onDone }: { orderId: string; onDone: () => void })
               role={fileError ? "alert" : undefined}
             >
               {fileError ||
-                "JPEG, PNG or WebP, up to 5 MB. Kept private: only you and our operators can open it."}
+                "JPEG, PNG or WebP, up to 5 MB. Only you and our operators can open it."}
             </p>
           </div>
         )}
         <DialogFooter>
           <Button
             type="submit"
-            disabled={blocked || submit.isPending || !referenceOk(ref) || (!test && !file)}
+            disabled={blocked || submit.isPending || (!test && !file)}
           >
             {submit.isPending
               ? "Sending…"
               : o.hasProof
-                ? "Replace and send for review"
-                : "Send for review"}
+                ? "Replace receipt"
+                : "Send receipt for review"}
           </Button>
         </DialogFooter>
       </form>

@@ -101,7 +101,7 @@ const REVIEW_ERRORS: Record<string, string> = {
   self_review: "You can't review your own order. Another operator has to.",
   not_pending: "This order was already reviewed.",
   forbidden: "Operator role required.",
-  proof_required: "This order has no transaction ID and receipt yet, so it can't be approved.",
+  proof_required: "Wait for the customer to upload a receipt before approving.",
   note_required: "Write the reason for rejecting, so the customer can see it.",
   legacy_order: "This older order can only be rejected.",
 };
@@ -414,14 +414,11 @@ function Admin() {
                         {o.plan_name} · {o.credits.toLocaleString()} credits ·{" "}
                         {o.user_email || o.user_id} · {timeAgo(o.created_at)}
                       </p>
-                      <p className="truncate font-mono text-xs text-muted-foreground">
-                        {o.payer_reference ? `ID ${o.payer_reference}` : "No transaction ID yet"}
-                      </p>
                     </div>
                     <div className="flex items-center gap-2">
                       <StatusPill
                         status={o.proof_uploaded_at ? "pending" : "canceled"}
-                        label={o.proof_uploaded_at ? "proof sent" : "no proof yet"}
+                        label={o.proof_uploaded_at ? "receipt sent" : "no receipt yet"}
                       />
                       <Button size="sm" variant="outline" onClick={() => setReviewId(o.id)}>
                         Review
@@ -1011,15 +1008,18 @@ function ReviewOrder({
         </dd>
         <dt className="text-muted-foreground">Channel</dt>
         <dd>{method}</dd>
-        <dt className="text-muted-foreground">Transaction ID</dt>
-        <dd className="break-all font-mono">{order.payer_reference || "not sent yet"}</dd>
+        {order.payer_reference ? (
+          <>
+            <dt className="text-muted-foreground">Previous reference</dt>
+            <dd className="break-all font-mono">{order.payer_reference}</dd>
+          </>
+        ) : null}
       </dl>
       {hasProof ? (
         <ProofImage orderId={order.id} load={loadProof} />
       ) : (
         <p className="rounded-lg border border-dashed border-border p-4 text-sm text-muted-foreground">
-          The customer hasn't sent a transaction ID and receipt yet. It can't be approved until they
-          do.
+          The customer hasn't uploaded a receipt yet. Approval requires a receipt.
         </p>
       )}
       {live ? (
@@ -1034,8 +1034,8 @@ function ReviewOrder({
             onCheckedChange={(v) => setChecked(v === true)}
           />
           <span>
-            I found this transfer in our own {method} statement. The amount and transaction ID
-            match. A screenshot alone is not proof.
+            I checked the amount, time and receipt reference against our {method} statement
+            and confirmed this transfer has not already been credited.
           </span>
         </Label>
       ) : (
@@ -1092,7 +1092,7 @@ function ChatPurchaseCard({
   return (
     <Card
       title="Chat purchase links (Messenger / Telegram)"
-      aside={<span className="text-xs text-muted-foreground">Shown on active credit packs</span>}
+      aside={<span className="text-xs text-muted-foreground">Shown under Buy a redeem code on Credits</span>}
     >
       <div className="grid gap-3 sm:grid-cols-2">
         <div className="space-y-1.5">

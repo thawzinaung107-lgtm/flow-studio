@@ -26,7 +26,7 @@ function DataUse() {
       </section>
       <section>
         <h2>When you submit payment proof</h2>
-        <p>Scene Flow records your order and transaction reference. An operator can view the uploaded receipt to check the transfer. Use the proof form in <Link to="/credits">Credits</Link> and leave unrelated personal information out of the screenshot.</p>
+        <p>Scene Flow stores your order and receipt privately and compares file fingerprints to detect repeat uploads. An operator checks your receipt against the transfer record before adding credits. Upload your receipt in <Link to="/credits">Credits</Link> and leave out unrelated personal information.</p>
       </section>
     </ResourcePage>
   );

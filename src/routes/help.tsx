@@ -26,7 +26,7 @@ function Help() {
       </section>
       <section>
         <h2>Where are my credits?</h2>
-        <p>Open <Link to="/credits">Credits</Link> to check the order and its proof. If a transfer is pending review, wait for the operator to check it before making another payment. In test mode, use the sample receipt and do not transfer money.</p>
+        <p>Open <Link to="/credits">Credits</Link> and select Upload receipt on your order. Choose a photo or screenshot (JPEG, PNG or WebP, up to 5 MB) and send it for review. If a transfer is pending review, wait for the operator to check it before making another payment. In test mode, use the sample receipt and do not transfer money.</p>
       </section>
     </ResourcePage>
   );
