@@ -16,8 +16,20 @@ for pid in $(pgrep -u "$USER" -f 'node app.js' 2>/dev/null); do
   if [ "$(readlink /proc/$pid/cwd 2>/dev/null)" = "$HOME/flow-studio" ]; then kill "$pid" || true; fi
 done
 sleep 2
-./ensure-running.sh
-sleep 5
-code=$(curl -s -o /dev/null -w '%{http_code}' -m 15 http://127.0.0.1:34570/auth)
-echo "local auth: $code"
-test "$code" = "200"
+# A slow start or a transient process failure must not leave the proxy without a backend.
+for attempt in 1 2 3; do
+  ./ensure-running.sh </dev/null
+  for poll in {1..8}; do
+    sleep 2
+    if code=$(curl -s -o /dev/null -w '%{http_code}' -m 4 http://127.0.0.1:34570/auth) && [ "$code" = "200" ]; then
+      echo "local auth: 200"
+      exit 0
+    fi
+  done
+  echo "Local health check failed on attempt $attempt (HTTP $code)"
+  # Keep server logs private. Emit only a fixed error category.
+  if [ -f server.log ]; then
+    tail -n 30 server.log | grep -Eo 'EADDRINUSE|ENOMEM|EACCES|ENOSPC|EMFILE|ERR_MODULE_NOT_FOUND|ERR_REQUIRE_ESM|SyntaxError|ReferenceError|TypeError|RangeError|WebAssembly|out of memory|cannot allocate memory' | sort -u || true
+  fi
+done
+exit 1
