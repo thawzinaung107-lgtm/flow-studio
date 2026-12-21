@@ -1,10 +1,10 @@
 import { ImageOff } from "lucide-react";
 import { useEffect, useRef, useState, type ComponentPropsWithoutRef } from "react";
 
-type PreviewProps = Pick<ComponentPropsWithoutRef<"img">, "alt" | "width" | "height" | "loading" | "style" | "className"> & { src: string };
+type PreviewProps = Pick<ComponentPropsWithoutRef<"img">, "alt" | "width" | "height" | "loading" | "fetchPriority" | "style" | "className"> & { src: string; avif?: { srcSet: string; sizes: string } };
 
 // The parent reserves the frame. Each preview loads independently of the catalog.
-export function PreviewImage({ src, alt, ...props }: PreviewProps) {
+export function PreviewImage({ src, alt, avif, ...props }: PreviewProps) {
   const ref = useRef<HTMLImageElement>(null);
   const [state, setState] = useState<"loading" | "loaded" | "error">("loading");
 
@@ -22,20 +22,29 @@ export function PreviewImage({ src, alt, ...props }: PreviewProps) {
     );
   }
 
+  const image = (
+    <img
+      {...props}
+      ref={ref}
+      src={src}
+      alt={alt}
+      decoding="async"
+      onLoad={() => setState("loaded")}
+      onError={() => setState("error")}
+    />
+  );
+
   return (
     <>
       {state === "loading" && (
         <span aria-hidden="true" data-skeleton="image" className="pointer-events-none absolute inset-0 rounded-[inherit] bg-muted-foreground/20 motion-safe:animate-pulse" />
       )}
-      <img
-        {...props}
-        ref={ref}
-        src={src}
-        alt={alt}
-        decoding="async"
-        onLoad={() => setState("loaded")}
-        onError={() => setState("error")}
-      />
+      {avif ? (
+        <picture>
+          <source type="image/avif" {...avif} />
+          {image}
+        </picture>
+      ) : image}
     </>
   );
 }

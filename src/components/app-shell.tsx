@@ -1,22 +1,16 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
-import { Coins, Images, ListChecks, LogOut, NotebookPen, ShieldCheck, Sparkles, UserRound } from "lucide-react";
-import type { ReactNode } from "react";
+import { Coins, Images, ListChecks, NotebookPen, Sparkles } from "lucide-react";
+import { lazy, Suspense, type ReactNode } from "react";
 import { PreviewImage } from "@/components/preview-image";
 import { SiteFooter } from "@/components/site-footer";
 import { JobProgress } from "@/components/job-progress";
 import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { useAuth } from "@/hooks/use-auth";
 import { supabase } from "@/integrations/supabase/client";
 import { accountQuery } from "@/lib/queries";
+
+const AccountMenu = lazy(() => import("./account-menu"));
 
 const NAV = [
   { to: "/", label: "Studio", icon: Sparkles },
@@ -74,27 +68,9 @@ export function AppShell({ children }: { children: ReactNode }) {
                   <Coins className="size-3.5 text-primary" aria-hidden />
                   {account.data ? account.data.balance.toLocaleString() : "…"}
                 </Link>
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button variant="ghost" size="icon" aria-label="Account menu">
-                      <UserRound />
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end" className="w-56">
-                    <DropdownMenuLabel className="truncate font-normal text-muted-foreground">{user.email}</DropdownMenuLabel>
-                    <DropdownMenuSeparator />
-                    {account.data?.isAdmin ? (
-                      <DropdownMenuItem asChild>
-                        <Link to="/admin">
-                          <ShieldCheck /> Operations
-                        </Link>
-                      </DropdownMenuItem>
-                    ) : null}
-                    <DropdownMenuItem onSelect={() => void signOut()}>
-                      <LogOut /> Sign out
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
+                <Suspense fallback={<span className="size-10" aria-hidden />}>
+                  <AccountMenu email={user.email} isAdmin={!!account.data?.isAdmin} onSignOut={signOut} />
+                </Suspense>
               </>
             ) : ready ? (
               <Button asChild className="h-10 md:h-9">

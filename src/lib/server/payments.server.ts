@@ -19,18 +19,17 @@ function field<T>(obj: unknown, key: string): T | undefined {
 const filled = (v: string) => v.trim() !== "";
 
 /** Safe for anyone: the mode and which methods can be picked. Never a recipient. */
-export async function paymentsPublic() {
+export async function paymentsPublic(
+  settingsRequest: Promise<{ data: Record<string, unknown> | null; error: unknown }>,
+) {
   const [settings, methods] = await Promise.all([
-    db
-      .from("app_settings")
-      .select("payments_mode, chat_purchase_enabled, telegram_purchase_url, messenger_purchase_url")
-      .single(),
+    settingsRequest,
     db
       .from("payment_methods")
       .select("key, label, account_name, account_number, enabled")
       .order("sort"),
   ]);
-  if (settings.error || methods.error) throw new Error("Payment settings unavailable");
+  if (settings.error || !settings.data || methods.error) throw new Error("Payment settings unavailable");
   const mode = settings.data["payments_mode"] === "live" ? ("live" as const) : ("test" as const);
   return {
     mode,

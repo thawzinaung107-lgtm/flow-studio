@@ -3,6 +3,7 @@ import type { Database } from "@/integrations/supabase/types";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { customerModelLabel, customerText, readiness, type Connections } from "../catalog";
 import { topApiConnected } from "./provider-keys.server";
+import { cachePublicCatalog } from "./catalog-cache.server";
 import { paymentsPublic } from "./payments.server";
 
 /** Read-only client for the public catalog tables (anyone may read them). */
@@ -36,14 +37,20 @@ export async function providerReadiness(): Promise<Connections> {
   return { topapiKey, flowSandbox: (count ?? 0) > 0 };
 }
 
-export async function loadCatalog() {
+// Cache the sanitized, anonymous display data only. Orders, job submission,
+// account balances and provider authorization never read this snapshot.
+export const loadCatalog = cachePublicCatalog(fetchCatalog);
+
+async function fetchCatalog() {
   const db = publicClient();
+  // A Supabase builder executes once per await. Share its actual promise.
+  const settingsRequest = Promise.resolve(db.from("app_settings").select("*").single());
   const [models, plans, settings, ready, payments] = await Promise.all([
     db.from("model_prices").select("model_key, kind, provider, label, blurb, credits").eq("active", true).order("sort"),
     db.from("plans").select("id, key, name, kind, credits, price_mmk, price_mmk_confirmed, period_days, blurb").eq("active", true).order("sort"),
-    db.from("app_settings").select("*").single(),
+    settingsRequest,
     providerReadiness(),
-    paymentsPublic(),
+    paymentsPublic(settingsRequest),
   ]);
   if (models.error || plans.error || settings.error) throw new Error("Catalog unavailable");
   const s = settings.data;

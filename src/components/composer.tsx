@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { ArrowUp, BookmarkPlus, Mic, Plus, SlidersHorizontal, Sparkles, Undo2, Wand2 } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import {
   AlertDialog,
@@ -19,7 +19,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
-import { AttachPanel, DirectionPanel, ResponsivePanel, Segmented, SettingsPanel, VoiceTray, type Slot } from "@/components/composer-panels";
+import { PanelLoading, ResponsivePanel, Segmented } from "./composer-controls";
+import type { Slot } from "./composer-panels";
 import { useAuth } from "@/hooks/use-auth";
 import {
   creditLabel,
@@ -53,6 +54,13 @@ import {
 } from "@/lib/studio-options";
 import { removeVideoInputFn, savePrompt, submitJobsFn, uploadVideoInputFn, videoInputLinksFn } from "@/lib/studio.functions";
 import { checkInputImage, IMAGE_MODE_HINT, IMAGE_MODE_LABEL, IMAGE_MODE_LIMITS, imageCountOk, inputMessage, type ImageMode } from "@/lib/video-inputs";
+
+// Keep the dock interactive while the requested panel downloads.
+const loadPanels = () => import("./composer-panels");
+const AttachPanel = lazy(() => loadPanels().then((m) => ({ default: m.AttachPanel })));
+const DirectionPanel = lazy(() => loadPanels().then((m) => ({ default: m.DirectionPanel })));
+const SettingsPanel = lazy(() => loadPanels().then((m) => ({ default: m.SettingsPanel })));
+const VoiceTray = lazy(() => loadPanels().then((m) => ({ default: m.VoiceTray })));
 
 interface Props {
   draft: Draft;
@@ -440,19 +448,21 @@ export function Composer({ starterEnabled, draft, onChange, models, ready, maxBa
           <h2 id="composer-heading" className="sr-only">What are you making?</h2>
 
           {voiceOpen ? (
-            <VoiceTray
-              supported={cap.voice}
-              unsupportedText={draft.kind === "image" ? "Voice is for video clips. Images have no sound." : "This model chooses the voice automatically. To pick a voice, use Omni Flash · TPI."}
-              switchLabel={topModel ? topModel.label : null}
-              onSwitch={useTopModel}
-              draft={draft}
-              onChange={onChange}
-              presets={voicePresets}
-              presetScope={scopeName}
-              onSavePreset={(name) => storeVoices(upsertPreset(voicePresets, { name, voice: draft.voice, description: voiceText }))}
-              onRemovePreset={(name) => storeVoices(voicePresets.filter((p) => p.name !== name))}
-              onClose={() => setVoiceOpen(false)}
-            />
+            <Suspense fallback={<PanelLoading />}>
+              <VoiceTray
+                supported={cap.voice}
+                unsupportedText={draft.kind === "image" ? "Voice is for video clips. Images have no sound." : "This model chooses the voice automatically. To pick a voice, use Omni Flash · TPI."}
+                switchLabel={topModel ? topModel.label : null}
+                onSwitch={useTopModel}
+                draft={draft}
+                onChange={onChange}
+                presets={voicePresets}
+                presetScope={scopeName}
+                onSavePreset={(name) => storeVoices(upsertPreset(voicePresets, { name, voice: draft.voice, description: voiceText }))}
+                onRemovePreset={(name) => storeVoices(voicePresets.filter((p) => p.name !== name))}
+                onClose={() => setVoiceOpen(false)}
+              />
+            </Suspense>
           ) : null}
 
           <div className="px-3 pt-2 sm:px-4">

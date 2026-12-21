@@ -11,6 +11,9 @@ import { catalogQuery } from "@/lib/queries";
 
 export const Route = createFileRoute("/")({
   head: () => ({
+    links: [
+      { rel: "preload", as: "image", href: "/brand/hero.webp", type: "image/webp" },
+    ],
     meta: [
       { title: "Scene Flow · AI image and video studio" },
       { name: "description", content: "Write a prompt, pick a model, see the credit cost up front and queue images or video. Works with Burmese prompts." },

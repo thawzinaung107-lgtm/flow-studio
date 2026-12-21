@@ -12,6 +12,22 @@ describe("Studio examples", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 
+  it("prioritizes only the first card and offers responsive previews with JPEG fallbacks", () => {
+    const { container } = render(<ExampleGallery onUse={vi.fn()} />);
+    const previews = container.querySelectorAll("picture");
+    expect(previews).toHaveLength(EXAMPLES.length);
+    previews.forEach((picture, index) => {
+      const image = picture.querySelector("img")!;
+      const source = picture.querySelector("source")!;
+      const path = image.getAttribute("src")!.replace(/\.jpg$/, "");
+      expect(source).toHaveAttribute("type", "image/avif");
+      expect(source).toHaveAttribute("srcset", `${path}-400.avif 400w, ${path}-768.avif 768w`);
+      expect(source.getAttribute("sizes")).toContain("360px");
+      expect(image).toHaveAttribute("loading", index === 0 ? "eager" : "lazy");
+      expect(image).toHaveAttribute("fetchpriority", index === 0 ? "high" : "auto");
+    });
+  });
+
   it("keeps each image placeholder until its own load or failure event", () => {
     const { container } = render(<ExampleGallery onUse={vi.fn()} />);
     const images = container.querySelectorAll("img");

@@ -41,7 +41,7 @@ export function ExampleGallery({ onUse }: { onUse: (example: Example) => void })
         <p className="text-[13px] text-muted-foreground">Choose a sample to replace your current prompt.</p>
       </div>
       <ul className={grid}>
-        {gallery.map((example) => (
+        {gallery.map((example, index) => (
           <li key={example.id} className="min-w-0">
             <button
               type="button"
@@ -59,7 +59,12 @@ export function ExampleGallery({ onUse }: { onUse: (example: Example) => void })
                   style={{ objectPosition: example.previewPosition }}
                   width={example.width}
                   height={example.height}
-                  loading="lazy"
+                  avif={{
+                    srcSet: `/gallery/${example.id}-400.avif 400w, /gallery/${example.id}-768.avif 768w`,
+                    sizes: "(min-width: 1152px) 360px, (min-width: 1024px) calc((100vw - 72px) / 3), (min-width: 640px) calc((100vw - 56px) / 2), calc(100vw - 24px)",
+                  }}
+                  loading={index === 0 ? "eager" : "lazy"}
+                  fetchPriority={index === 0 ? "high" : "auto"}
                   className="absolute inset-0 size-full object-cover motion-safe:transition-transform motion-safe:duration-500 motion-safe:group-hover:scale-[1.03]"
                 />
                 <span className="absolute inset-x-2.5 top-2.5 flex flex-wrap gap-1.5">

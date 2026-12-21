@@ -185,3 +185,18 @@ it("offers three payment methods and opens the AYA Pay instructions only after o
   expect(form.has("reference")).toBe(false);
   expect((form.get("file") as File).name).toBe("receipt.jpg");
 });
+
+it("loads the voice tray and settings on demand without losing the current prompt", async () => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  visit("/");
+  fireEvent.click(await screen.findByRole("button", { name: /Use example prompt: Golden hour/ }));
+  const prompt = screen.getByRole("textbox", { name: "Prompt" });
+  const text = (prompt as HTMLTextAreaElement).value;
+  fireEvent.click(screen.getByRole("button", { name: "Voice" }));
+  await screen.findByRole("region", { name: "Voice" });
+  fireEvent.click(screen.getByRole("button", { name: "Close voice tray" }));
+  fireEvent.click(screen.getByRole("button", { name: /Model and settings:/ }));
+  await screen.findByRole("radiogroup", { name: "Model" });
+  expect(prompt).toHaveValue(text);
+  expect(mocks.submit).not.toHaveBeenCalled();
+});
