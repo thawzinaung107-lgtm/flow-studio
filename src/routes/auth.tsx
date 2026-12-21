@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useAuth } from "@/hooks/use-auth";
 import { supabase } from "@/integrations/supabase/client";
+import { normalizePhone } from "@/lib/phone";
 
 export const Route = createFileRoute("/auth")({
   head: () => ({
@@ -35,6 +36,7 @@ function AuthPage() {
   const [mode, setMode] = useState<Mode>("signin");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [phone, setPhone] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sent, setSent] = useState<string | null>(null);
@@ -54,6 +56,11 @@ function AuthPage() {
       setError(parsed.error.issues[0]?.message ?? "Check the form");
       return;
     }
+    const normalizedPhone = mode === "signup" ? normalizePhone(phone) : null;
+    if (mode === "signup" && !normalizedPhone) {
+      setError("Enter your phone number, for example 09 123 456 789");
+      return;
+    }
     setBusy(true);
     try {
       if (mode === "signin") {
@@ -63,7 +70,7 @@ function AuthPage() {
         const { data, error: e } = await supabase.auth.signUp({
           email: parsed.data.email,
           password,
-          options: { emailRedirectTo: window.location.origin },
+          options: { emailRedirectTo: window.location.origin, data: { phone: normalizedPhone } },
         });
         if (e) setError(e.message);
         else if (!data.session) setSent("We sent a confirmation link to your email. Open it to finish creating your account.");
@@ -103,6 +110,13 @@ function AuthPage() {
             <Label htmlFor="email">Email</Label>
             <Input id="email" type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} className="h-11" />
           </div>
+          {mode === "signup" ? (
+            <div className="space-y-1.5">
+              <Label htmlFor="phone">Phone number</Label>
+              <Input id="phone" type="tel" autoComplete="tel" inputMode="tel" required placeholder="09 123 456 789" value={phone} onChange={(e) => setPhone(e.target.value)} className="h-11" />
+              <p className="text-xs text-muted-foreground">For account and payment contact only. No code is sent to it.</p>
+            </div>
+          ) : null}
           {mode !== "forgot" ? (
             <div className="space-y-1.5">
               <div className="flex items-center justify-between">
