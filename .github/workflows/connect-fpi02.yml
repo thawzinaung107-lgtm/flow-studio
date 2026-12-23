@@ -1,0 +1,80 @@
+name: Connect scoped FPI02
+on:
+  push:
+    branches: [ops/fpi02-connection]
+permissions: {}
+jobs:
+  connect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify catalog and configure cPanel
+        env:
+          FPI: ${{ secrets.FLOW2API_KEY_FPI02 }}
+          SSH_KEY: ${{ secrets.CPANEL_SSH_KEY }}
+          HOST: ${{ secrets.CPANEL_HOST }}
+          USER_NAME: ${{ secrets.CPANEL_USER }}
+          PORT: ${{ secrets.CPANEL_PORT }}
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$FPI" =~ ^[a-f0-9]{64}$ ]]
+          mkdir -p ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_deploy
+          trap 'rm -f ~/.ssh/id_deploy' EXIT
+          {
+            printf 'FPI=%s\n' "$FPI"
+            cat <<'REMOTE'
+          set -euo pipefail
+          umask 077
+          cd "$HOME/flow-studio"
+          test -f .env && test ! -L .env && test -x ./ensure-running.sh
+          [[ "$FPI" =~ ^[a-f0-9]{64}$ ]]
+          BASE=https://flow2.uiuiufs.site/studio
+          NODE=$(ls -d /opt/alt/alt-nodejs*/root/usr/bin/node 2>/dev/null | sort -V | tail -1 || true)
+          [[ -x "$NODE" ]] || NODE=$(command -v node)
+          printf %s "$FPI" | "$NODE" -e '
+          const key=require("fs").readFileSync(0,"utf8")
+          fetch(process.argv[1]+"/v1/models",{headers:{Authorization:"Bearer "+key,Accept:"application/json"},redirect:"error",signal:AbortSignal.timeout(15000)}).then(async r=>{
+           console.log("Scoped catalog HTTP",r.status)
+           if(!r.ok) throw Error()
+           const ids=(await r.json()).data.map(m=>m.id).sort()
+           if(ids.join(",")!=="omni-1.2-flash,veo-3.1-lite") throw Error()
+           console.log("Two expected models verified")
+          }).catch(()=>process.exit(1))' "$BASE"
+          backup=$(mktemp "$HOME/.scene-env-fpi02.XXXXXXXX")
+          cp .env "$backup"
+          if grep -Eq '^[[:space:]]*FLOW2API_(URL|KEY)_FPI02[[:space:]]*=' .env; then
+            grep -Fxq "FLOW2API_URL_FPI02=$BASE" .env && grep -Fxq -f <(printf 'FLOW2API_KEY_FPI02=%s\n' "$FPI") .env || exit 2
+          else
+            tmp=$(mktemp .env.fpi02.XXXXXXXX)
+            trap 'rm -f "$tmp"' EXIT
+            { cat .env; printf '\nFLOW2API_URL_FPI02=%s\nFLOW2API_KEY_FPI02=%s\n' "$BASE" "$FPI"; } > "$tmp"
+            cmp -s "$backup" .env
+            mv "$tmp" .env
+          fi
+          unset FPI
+          restart() {
+            local pid i
+            for pid in $(pgrep -u "$USER" -f 'node app.js$' || true); do
+              if [[ /proc/$pid/cwd -ef "$PWD" ]]; then
+                kill -TERM "$pid" || true
+                for i in {1..15}; do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
+                if [[ /proc/$pid/cwd -ef "$PWD" ]]; then return 1; fi
+              fi
+            done
+            ./ensure-running.sh </dev/null || return 1
+            for i in {1..20}; do
+              sleep 2
+              if [[ $(curl -s -o /dev/null -w '%{http_code}' -m 4 http://127.0.0.1:34570/auth) = 200 ]]; then return 0; fi
+            done
+            return 1
+          }
+          if restart; then echo 'Scene Flow restarted, auth HTTP 200'; else
+            cp "$backup" .env
+            restart || true
+            echo 'Restored prior environment'
+            exit 1
+          fi
+          REMOTE
+          } | ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -i ~/.ssh/id_deploy -p "${PORT:-22}" "$USER_NAME@$HOST" 'bash -se'
