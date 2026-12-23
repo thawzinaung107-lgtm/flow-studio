@@ -684,7 +684,7 @@ describe("Scoped FPI media", () => {
   const image = {id:"still",kind:"image",provider:"flow2api",provider_model:"nano-banana-3",aspect_ratio:"4:3"};
   const id = "abcd0000-0000-4000-b000-000000000001";
   const clip = {id:"clip",kind:"video",provider:"flow2api",provider_model:"omni-1.2-flash",aspect_ratio:"9:16",provider_inputs:{video_image_mode:"reference",images:[id],duration:5,resolution:"360p"}};
-  it("routes images via the leased provider once, independently of the video switch",async()=>{
+  it("routes images via the leased provider once",async()=>{
     const w=makeWorld([image]);
     w.set.flow({kind:"accepted",value:{type:"inline",mime:"image/png",base64:"AA=="}});
     await runTick(w.deps());

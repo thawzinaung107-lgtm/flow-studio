@@ -161,7 +161,18 @@ describe("submitting jobs", () => {
     expect(state.rpc).toHaveLength(0);
   });
 
-  it("never lets a Flow2API clip or an image job carry images", async () => {
+  it("checks FPI reference ownership and forwards only native controls", async () => {
+    state.conn = {topapiKey:false,flowSandbox:true};
+    const x = {modelKey:"video.omni-1.2-flash", prompt:"orbit", imageMode:"reference",seconds:5,size:"720p",aspectRatio:"16:9"} as const;
+    for (const imageIds of [[C],[A,B,C,KEY],[A,A]]) {
+      expect(await submitJobs("u1",KEY,[{...x,imageIds}])).toEqual({ok:false,code:"bad_images"});
+    }
+    expect(state.rpc).toHaveLength(0);
+    await submitJobs("u1",KEY,[{...x,imageIds:[B,A]}]);
+    expect(state.rpc[0]?.args._items).toEqual([{model_key:x.modelKey,prompt:x.prompt,aspect_ratio:x.aspectRatio,duration:5,resolution:"720p",video_image_mode:"reference",images:[B,A]}]);
+  });
+
+  it("rejects exact frames for FPI Omni and image attachments for stills", async () => {
     state.conn = { topapiKey: true, flowSandbox: true };
     expect(await submitJobs("u1", KEY, [{ modelKey: "video.omni-1.2-flash", prompt: "a", imageMode: "startFrame", imageIds: [A] }])).toEqual({ ok: false, code: "bad_images" });
     expect(await submitJobs("u1", KEY, [{ modelKey: "image.grok.medium", prompt: "a", aspectRatio: "1:1", imageMode: "reference", imageIds: [A] }])).toEqual({ ok: false, code: "bad_images" });

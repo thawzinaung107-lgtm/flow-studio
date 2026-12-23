@@ -449,11 +449,11 @@ async function dispatchVideo(deps: WorkerDeps, job: JobRow): Promise<string> {
       try {
         const plan = imagePlan(job.provider_inputs);
         const input = job.provider_inputs as Record<string,unknown>;
-        if (!plan || typeof input.duration !== "number" || typeof input.resolution !== "string") throw new Error();
+        if (!plan || typeof input["duration"] !== "number" || typeof input["resolution"] !== "string") throw new Error();
         options.mode = plan.mode;
-        options.seconds = input.duration;
-        options.size = input.resolution;
-        if (typeof input.source_job === "string") options.source = input.source_job;
+        options.seconds = input["duration"];
+        options.size = input["resolution"];
+        if (typeof input["source_job"] === "string") options.source = input["source_job"];
         if (plan.ids.length) {
           if (!deps.inputs.inlineFor) throw new Error();
           options.pictures = await deps.inputs.inlineFor(job,plan.ids);

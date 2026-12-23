@@ -1,5 +1,6 @@
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { providerConnected, TOPAPI_VIDEO_RATIOS } from "../catalog";
+import { capabilityOf } from "../studio-options";
 import { imageCountOk, type ImageMode } from "../video-inputs";
 import { providerReadiness } from "./public.server";
 
@@ -65,6 +66,14 @@ export async function submitJobs(userId: string, batchKey: string, items: Submit
       if (mode !== "text" || ids.length > 0) return { ok: false, code: "bad_images" };
       continue;
     }
+    const model = byKey.get(i.modelKey);
+    if (model?.provider === "flow2api") {
+      const cap = capabilityOf(model,mode);
+      if (!cap.imageModes.includes(mode) || ids.length > (cap.referenceLimit ?? 0)) return {ok:false,code:"bad_images"};
+      if (!cap.durations?.includes(i.seconds ?? 8) || (i.size === "360p" && cap.resolution !== "select")) return {ok:false,code:"bad_controls"};
+      if (!!cap.extend !== !!i.sourceJob) return {ok:false,code:"bad_source"};
+      if (i.aspectRatio && i.aspectRatio !== "16:9" && i.aspectRatio !== "9:16") return {ok:false,code:"bad_aspect_ratio"};
+    }
     if (!imageCountOk(mode, ids.length) || new Set(ids).size !== ids.length) return { ok: false, code: "bad_images" };
     ids.forEach((id) => wanted.add(id));
   }
@@ -88,7 +97,9 @@ export async function submitJobs(userId: string, batchKey: string, items: Submit
       ...(isTopVideo(i.modelKey) && i.voice ? { voice: i.voice } : {}),
       ...(isTopVideo(i.modelKey) && i.voiceDescription ? { voice_description: i.voiceDescription } : {}),
       ...(byKey.get(i.modelKey)?.provider === "flow2api" && byKey.get(i.modelKey)?.kind === "video" ? {
-        duration: i.seconds ?? 8, resolution: i.size ?? "720p", ...(i.sourceJob ? {source_job:i.sourceJob} : {}),
+        ...(i.seconds !== undefined ? {duration:i.seconds} : {}),
+        ...(i.size !== undefined ? {resolution:i.size} : {}),
+        ...(i.sourceJob ? {source_job:i.sourceJob} : {}),
       } : {}),
       ...(i.imageMode && i.imageMode !== "text" ? { video_image_mode: i.imageMode, images: i.imageIds ?? [] } : {}),
     })),
