@@ -54,6 +54,7 @@ export const MAX_VOICE_DESCRIPTION = 600;
 export interface Readiness {
   image: boolean;
   flowVideo: boolean;
+  flowImages?: string[];
   topapiVideo: boolean;
 }
 export interface Switches {
@@ -67,27 +68,31 @@ export interface Connections {
   topapiKey: boolean;
   /** At least one active, recently healthy Flow2API sandbox. */
   flowSandbox: boolean;
+  flowModels?: string[];
 }
 
-type Routed = { kind: JobKind; provider: Provider };
+type Routed = { model_key?: string; kind: JobKind; provider: Provider };
 
 /** Is the provider behind this exact model connected? A missing one is never replaced by another. */
 export function providerConnected(model: Routed, conn: Connections): boolean {
   return model.provider === "flow2api"
-    ? model.kind === "video" && conn.flowSandbox
+    ? conn.flowSandbox && (model.model_key && conn.flowModels
+        ? conn.flowModels.includes(model.model_key.replace(/^(image\.fpi|video)\./, ""))
+        : model.kind === "video")
     : conn.topapiKey;
 }
 
 export function readiness(sw: Switches, conn: Connections): Readiness {
   return {
     image: sw.commercial && sw.image && conn.topapiKey,
+    ...(conn.flowModels ? { flowImages: sw.commercial && sw.image && conn.flowSandbox ? conn.flowModels.map(id => "image.fpi." + id) : [] } : {}),
     flowVideo: sw.commercial && sw.video && conn.flowSandbox,
     topapiVideo: sw.commercial && sw.video && sw.topapiVideo && conn.topapiKey,
   };
 }
 
 export function modelReady(model: Routed, ready: Readiness): boolean {
-  if (model.kind === "image") return model.provider === "topapi" && ready.image;
+  if (model.kind === "image") return model.provider === "topapi" ? ready.image : !!ready.flowImages?.includes(model.model_key ?? "");
   return model.provider === "topapi" ? ready.topapiVideo : ready.flowVideo;
 }
 
@@ -176,6 +181,8 @@ const SUBMIT_MESSAGES: Record<string, string> = {
   bad_prompt: "Each prompt needs between 1 and 4000 characters.",
   bad_aspect_ratio: "Pick one of the listed shapes for this model.",
   bad_voice: "Pick a listed voice and keep its description under 600 characters.",
+  bad_source: "Choose your own completed FPI Omni clip with the same shape.",
+  bad_controls: "Check the duration, resolution and input mode for this model.",
   bad_images: "The attached images don't fit this mode or are no longer available. Add them again.",
   bad_request: "That request wasn't valid.",
 };

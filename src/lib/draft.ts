@@ -16,7 +16,8 @@ export interface Draft {
   guidance: Guidance;
   /** Framing request for models that can't take a shape setting. Prompt direction only. */
   composition: Composition;
-  /** TopAPI video only. */
+  seconds: number;
+  size: "360p" | "720p";
   videoRatio: VideoRatio;
   voice: VideoVoice | "";
   voiceDescription: string;
@@ -31,7 +32,7 @@ const KEY = "flow-studio.draft.v1";
 const SIGN_IN_KEY = "scene-flow.sign-in-draft.v1";
 export const EMPTY_DRAFT: Draft = {
   text: "", kind: "image", modelKey: null, ratio: "16:9", batch: false, outputs: 1, mode: "standard", guidance: EMPTY_GUIDANCE,
-  composition: "auto", videoRatio: "16:9", voice: "", voiceDescription: "", keepVoice: true, imageMode: "text", imageIds: [], inputOwner: null,
+  seconds: 8, size: "720p", composition: "auto", videoRatio: "16:9", voice: "", voiceDescription: "", keepVoice: true, imageMode: "text", imageIds: [], inputOwner: null,
 };
 
 const oneOf = <T extends string>(list: readonly T[], v: unknown, fallback: T): T => (typeof v === "string" && (list as readonly string[]).includes(v) ? (v as T) : fallback);
@@ -50,6 +51,8 @@ export function sanitizeDraft(raw: unknown): Draft {
     mode: r["mode"] === "advanced" ? "advanced" : "standard",
     guidance: sanitizeGuidance(r["guidance"]),
     composition: oneOf(COMPOSITIONS, r["composition"], "auto"),
+    seconds: typeof r.seconds === "number" && Number.isInteger(r.seconds) && r.seconds >= 3 && r.seconds <= 15 ? r.seconds : 8,
+    size: r.size === "360p" ? "360p" : "720p",
     videoRatio: oneOf(TOPAPI_VIDEO_RATIOS, r["videoRatio"], "16:9"),
     voice: oneOf(["", ...TOPAPI_VOICES] as const, r["voice"], ""),
     voiceDescription: typeof r["voiceDescription"] === "string" ? r["voiceDescription"] : "",

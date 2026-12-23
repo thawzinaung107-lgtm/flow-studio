@@ -679,3 +679,36 @@ describe("a signed-in person's open app moving their own jobs", () => {
     expect(nextProgressWait(["2026-01-01T01:00:00Z"], now)).toBe(30_000);
   });
 });
+
+describe("Scoped FPI media", () => {
+  const image = {id:"still",kind:"image",provider:"flow2api",provider_model:"nano-banana-3",aspect_ratio:"4:3"};
+  const id = "abcd0000-0000-4000-b000-000000000001";
+  const clip = {id:"clip",kind:"video",provider:"flow2api",provider_model:"omni-1.2-flash",aspect_ratio:"9:16",provider_inputs:{video_image_mode:"reference",images:[id],duration:5,resolution:"360p"}};
+  it("routes images via the leased provider once, independently of the video switch",async()=>{
+    const w=makeWorld([image]);
+    w.set.flow({kind:"accepted",value:{type:"inline",mime:"image/png",base64:"AA=="}});
+    await runTick(w.deps());
+    await runTick(w.deps());
+    expect(w.get("still").status).toBe("succeeded");
+    expect(w.calls).toMatchObject({flow:1,generate:0,acquire:1});
+    expect(w.ledger).toHaveLength(1);
+  });
+  it("sends checked reference bytes with native controls, never signed links",async()=>{
+    const w=makeWorld([clip]);
+    const d=w.deps();
+    d.inputs.inlineFor=async (job,ids)=>{expect(job.user_id).toBe("u1");expect(ids).toEqual([id]);return [{mimeType:"image/png",data:"AA=="}]};
+    const c=d.flowFor("A1")!.client;
+    let options:unknown;
+    c.generate=async(_m,_p,o)=>{options=o;return {kind:"unrecognized"}};
+    await runTick(d);
+    expect(options).toEqual({job:"clip",ratio:"9:16",mode:"reference",seconds:5,size:"360p",pictures:[{mimeType:"image/png",data:"AA=="}]});
+    expect(w.calls.links).toHaveLength(0);
+    expect(w.get("clip").status).toBe("needs_review");
+  });
+  it("refunds missing inputs before dispatch",async()=>{
+    const w=makeWorld([clip]);
+    await runTick(w.deps());
+    expect(w.ledger).toEqual([{job:"clip",kind:"refund"}]);
+    expect(w.calls.flow).toBe(0);
+  });
+});

@@ -37,7 +37,7 @@ import {
   type SettingsPreset,
   type VoicePreset,
 } from "@/lib/studio-options";
-import { IMAGE_MODE_HINT, IMAGE_MODE_LABEL, IMAGE_MODE_LIMITS, IMAGE_MODES, INPUT_ACCEPT, type ImageMode } from "@/lib/video-inputs";
+import { IMAGE_MODE_HINT, IMAGE_MODE_LABEL, IMAGE_MODE_LIMITS, INPUT_ACCEPT, type ImageMode } from "@/lib/video-inputs";
 
 type Patch = (patch: Partial<Draft>) => void;
 
@@ -73,6 +73,11 @@ function FactRow({ label, value, badge }: { label: string; value: string; badge:
 }
 
 interface SettingsProps {
+  seconds: number;
+  sourceId: string;
+  sourceNote: string;
+  onSource: (id:string)=>void;
+  sources: {id:string;prompt:string;aspect_ratio:string|null;created_at:string}[];
   draft: Draft;
   onChange: Patch;
   models: ModelOption[];
@@ -88,7 +93,7 @@ interface SettingsProps {
   onRemovePreset: (name: string) => void;
 }
 
-export function SettingsPanel({ draft, onChange, models, model, cap, ready, jobs, maxJobs, presets, presetScope, onSavePreset, onApplyPreset, onRemovePreset }: SettingsProps) {
+export function SettingsPanel({ seconds,sourceId,sourceNote,onSource,sources,draft, onChange, models, model, cap, ready, jobs, maxJobs, presets, presetScope, onSavePreset, onApplyPreset, onRemovePreset }: SettingsProps) {
   const [presetName, setPresetName] = useState("");
   const kindModels = models.filter((m) => m.kind === draft.kind);
   const video = draft.kind === "video";
@@ -98,7 +103,7 @@ export function SettingsPanel({ draft, onChange, models, model, cap, ready, jobs
         label="Type"
         className="flex w-full"
         value={draft.kind}
-        onChange={(kind: JobKind) => onChange({ kind, modelKey: null })}
+        onChange={(kind: JobKind) => onChange({ kind, modelKey: null, imageMode:"text" })}
         options={[{ value: "image", label: "Image" }, { value: "video", label: "Video" }]}
       />
 
@@ -116,7 +121,7 @@ export function SettingsPanel({ draft, onChange, models, model, cap, ready, jobs
                 role="radio"
                 aria-checked={selected}
                 tabIndex={selected || (!model && index === 0) ? 0 : -1}
-                onClick={() => onChange({ modelKey: m.model_key })}
+                onClick={() => onChange({ modelKey: m.model_key, imageMode:"text" })}
                 className="focus-ring grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-xl border border-input bg-background px-3 py-2.5 text-left transition-colors hover:border-muted-foreground/40 aria-checked:border-primary aria-checked:bg-accent"
               >
                 <span className="min-w-0">
@@ -139,7 +144,15 @@ export function SettingsPanel({ draft, onChange, models, model, cap, ready, jobs
         {video ? <p className="mt-2 text-[11px] text-muted-foreground">A clip always goes to the provider you pick here. It is never moved to the other one.</p> : null}
       </section>
 
-      {cap.shape.type === "native" ? (
+      {cap.extend ? (
+        <label className="block space-y-2 text-sm">Source clip
+          <select className="focus-ring h-10 w-full rounded-xl border border-input bg-background px-3" value={sourceId} onChange={e=>onSource(e.target.value)}>
+            <option value="">Select a clip</option>
+            {sources.map(r=><option key={r.id} value={r.id}>{new Date(r.created_at).toLocaleString()} · {r.aspect_ratio} · {r.prompt}</option>)}
+          </select>
+          <span className="block text-xs text-muted-foreground">{sourceNote} Shape follows the source.</span>
+        </label>
+      ) : cap.shape.type === "native" ? (
         <section aria-labelledby="set-shape">
           <SectionTitle id="set-shape">Shape</SectionTitle>
           <div role="radiogroup" aria-labelledby="set-shape" onKeyDown={radioKeys} className={`grid gap-1.5 ${video ? "grid-cols-2" : "grid-cols-4"}`}>
@@ -175,13 +188,28 @@ export function SettingsPanel({ draft, onChange, models, model, cap, ready, jobs
       {video ? (
         <section aria-labelledby="set-clip">
           <SectionTitle id="set-clip">Clip</SectionTitle>
+          {cap.durations ? (
+            <div className="grid grid-cols-2 gap-3 text-sm">
+              <label>{cap.extend ? "Extra seconds" : "Duration"}
+                <select className="focus-ring mt-1 h-10 w-full rounded-xl border border-input bg-background px-3" value={seconds} onChange={e=>onChange({seconds:Number(e.target.value)})}>
+                  {cap.durations.map(n=><option key={n} value={n}>{n} seconds</option>)}
+                </select>
+              </label>
+              <label>Resolution
+                <select className="focus-ring mt-1 h-10 w-full rounded-xl border border-input bg-background px-3" disabled={cap.resolution!=="select"} value={cap.resolution === "select" ? draft.size : "720p"} onChange={e=>onChange({size:e.target.value === "360p" ? "360p":"720p"})}>
+                  <option>720p</option>{cap.resolution==="select" && <option>360p</option>}
+                </select>
+              </label>
+            </div>
+          ) : (
           <dl className="divide-y divide-border rounded-xl border border-input bg-background">
             {cap.length.type === "fixed" ? <FactRow label="Clip length" value={`${cap.length.seconds} seconds`} badge="Fixed" /> : <FactRow label="Clip length" value="Not selectable for this model" badge="Set by provider" />}
             <FactRow label="Resolution" value={cap.shape.type === "native" ? "Provider's native size for the shape" : "Not selectable for this model"} badge="Set by provider" />
             {cap.audio === "always_on" ? <FactRow label="Audio" value="Sound always on, can't be muted" badge="Fixed" /> : <FactRow label="Audio" value="Not selectable for this model" badge="Set by provider" />}
-          </dl>
+          </dl>)}
           <p className="mt-2 text-[11px] text-muted-foreground">
-            {cap.audio === "always_on" ? "Voice (who speaks) is a separate choice: open the voice tray with the microphone button." : "No length, resolution or sound setting is sent, because this provider doesn't accept one. Nothing is promised that it can't deliver."}
+            {cap.durations ? (cap.extend ? "Describe how the action continues." : cap.imageModes.includes("startFrame") ? "Use Add images for frames or references. Available durations follow your input mode." : "Use Add images for up to three references. Clips over 10 seconds require Plus.") : (
+            cap.audio === "always_on" ? "Choose a voice with the microphone button." : "The provider chooses length, resolution and sound.")}
           </p>
         </section>
       ) : null}
@@ -306,6 +334,8 @@ export interface Slot {
 }
 
 interface AttachProps {
+  modes: readonly ImageMode[];
+  referenceLimit: number;
   supported: boolean;
   /** Offered when the current model can't take images. */
   switchLabel: string | null;
@@ -326,18 +356,18 @@ function slotName(mode: ImageMode, index: number): string {
   return `Reference ${index + 1}`;
 }
 
-export function AttachPanel({ supported, switchLabel, onSwitch, mode, onMode, slots, busy, signedIn, onPick, onRemove, onSwap }: AttachProps) {
+export function AttachPanel({ modes,referenceLimit,supported, switchLabel, onSwitch, mode, onMode, slots, busy, signedIn, onPick, onRemove, onSwap }: AttachProps) {
   const file = useRef<HTMLInputElement>(null);
   const target = useRef<number | null>(null);
   if (!supported) {
     return (
       <div className="space-y-3 text-sm">
-        <p className="text-muted-foreground">Image inputs (start frame, start and end frame, reference images) work with Omni Flash · TPI only. The model you have selected takes text and nothing else, so no image would be sent.</p>
+        <p className="text-muted-foreground">This model cannot take image attachments. Choose Omni Flash for references, or Veo Lite or Omni Flash · TPI for exact frames.</p>
         {switchLabel ? <Button size="sm" onClick={onSwitch}>Use {switchLabel}</Button> : <p className="text-muted-foreground">That model isn't available right now.</p>}
       </div>
     );
   }
-  const { max } = IMAGE_MODE_LIMITS[mode];
+  const max = mode === "reference" ? referenceLimit : IMAGE_MODE_LIMITS[mode].max;
   const open = (index: number | null) => {
     target.current = index;
     file.current?.click();
@@ -347,15 +377,21 @@ export function AttachPanel({ supported, switchLabel, onSwitch, mode, onMode, sl
       <section aria-labelledby="att-mode">
         <SectionTitle id="att-mode">How images are used</SectionTitle>
         <div role="radiogroup" aria-labelledby="att-mode" onKeyDown={radioKeys} className="grid grid-cols-2 gap-1.5">
-          {IMAGE_MODES.map((m) => (
+          {modes.map((m) => (
             <button key={m} type="button" role="radio" aria-checked={mode === m} tabIndex={mode === m ? 0 : -1} onClick={() => onMode(m)} className={`${TILE} items-start text-left`}>
               <span className="text-sm font-medium text-foreground">{IMAGE_MODE_LABEL[m]}</span>
-              <span className="text-[11px] leading-snug">{IMAGE_MODE_HINT[m]}</span>
+              <span className="text-[11px] leading-snug">{m === "reference" ? `1 to ${referenceLimit} images to guide the look.` : IMAGE_MODE_HINT[m]}</span>
             </button>
           ))}
         </div>
       </section>
 
+      {!modes.includes("startFrame") && switchLabel ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+          <span>Need exact start and end frames?</span>
+          <Button size="sm" variant="outline" onClick={onSwitch}>Use {switchLabel}</Button>
+        </div>
+      ) : null}
       {mode !== "text" ? (
         <section aria-labelledby="att-slots">
           <SectionTitle id="att-slots" note={`${slots.length} of ${max}`}>Images</SectionTitle>

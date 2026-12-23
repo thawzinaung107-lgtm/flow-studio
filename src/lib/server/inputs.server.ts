@@ -1,4 +1,4 @@
-// Private image inputs for TopAPI image-to-video. Files live in the private `video-inputs` bucket;
+// Private image inputs for image-to-video. Files live in the private `video-inputs` bucket;
 // jobs only ever store their ids. Links are signed here, on the server, and are never logged.
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { checkInputImage, INPUT_EXT, MAX_INPUT_BYTES } from "../video-inputs";
@@ -82,6 +82,25 @@ export async function dispatchLinks(ownerId: string, ids: string[]): Promise<Dis
   const urls = (paths as string[]).map((p) => links.get(p));
   if (urls.some((u) => u === undefined)) return { ok: false, reason: "unavailable" };
   return { ok: true, urls: urls as string[] };
+}
+
+/** Inline only the caller's own files in the exact requested order. */
+export async function inlineInputs(user: string, ids: string[]) {
+  if (ids.length > 3 || new Set(ids).size !== ids.length) throw new Error("Invalid inputs");
+  const {data,error} = await supabaseAdmin.from("video_inputs").select("id,path").eq("user_id",user).in("id",ids);
+  if (error || data.length !== ids.length) throw new Error("Missing input");
+  const result = [];
+  for (const id of ids) {
+    const path = data.find(r => r.id === id)?.path;
+    if (!path?.startsWith(user+"/")) throw new Error("Invalid input");
+    const blob = await supabaseAdmin.storage.from(BUCKET).download(path);
+    if (blob.error || !blob.data || blob.data.size > MAX_INPUT_BYTES) throw new Error("Missing input");
+    const bytes = Buffer.from(await blob.data.arrayBuffer());
+    const check = checkInputImage(bytes);
+    if (!check.ok) throw new Error("Invalid input");
+    result.push({mimeType:check.mime,data:bytes.toString("base64")});
+  }
+  return result;
 }
 
 /** Removes images no waiting, running or held job names any more (older than a day). */

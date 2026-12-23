@@ -1,7 +1,7 @@
 // The job worker. It never runs in a browser request path a user controls: it is driven by the
 // internal tick endpoint (scheduler) or an admin action. All state lives in the database, so a
 // crashed tick loses nothing and a job is sent to a provider at most once.
-import type { FlowClient } from "./flow2api.server";
+import type { FlowClient, FlowPicture, FlowOptions } from "./flow2api.server";
 import type { TopApi } from "./topapi.server";
 import { checkImageSupport, checkVideoSupport } from "./topapi.server";
 import { imagePlan } from "../video-inputs";
@@ -81,6 +81,7 @@ export interface MediaSink {
  * "missing": a file is gone for good. "unavailable": signing failed and may work on a later pass.
  */
 export interface InputSigner {
+  inlineFor?(job: JobRow, ids: string[]): Promise<FlowPicture[]>;
   linksFor(job: JobRow, ids: string[]): Promise<{ ok: true; urls: string[] } | { ok: false; reason: "missing" | "unavailable" }>;
 }
 
@@ -169,7 +170,7 @@ async function processJob(
   }
 
   const switchOn =
-    route === "topapi_image"
+    (route === "topapi_image" || route === "flow_image")
       ? settings.image_generation_enabled
       : route === "flow_video"
         ? settings.video_generation_enabled
@@ -184,10 +185,11 @@ async function processJob(
   return dispatchVideo(deps, job);
 }
 
-type Route = "topapi_image" | "topapi_video" | "flow_video";
+type Route = "flow_image" | "topapi_image" | "topapi_video" | "flow_video";
 export function routeOf(job: Pick<JobRow, "kind" | "provider">): Route | null {
   if (job.provider === "topapi" && job.kind === "image") return "topapi_image";
   if (job.provider === "topapi" && job.kind === "video") return "topapi_video";
+  if (job.provider === "flow2api" && job.kind === "image") return "flow_image";
   if (job.provider === "flow2api" && job.kind === "video") return "flow_video";
   return null;
 }
@@ -424,10 +426,10 @@ async function dispatchVideo(deps: WorkerDeps, job: JobRow): Promise<string> {
   const lease = await store.acquireSandbox(job.id, model, LIMITS.sandboxLeaseSeconds);
   if (!lease) {
     if (now.getTime() - new Date(job.created_at).getTime() > LIMITS.maxCapacityWaitMs) {
-      await store.finalize(job.id, "failed", { code: "no_capacity", message: "No video capacity became available in time" });
+      await store.finalize(job.id, "failed", { code: "no_capacity", message: "No generation capacity became available in time" });
       return "failed_refunded";
     }
-    await store.reschedule(job.id, later(now, 30), { note: "Waiting for video capacity" });
+    await store.reschedule(job.id, later(now, 30), { note: "Waiting for generation capacity" });
     return "waiting_capacity";
   }
 
@@ -436,28 +438,52 @@ async function dispatchVideo(deps: WorkerDeps, job: JobRow): Promise<string> {
     // Fail closed: registered but its server env is missing. Nothing was sent.
     await store.releaseSandbox(job.id, false);
     await store.reportSandbox(lease.sandboxId, false, "Server configuration for this sandbox is missing");
-    await store.reschedule(job.id, later(now, 30), { note: "Waiting for video capacity" });
+    await store.reschedule(job.id, later(now, 30), { note: "Waiting for generation capacity" });
     return "waiting_capacity";
   }
 
+  let options: FlowOptions | undefined;
+  if (job.aspect_ratio) {
+    options = {job:job.id,ratio:job.aspect_ratio};
+    if (job.kind === "video") {
+      try {
+        const plan = imagePlan(job.provider_inputs);
+        const input = job.provider_inputs as Record<string,unknown>;
+        if (!plan || typeof input.duration !== "number" || typeof input.resolution !== "string") throw new Error();
+        options.mode = plan.mode;
+        options.seconds = input.duration;
+        options.size = input.resolution;
+        if (typeof input.source_job === "string") options.source = input.source_job;
+        if (plan.ids.length) {
+          if (!deps.inputs.inlineFor) throw new Error();
+          options.pictures = await deps.inputs.inlineFor(job,plan.ids);
+          if (options.pictures.length !== plan.ids.length) throw new Error();
+        }
+      } catch {
+        await store.releaseSandbox(job.id,false);
+        await store.finalize(job.id,"failed",{code:"bad_images",message:"Check your inputs and attach the images again."});
+        return "failed_refunded";
+      }
+    }
+  }
   if (!(await store.markDispatching(job.id, deps.workerId, lease.sandboxId))) {
     await store.releaseSandbox(job.id, false);
     return "skipped";
   }
 
-  const result = await flow.client.generate(model, job.prompt);
+  const result = options ? await flow.client.generate(model,job.prompt,options) : await flow.client.generate(model, job.prompt);
   if (result.kind === "rejected") {
     await store.finalize(job.id, "failed", { code: result.code, message: result.message });
     return "failed_refunded";
   }
   if (result.kind === "uncertain") {
     await store.reportSandbox(lease.sandboxId, false, result.reason);
-    await store.holdForReview(job.id, "dispatch_uncertain", `Video request outcome unknown: ${result.reason}. Not resent.`, true);
+    await store.holdForReview(job.id, "dispatch_uncertain", `Generation request outcome unknown: ${result.reason}. Not resent.`, true);
     await store.releaseSandbox(job.id, true);
     return "needs_review";
   }
   if (result.kind === "unrecognized") {
-    await store.holdForReview(job.id, "unrecognized_response", "The sandbox answered but no video was found in the answer.", false);
+    await store.holdForReview(job.id, "unrecognized_response", "The sandbox answered but no media was found in the answer.", false);
     await store.releaseSandbox(job.id, true);
     return "needs_review";
   }

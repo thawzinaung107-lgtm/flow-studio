@@ -3,7 +3,7 @@
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { flowMediaHosts, flowSandboxEnv, flowTimeoutMs, topApiMediaHosts } from "./env.server";
 import { createFlowClient } from "./flow2api.server";
-import { dispatchLinks, purgeAbandonedInputs } from "./inputs.server";
+import { inlineInputs, dispatchLinks, purgeAbandonedInputs } from "./inputs.server";
 import { decodeBase64, downloadMedia, extensionFor, validateBytes, type MediaBytes, type MediaKind } from "./media.server";
 import { uploadMedia } from "./media-store.server";
 import { currentTopApiKey } from "./provider-keys.server";
@@ -218,6 +218,7 @@ const media: MediaSink = {
 
 /** Links are made for the job's own owner only, so a job can never reach another person's image. */
 const inputs: InputSigner = {
+  inlineFor: (job, ids) => inlineInputs(job.user_id, ids),
   linksFor: (job, ids) => dispatchLinks(job.user_id, ids),
 };
 

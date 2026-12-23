@@ -10,7 +10,9 @@ export interface SubmitItem {
   /** TopAPI video only; ignored for every other model. */
   voice?: string | undefined;
   voiceDescription?: string | undefined;
-  /** TopAPI video only. Any other model with an image mode or images is refused. */
+  seconds?: number | undefined;
+  size?: "360p" | "720p" | undefined;
+  sourceJob?: string | undefined;
   imageMode?: ImageMode | undefined;
   /** Private ids of the caller's own uploaded images, in order. */
   imageIds?: string[] | undefined;
@@ -42,7 +44,7 @@ export async function submitJobs(userId: string, batchKey: string, items: Submit
   const byKey = new Map(
     models.map((m) => [
       m.model_key,
-      { kind: m.kind === "video" ? ("video" as const) : ("image" as const), provider: m.provider === "flow2api" ? ("flow2api" as const) : ("topapi" as const) },
+      { model_key: m.model_key, kind: m.kind === "video" ? ("video" as const) : ("image" as const), provider: m.provider === "flow2api" ? ("flow2api" as const) : ("topapi" as const) },
     ]),
   );
   for (const route of byKey.values()) {
@@ -53,13 +55,13 @@ export async function submitJobs(userId: string, batchKey: string, items: Submit
     return { ok: false, code: "bad_aspect_ratio" };
   }
 
-  // Image inputs: exact counts per mode, TopAPI video only, and every image must be the caller's
+  // Image inputs: exact counts per mode, video only, and every image must be the caller's
   // own upload. All of this is settled before anything is reserved; the database checks it again.
   const wanted = new Set<string>();
   for (const i of items) {
     const mode = i.imageMode ?? "text";
     const ids = i.imageIds ?? [];
-    if (!isTopVideo(i.modelKey)) {
+    if (byKey.get(i.modelKey)?.kind !== "video") {
       if (mode !== "text" || ids.length > 0) return { ok: false, code: "bad_images" };
       continue;
     }
@@ -85,7 +87,10 @@ export async function submitJobs(userId: string, batchKey: string, items: Submit
       aspect_ratio: i.aspectRatio ?? null,
       ...(isTopVideo(i.modelKey) && i.voice ? { voice: i.voice } : {}),
       ...(isTopVideo(i.modelKey) && i.voiceDescription ? { voice_description: i.voiceDescription } : {}),
-      ...(isTopVideo(i.modelKey) && i.imageMode && i.imageMode !== "text" ? { video_image_mode: i.imageMode, images: i.imageIds ?? [] } : {}),
+      ...(byKey.get(i.modelKey)?.provider === "flow2api" && byKey.get(i.modelKey)?.kind === "video" ? {
+        duration: i.seconds ?? 8, resolution: i.size ?? "720p", ...(i.sourceJob ? {source_job:i.sourceJob} : {}),
+      } : {}),
+      ...(i.imageMode && i.imageMode !== "text" ? { video_image_mode: i.imageMode, images: i.imageIds ?? [] } : {}),
     })),
   });
   if (res.error) throw new Error("The job could not be queued");

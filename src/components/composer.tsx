@@ -52,7 +52,7 @@ import {
   type SettingsPreset,
   type VoicePreset,
 } from "@/lib/studio-options";
-import { removeVideoInputFn, savePrompt, submitJobsFn, uploadVideoInputFn, videoInputLinksFn } from "@/lib/studio.functions";
+import { listOmniSources, removeVideoInputFn, savePrompt, submitJobsFn, uploadVideoInputFn, videoInputLinksFn } from "@/lib/studio.functions";
 import { checkInputImage, IMAGE_MODE_HINT, IMAGE_MODE_LABEL, IMAGE_MODE_LIMITS, imageCountOk, inputMessage, type ImageMode } from "@/lib/video-inputs";
 
 // Keep the dock interactive while the requested panel downloads.
@@ -144,7 +144,14 @@ export function Composer({ starterEnabled, draft, onChange, models, ready, maxBa
   const model = draft.modelKey
     ? kindModels.find((m) => m.model_key === draft.modelKey)
     : kindModels.find((m) => modelReady(m, ready)) ?? kindModels[0];
-  const cap = capabilityOf(model);
+  const cap = capabilityOf(model, draft.imageMode);
+  const seconds = cap.durations?.includes(draft.seconds) ? draft.seconds : (cap.durations?.at(-1) ?? 8);
+  const size = cap.resolution === "select" ? draft.size : "720p";
+  const fetchSources = useServerFn(listOmniSources);
+  const [sourceId,setSourceId] = useState("");
+  const sources = useQuery({queryKey:["omni-sources",userId], queryFn:()=>fetchSources(),enabled:!!user && !!cap.extend});
+  const source = user && cap.extend ? sources.data?.find(r=>r.id===sourceId) : undefined;
+  const ratio = source?.aspect_ratio === "9:16" ? "9:16" : source ? "16:9" : draft.videoRatio;
   const topVideo = isTopapiVideo(model);
   const topModel = models.find((m) => isTopapiVideo(m));
   // Readiness belongs to the chosen model's own provider; one video provider never covers for the other.
@@ -164,8 +171,8 @@ export function Composer({ starterEnabled, draft, onChange, models, ready, maxBa
   // ── Provider-native options. Nothing set for one provider is ever sent to another. ──
   const voiceText = draft.voiceDescription.trim();
   const voiceTooLong = topVideo && Array.from(voiceText).length > MAX_VOICE_DESCRIPTION;
-  const imageMode: ImageMode = topVideo ? draft.imageMode : "text";
-  const imageMax = IMAGE_MODE_LIMITS[imageMode].max;
+  const imageMode: ImageMode = cap.imageModes.includes(draft.imageMode) ? draft.imageMode : "text";
+  const imageMax = imageMode === "reference" ? cap.referenceLimit ?? 5 : IMAGE_MODE_LIMITS[imageMode].max;
 
   const [previews, setPreviews] = useState<Record<string, string>>({});
   const [guestImages, setGuestImages] = useState<Slot[]>([]);
@@ -251,7 +258,7 @@ export function Composer({ starterEnabled, draft, onChange, models, ready, maxBa
   });
 
   const setImageMode = (mode: ImageMode) => {
-    const keep = IMAGE_MODE_LIMITS[mode].max;
+    const keep = mode === "reference" ? cap.referenceLimit ?? 5 : IMAGE_MODE_LIMITS[mode].max;
     if (mode !== "text" && allSlots.length > keep) {
       discard(allSlots.slice(keep).map((s) => s.key));
       setSlots(allSlots.slice(0, keep));
@@ -305,9 +312,10 @@ export function Composer({ starterEnabled, draft, onChange, models, ready, maxBa
   const balance = account.data?.balance;
   const short = balance !== undefined && total > balance;
   const tooLong = finalPrompts.some((p) => promptLength(p) > MAX_PROMPT_CHARS);
-  const imagesWrong = topVideo && imageMode !== "text" && !imageCountOk(imageMode, slots.length);
+  const imagesWrong = imageMode !== "text" && !imageCountOk(imageMode, slots.length);
   const blocker = !model
     ? kindModels.length ? "Your previous model is unavailable. Choose another in Model and settings." : "No models are available for this type right now."
+    : cap.extend && user && !source ? "Choose a completed clip in Model and settings."
     : finalPrompts.length === 0
       ? null
       : tooLong
@@ -319,7 +327,7 @@ export function Composer({ starterEnabled, draft, onChange, models, ready, maxBa
             : voiceTooLong
               ? `The voice description can be up to ${MAX_VOICE_DESCRIPTION} characters.`
               : imagesWrong
-                ? `${IMAGE_MODE_LABEL[imageMode]}: ${IMAGE_MODE_HINT[imageMode]}`
+                ? imageMode === "reference" ? `Add 1 to ${imageMax} reference images.` : IMAGE_MODE_HINT[imageMode]
                 : addImages.isPending
                   ? "Wait for the images to finish uploading."
                   : null;
@@ -331,6 +339,10 @@ export function Composer({ starterEnabled, draft, onChange, models, ready, maxBa
           modelKey: model.model_key,
           prompt,
           ...(draft.kind === "image" ? { aspectRatio: draft.ratio } : {}),
+          ...(cap.durations ? {aspectRatio:ratio, seconds, size,
+            ...(source ? {sourceJob:source.id} : {}),
+            ...(imageMode !== "text" ? {imageMode,imageIds} : {}),
+          } : {}),
           ...(topVideo
             ? {
                 aspectRatio: draft.videoRatio,
@@ -412,13 +424,13 @@ export function Composer({ starterEnabled, draft, onChange, models, ready, maxBa
     : draft.kind === "image"
       ? [shortName(model), draft.ratio]
       : cap.shape.type === "native"
-        ? [shortName(model), cap.length.type === "fixed" ? `${cap.length.seconds}s` : "Auto length", draft.videoRatio, "Native res"]
+        ? [shortName(model), cap.length.type === "fixed" ? `${cap.length.seconds}s` : `${seconds}s`, ratio, cap.durations ? size : "Native res"]
         : [shortName(model), "Auto length", draft.composition === "auto" ? "Auto shape" : draft.composition === "landscape" ? "Landscape hint" : "Vertical hint", "Auto res"];
   if (draft.outputs > 1) summaryParts.push(`×${draft.outputs}`);
   const summary = summaryParts.join(" · ");
   const clipLine = topVideo
     ? [draft.videoRatio, "10s", "sound on", `voice: ${draft.voice ? (VOICE_NAME[draft.voice] ?? draft.voice) : "provider default"}`, imageMode === "text" ? "text only" : `${IMAGE_MODE_LABEL[imageMode].toLowerCase()} (${slots.length})`].join(" · ")
-    : null;
+    : cap.durations ? [ratio, seconds+"s", size, source ? "Extend · "+source.prompt : IMAGE_MODE_LABEL[imageMode], ...(slots.length ? [slots.length+" attached"] : [])].join(" · ") : null;
   const costLine = !model ? "" : !jobs
     ? remaining?.[model.kind] ? `${remaining[model.kind]} free left · then ${creditLabel(model.credits)} each` : `${creditLabel(model.credits)} each`
     : free ? `${free} free${paid ? ` + ${paid} × ${model.credits}` : ""} = ${creditLabel(total)}`
@@ -491,7 +503,7 @@ export function Composer({ starterEnabled, draft, onChange, models, ready, maxBa
               </p>
             </div>
 
-            {topVideo && imageMode !== "text" ? (
+            {imageMode !== "text" ? (
               <button type="button" onClick={() => setPanel("attach")} aria-label={`${IMAGE_MODE_LABEL[imageMode]}: ${slots.length} of ${imageMax} images. Edit images`} className="focus-ring mt-2 flex w-full items-center gap-2 rounded-xl border border-input bg-background p-1.5 text-left">
                 {slots.map((slot) => (
                   <span key={slot.key} className="size-10 shrink-0 overflow-hidden rounded-lg bg-secondary">
@@ -538,7 +550,7 @@ export function Composer({ starterEnabled, draft, onChange, models, ready, maxBa
             <Tip label="Add images · Choose a start frame, end frame or references">
               <button type="button" aria-label="Add images" aria-haspopup="dialog" aria-expanded={panel === "attach"} onClick={() => toggle("attach")} className={ICON_BUTTON}>
                 <Plus className="size-5" aria-hidden />
-                {topVideo && imageMode !== "text" ? <span aria-hidden className="absolute right-1 top-1 size-2 rounded-full bg-primary" /> : null}
+                {imageMode !== "text" ? <span aria-hidden className="absolute right-1 top-1 size-2 rounded-full bg-primary" /> : null}
               </button>
             </Tip>
             <Tip label={rawPrompts.length ? "Voice · Choose who speaks in the clip" : "Enter a prompt to choose a voice"}>
@@ -613,6 +625,8 @@ export function Composer({ starterEnabled, draft, onChange, models, ready, maxBa
 
       <ResponsivePanel open={panel === "settings"} onOpenChange={(open) => setPanel(open ? "settings" : null)} title="Model and settings" description="Only options the selected model really accepts." anchorRef={dockRef} align="end">
         <SettingsPanel
+          seconds={seconds} sources={sources.data ?? []} sourceId={source?.id ?? ""} onSource={setSourceId}
+          sourceNote={!user ? "Sign in to choose a source clip." : sources.isPending ? "Loading clips…" : sources.isError ? "Unable to load clips." : "Choose one of your recent FPI Omni clips."}
           draft={draft}
           onChange={onChange}
           models={models}
@@ -626,7 +640,7 @@ export function Composer({ starterEnabled, draft, onChange, models, ready, maxBa
           onSavePreset={(name) =>
             storeSettings(
               upsertPreset(settingsPresets, {
-                name, kind: draft.kind, modelKey: model?.model_key ?? null, ratio: draft.ratio, videoRatio: draft.videoRatio, composition: draft.composition,
+                name, seconds, size, kind: draft.kind, modelKey: model?.model_key ?? null, ratio: draft.ratio, videoRatio: draft.videoRatio, composition: draft.composition,
                 outputs: draft.outputs, mode: draft.mode, guidance: draft.guidance, voice: draft.voice, voiceDescription: draft.voiceDescription, imageMode: draft.imageMode,
               }),
             )
@@ -648,7 +662,8 @@ export function Composer({ starterEnabled, draft, onChange, models, ready, maxBa
 
       <ResponsivePanel open={panel === "attach"} onOpenChange={(open) => setPanel(open ? "attach" : null)} title="Images" description="Guide a clip with your own images." anchorRef={dockRef} align="start">
         <AttachPanel
-          supported={topVideo}
+          supported={cap.imageModes.length > 1}
+          modes={cap.imageModes} referenceLimit={cap.referenceLimit ?? 5}
           switchLabel={topModel ? topModel.label : null}
           onSwitch={useTopModel}
           mode={imageMode}

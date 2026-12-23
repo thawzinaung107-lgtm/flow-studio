@@ -7,8 +7,10 @@ export interface Capability {
   /** native: the provider takes the shape as a setting. hint: it can only be asked for in the prompt. */
   shape: { type: "native"; ratios: readonly string[] } | { type: "hint" };
   length: { type: "fixed"; seconds: number } | { type: "provider" } | { type: "none" };
-  /** No provider here accepts a resolution, so none is ever promised. */
-  resolution: "provider" | "none";
+  durations?: number[];
+  referenceLimit?: number;
+  extend?: boolean;
+  resolution: "provider" | "none" | "select" | "720p";
   audio: "always_on" | "provider" | "none";
   /** Speaker choice (not the same thing as sound on or off). */
   voice: boolean;
@@ -18,12 +20,23 @@ export interface Capability {
 const IMAGE_CAP: Capability = { shape: { type: "native", ratios: ASPECT_RATIOS }, length: { type: "none" }, resolution: "none", audio: "none", voice: false, imageModes: ["text"] };
 /** TopAPI Omni Flash: 16:9 or 9:16, always 10 seconds, sound always on, resolution chosen by the provider. */
 const TOPAPI_VIDEO_CAP: Capability = { shape: { type: "native", ratios: TOPAPI_VIDEO_RATIOS }, length: { type: "fixed", seconds: TOPAPI_VIDEO_SECONDS }, resolution: "provider", audio: "always_on", voice: true, imageModes: IMAGE_MODES };
-/** The scoped Flow2API gateway accepts a model and text only. Everything else is the provider's call. */
+/** Unknown models retain conservative defaults. */
 const FLOW_VIDEO_CAP: Capability = { shape: { type: "hint" }, length: { type: "provider" }, resolution: "provider", audio: "provider", voice: false, imageModes: ["text"] };
 
-export function capabilityOf(model: { kind: JobKind; provider: Provider } | undefined): Capability {
+export function capabilityOf(model: { kind: JobKind; provider: Provider; model_key?: string } | undefined, mode: ImageMode = "text"): Capability {
   if (!model || model.kind === "image") return IMAGE_CAP;
-  return model.provider === "topapi" ? TOPAPI_VIDEO_CAP : FLOW_VIDEO_CAP;
+  if (model.provider === "topapi") return TOPAPI_VIDEO_CAP;
+  const native = { ...FLOW_VIDEO_CAP, shape: TOPAPI_VIDEO_CAP.shape, referenceLimit: 3 };
+  if (model.model_key === "video.veo-3.1-lite") {
+    return {...native, resolution: "720p", imageModes: IMAGE_MODES,
+      durations: mode === "reference" ? [8] : mode === "text" ? [4,6,8] : [4,6]};
+  }
+  const extend = model.model_key === "video.omni-1.2-flash-extend";
+  if (extend || model.model_key === "video.omni-1.2-flash") {
+    return {...native, extend, resolution:"select", imageModes: extend ? ["text"] : ["text","reference"],
+      durations: Array.from({length:extend ? 8 : 13},(_,i)=>i+3)};
+  }
+  return FLOW_VIDEO_CAP;
 }
 
 // ───────────── Prompt guidance (text added to the prompt; never a provider setting) ─────────────
@@ -136,6 +149,8 @@ export interface SettingsPreset {
   voice: string;
   voiceDescription: string;
   imageMode: ImageMode;
+  seconds?: number;
+  size?: "360p" | "720p";
 }
 export const MAX_PRESETS = 20;
 

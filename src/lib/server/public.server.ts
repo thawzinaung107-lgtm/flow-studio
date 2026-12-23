@@ -28,13 +28,15 @@ export function publicClient() {
  */
 export async function providerReadiness(): Promise<Connections> {
   const since = new Date(Date.now() - 5 * 60_000).toISOString();
-  const [topapiKey, { count }] = await Promise.all([topApiConnected(), supabaseAdmin
+  const [topapiKey, { data }] = await Promise.all([topApiConnected(), supabaseAdmin
     .from("sandboxes")
-    .select("id", { count: "exact", head: true })
+    .select("models")
     .eq("status", "active")
     .eq("health", "healthy")
     .gt("last_ok_at", since)]);
-  return { topapiKey, flowSandbox: (count ?? 0) > 0 };
+  const flowModels = [...new Set((data ?? []).flatMap(row =>
+    Array.isArray(row.models) ? row.models.filter((m): m is string => typeof m === "string") : []))];
+  return { topapiKey, flowSandbox: flowModels.length > 0, flowModels };
 }
 
 // Cache the sanitized, anonymous display data only. Orders, job submission,
@@ -55,7 +57,8 @@ async function fetchCatalog() {
   if (models.error || plans.error || settings.error) throw new Error("Catalog unavailable");
   const s = settings.data;
   return {
-    models: models.data.map((m) => ({
+    models: models.data.filter(m => m.provider !== "flow2api" ||
+      ready.flowModels?.includes(m.model_key.replace(/^(image\.fpi|video)\./, ""))).map((m) => ({
       ...m,
       label: customerModelLabel(m.label, m.provider === "flow2api" ? "flow2api" : "topapi"),
       blurb: customerText(m.blurb),

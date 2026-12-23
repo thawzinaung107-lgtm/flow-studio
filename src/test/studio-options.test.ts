@@ -124,3 +124,14 @@ describe("image inputs", () => {
     expect(checkInputImage(big)).toEqual({ ok: false, code: "too_large" });
   });
 });
+
+it("offers only supported FPI input modes and durations",()=>{
+  const fpi = (name:string)=>({kind:"video",provider:"flow2api",model_key:"video."+name} as const);
+  const flash = capabilityOf(fpi("omni-1.2-flash"));
+  expect(flash.imageModes).toEqual(["text","reference"]);
+  expect(flash.referenceLimit).toBe(3);
+  expect(flash.durations).toEqual([3,4,5,6,7,8,9,10,11,12,13,14,15]);
+  expect(capabilityOf(fpi("omni-1.2-flash-extend"))).toMatchObject({extend:true,imageModes:["text"],durations:[3,4,5,6,7,8,9,10]});
+  expect(capabilityOf(fpi("veo-3.1-lite"),"startAndEnd").durations).toEqual([4,6]);
+  expect(capabilityOf(fpi("veo-3.1-lite"),"reference").durations).toEqual([8]);
+});

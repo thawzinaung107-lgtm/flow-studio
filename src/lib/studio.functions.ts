@@ -62,6 +62,9 @@ const submitSchema = z.object({
           .max(MAX_VOICE_DESCRIPTION * 2)
           .refine((v) => Array.from(v).length <= MAX_VOICE_DESCRIPTION)
           .optional(),
+        seconds: z.number().int().min(3).max(15).optional(),
+        size: z.enum(["360p", "720p"]).optional(),
+        sourceJob: z.string().uuid().optional(),
         imageMode: z.enum(IMAGE_MODES).optional(),
         imageIds: z.array(z.string().uuid()).max(5).optional(),
       }),
@@ -101,6 +104,19 @@ export const removeVideoInputFn = createServerFn({ method: "POST" })
   .inputValidator((d) => z.object({ id: z.string().uuid() }).parse(d))
   .handler(async ({ data, context }) => removeInput(context.userId, data.id));
 
+export const listOmniSources = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({context}) => {
+    const {data,error} = await context.supabase.from("jobs")
+      .select("id,prompt,aspect_ratio,created_at")
+      .eq("user_id",context.userId).eq("provider","flow2api").eq("status","succeeded")
+      .in("provider_model", ["omni-1.2-flash","omni-1.2-flash-extend"])
+      .not("provider_inputs->duration","is",null)
+      .order("created_at",{ascending:false}).limit(100);
+    if (error) throw new Error("Could not load source clips");
+    return data.map(r => ({...r,prompt:r.prompt.slice(0,70)}));
+  });
+
 function customerJob<
   T extends { model_key: string; model_label: string; kind: string; error_message: string | null },
 >(job: T) {
@@ -109,7 +125,7 @@ function customerJob<
     ...fields,
     model_label: customerModelLabel(
       job.model_label,
-      job.kind === "image" || model_key.startsWith("video.topapi.") ? "topapi" : "flow2api",
+      (job.kind === "image" && !model_key.startsWith("image.fpi.")) || model_key.startsWith("video.topapi.") ? "topapi" : "flow2api",
     ),
     error_message: job.error_message ? customerText(job.error_message) : null,
   };
