@@ -11,6 +11,7 @@ export const VIDEO_MODEL_ALLOWLIST = [
   "veo-3.1-fast",
   "veo-3.1-quality",
   "omni-1.2-flash",
+  "omni-1.2-flash-extend",
 ] as const;
 
 export const MAX_PROMPT_CHARS = 4000;

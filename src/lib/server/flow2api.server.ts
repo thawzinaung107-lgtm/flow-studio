@@ -1,4 +1,4 @@
-// Flow2API adapter: the only path for video, always through a scoped gateway key.
+// Flow2API adapter: image and video generation, always through a scoped gateway key.
 // Only two documented endpoints are ever called: GET /v1/models and
 // POST /v1beta/models/{model}:generateContent. No admin or token endpoints, no user-supplied URLs.
 // Health is judged from the authenticated model list alone; no /health endpoint is assumed.
@@ -23,9 +23,22 @@ export type FlowResult =
   /** The gateway answered 2xx but no video could be found in the answer. */
   | { kind: "unrecognized" };
 
+export const FLOW_IMAGES = [
+  "nano-banana-3", "gemini-3.1-flash-image", "gemini-3.1-flash-lite-image", "gemini-3.0-pro-image",
+  "gemini-3.1-flash-image-thinking-low", "gemini-3.1-flash-image-thinking-high",
+];
+export interface FlowPicture { mimeType: string; data: string }
+export interface FlowOptions {
+  job: string; ratio: string; mode?: string; seconds?: number; size?: string;
+  source?: string; pictures?: FlowPicture[];
+}
+function allowed(model: string) {
+  return isAllowedVideoModel(model) || FLOW_IMAGES.includes(model);
+}
+
 export interface FlowClient {
   listModels(): Promise<{ ok: true; models: string[] } | { ok: false; message: string }>;
-  generate(model: string, prompt: string): Promise<FlowResult>;
+  generate(model: string, prompt: string, options?: FlowOptions): Promise<FlowResult>;
 }
 
 export function isAllowedVideoModel(model: string): boolean {
@@ -85,12 +98,13 @@ export function createFlowClient(opts: {
       const out = await requestJson(fetchImpl, `${opts.baseUrl}/v1/models`, { method: "GET", headers }, 15_000);
       if (out.type !== "response") return { ok: false, message: out.type === "timeout" ? "timed out" : "unreachable" };
       if (out.status < 200 || out.status >= 300) return { ok: false, message: `HTTP ${out.status}` };
-      return { ok: true, models: parseModelIds(out.body).filter(isAllowedVideoModel) };
+      return { ok: true, models: parseModelIds(out.body).filter(allowed) };
     },
 
-    async generate(model, prompt) {
-      if (!isAllowedVideoModel(model)) {
-        return { kind: "rejected", code: "model_not_allowed", message: "This video model is not on the allowlist" };
+    async generate(model, prompt, options) {
+      const { pictures = [], ...scene } = options ?? {};
+      if (!allowed(model)) {
+        return { kind: "rejected", code: "model_not_allowed", message: "This model is not on the allowlist" };
       }
       const out = await requestJson(
         fetchImpl,
@@ -98,7 +112,10 @@ export function createFlowClient(opts: {
         {
           method: "POST",
           headers: { ...headers, "Content-Type": "application/json" },
-          body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] }),
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: prompt }, ...pictures.map((inlineData) => ({ inlineData }))] }],
+            ...(options ? { scene } : {}),
+          }),
         },
         opts.timeoutMs ?? 240_000,
       );
