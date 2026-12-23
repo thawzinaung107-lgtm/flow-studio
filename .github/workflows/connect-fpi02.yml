@@ -1,4 +1,4 @@
-name: Connect scoped FPI02
+name: Allow verified FPI02 video media host
 on:
   push:
     branches: [ops/fpi02-connection]
@@ -8,9 +8,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Verify catalog and configure cPanel
+      - name: Configure media downloads on cPanel
         env:
-          FPI: ${{ secrets.FLOW2API_KEY_FPI02 }}
+
           SSH_KEY: ${{ secrets.CPANEL_SSH_KEY }}
           HOST: ${{ secrets.CPANEL_HOST }}
           USER_NAME: ${{ secrets.CPANEL_USER }}
@@ -18,42 +18,39 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          [[ "$FPI" =~ ^[a-f0-9]{64}$ ]]
           mkdir -p ~/.ssh
           printf '%s\n' "$SSH_KEY" > ~/.ssh/id_deploy
           trap 'rm -f ~/.ssh/id_deploy' EXIT
           {
-            printf 'FPI=%s\n' "$FPI"
             cat <<'REMOTE'
           set -euo pipefail
           umask 077
           cd "$HOME/flow-studio"
           test -f .env && test ! -L .env && test -x ./ensure-running.sh
-          [[ "$FPI" =~ ^[a-f0-9]{64}$ ]]
-          BASE=https://flow2.uiuiufs.site/studio
-          NODE=$(ls -d /opt/alt/alt-nodejs*/root/usr/bin/node 2>/dev/null | sort -V | tail -1 || true)
-          [[ -x "$NODE" ]] || NODE=$(command -v node)
-          printf %s "$FPI" | "$NODE" -e '
-          const key=require("fs").readFileSync(0,"utf8")
-          fetch(process.argv[1]+"/v1/models",{headers:{Authorization:"Bearer "+key,Accept:"application/json"},redirect:"error",signal:AbortSignal.timeout(15000)}).then(async r=>{
-           console.log("Scoped catalog HTTP",r.status)
-           if(!r.ok) throw Error()
-           const ids=(await r.json()).data.map(m=>m.id).sort()
-           if(ids.join(",")!=="omni-1.2-flash,veo-3.1-lite") throw Error()
-           console.log("Two expected models verified")
-          }).catch(()=>process.exit(1))' "$BASE"
-          backup=$(mktemp "$HOME/.scene-env-fpi02.XXXXXXXX")
+          backup=$(mktemp "$HOME/.scene-media-fpi02.XXXXXXXX")
           cp .env "$backup"
-          if grep -Eq '^[[:space:]]*FLOW2API_(URL|KEY)_FPI02[[:space:]]*=' .env; then
-            grep -Fxq "FLOW2API_URL_FPI02=$BASE" .env && grep -Fxq -f <(printf 'FLOW2API_KEY_FPI02=%s\n' "$FPI") .env || exit 2
-          else
-            tmp=$(mktemp .env.fpi02.XXXXXXXX)
-            trap 'rm -f "$tmp"' EXIT
-            { cat .env; printf '\nFLOW2API_URL_FPI02=%s\nFLOW2API_KEY_FPI02=%s\n' "$BASE" "$FPI"; } > "$tmp"
-            cmp -s "$backup" .env
-            mv "$tmp" .env
-          fi
-          unset FPI
+          python3 - <<'PY'
+          from pathlib import Path
+          import os, tempfile, re
+          p=Path(".env")
+          original=p.read_bytes().decode()
+          assert re.search(r"(?m)^FLOW2API_KEY_FPI02=[a-f0-9]{64}$",original)
+          name="FLOW_MEDIA_HOSTS"
+          host="flow-content.google"
+          pattern=r"(?m)^[ \t]*FLOW_MEDIA_HOSTS[ \t]*=[ \t]*([^\r\n]*)"
+          found=re.findall(pattern,original)
+          assert len(found)<=1
+          values=[s.strip() for s in found[0].strip().strip(chr(34)+chr(39)).split(",") if s.strip()] if found else []
+          if host not in values:
+              assert all(re.fullmatch("[a-zA-Z0-9.-]+",v) for v in values)
+              line=name+"="+",".join(values+[host])
+              out=re.sub(pattern,line,original) if found else original+"\n"+line+"\n"
+              with tempfile.NamedTemporaryFile(dir=".",delete=False) as f:
+                  f.write(out.encode())
+              assert p.read_bytes()==original.encode()
+              os.replace(f.name,p)
+          print("Verified FPI media host entry")
+          PY
           restart() {
             local pid i
             for pid in $(pgrep -u "$USER" -f 'node app.js$' || true); do
