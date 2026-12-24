@@ -29,6 +29,12 @@ export function s3Encode(value: string): string {
 function canonicalUri(key: string): string {
   return "/" + key.split("/").map(s3Encode).join("/");
 }
+function canonicalQuery(params: Record<string, string>): string {
+  return Object.entries(params)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([name, value]) => `${s3Encode(name)}=${s3Encode(value)}`)
+    .join("&");
+}
 function host(cfg: R2Config): string {
   return `${cfg.accountId}.r2.cloudflarestorage.com`;
 }
@@ -50,7 +56,7 @@ export function presignGet(cfg: R2Config, key: string, expiresSeconds: number, o
     "X-Amz-SignedHeaders": "host",
   };
   if (opts.downloadName) params["response-content-disposition"] = `attachment; filename="${opts.downloadName.replace(/"/g, "")}"`;
-  const query = Object.keys(params).sort().map((k) => `${s3Encode(k)}=${s3Encode(params[k])}`).join("&");
+  const query = canonicalQuery(params);
   const uri = `/${cfg.bucket}${canonicalUri(key)}`;
   const canonical = ["GET", uri, query, `host:${host(cfg)}\n`, "host", "UNSIGNED-PAYLOAD"].join("\n");
   const toSign = ["AWS4-HMAC-SHA256", stamp, scope, sha256Hex(canonical)].join("\n");
@@ -62,9 +68,7 @@ async function signedFetch(cfg: R2Config, method: string, key: string, init: { b
   const { date, stamp } = amzDate(new Date());
   const scope = `${date}/${REGION}/${SERVICE}/aws4_request`;
   const payloadHash = sha256Hex(init.body ?? "");
-  const query = init.query
-    ? Object.keys(init.query).sort().map((k) => `${s3Encode(k)}=${s3Encode(init.query![k])}`).join("&")
-    : "";
+  const query = canonicalQuery(init.query ?? {});
   const uri = `/${cfg.bucket}${key ? canonicalUri(key) : ""}`;
   const headers: Record<string, string> = {
     host: host(cfg),
@@ -84,7 +88,7 @@ async function signedFetch(cfg: R2Config, method: string, key: string, init: { b
       ...sendHeaders,
       Authorization: `AWS4-HMAC-SHA256 Credential=${cfg.accessKeyId}/${scope}, SignedHeaders=${signedHeaders}, Signature=${signature}`,
     },
-    body: init.body ? Buffer.from(init.body) : undefined,
+    ...(init.body !== undefined ? { body: new Uint8Array(init.body) } : {}),
   });
 }
 
@@ -102,6 +106,7 @@ export async function r2List(cfg: R2Config, prefix: string): Promise<R2Object[]>
   const out: R2Object[] = [];
   for (const m of xml.matchAll(/<Contents>([\s\S]*?)<\/Contents>/g)) {
     const block = m[1];
+    if (!block) continue;
     const key = block.match(/<Key>([^<]*)<\/Key>/)?.[1];
     if (!key) continue;
     const size = Number(block.match(/<Size>(\d+)<\/Size>/)?.[1]);

@@ -65,9 +65,11 @@ vi.mock("@/lib/studio.functions", async (orig) => ({
 
 // Exercise the real routes and auth listener without loading document styles in jsdom.
 beforeAll(() => {
-  const shell = routeTree.options.shellComponent;
-  routeTree.options.shellComponent = undefined;
-  return () => { routeTree.options.shellComponent = shell; };
+  const options = routeTree.options;
+  if (!("shellComponent" in options)) return;
+  const shell = options.shellComponent;
+  options.shellComponent = undefined;
+  return () => { options.shellComponent = shell; };
 });
 
 function visit(path: string) {
@@ -180,7 +182,9 @@ it("offers three payment methods and opens the AYA Pay instructions only after o
   // jsdom does not populate the native file list when firing a synthetic change.
   fireEvent.submit(send.closest("form")!);
   await waitFor(() => expect(mocks.sendReceipt).toHaveBeenCalledTimes(1));
-  const form = mocks.sendReceipt.mock.calls[0][0].data;
+  const call = mocks.sendReceipt.mock.calls[0];
+  if (!call) throw new Error("Expected a receipt submission");
+  const form = call[0].data;
   expect(form.get("orderId")).toBe("test-order");
   expect(form.has("reference")).toBe(false);
   expect((form.get("file") as File).name).toBe("receipt.jpg");

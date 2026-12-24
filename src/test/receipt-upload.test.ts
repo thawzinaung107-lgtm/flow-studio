@@ -34,10 +34,12 @@ describe("receipt uploads without customer-entered references", () => {
   it("identifies the same bytes across names, orders and buyers", async () => {
     expect(await submitProof("one", "first", receipt())).toEqual({ ok: true });
     await submitProof("two", "second", receipt(picture, "copy.jpg"));
-    const key = rpc.mock.calls[0][1]._reference;
+    const [first, second] = rpc.mock.calls;
+    if (!first || !second) throw new Error("Expected both receipt submissions");
+    const key = first[1]._reference;
     expect(key).toMatch(/^receipt:[0-9a-f]{64}$/);
-    expect(rpc.mock.calls[1][1]._reference).toBe(key);
-    expect(rpc.mock.calls[0][1]._path).toMatch(/^one\/first-.*\.jpg$/);
+    expect(second[1]._reference).toBe(key);
+    expect(first[1]._path).toMatch(/^one\/first-.*\.jpg$/);
   });
 
   it("discards only the new file if a replacement is a duplicate", async () => {
@@ -45,7 +47,9 @@ describe("receipt uploads without customer-entered references", () => {
     rpc.mockResolvedValue({ data: { ok: false, code: "duplicate_receipt" } });
     expect(await submitProof("one", "first", receipt())).toEqual({ ok: false, code: "duplicate_receipt" });
     expect(remove).toHaveBeenCalledTimes(1);
-    expect(remove).toHaveBeenCalledWith([upload.mock.calls[0][0]]);
+    const [uploaded] = upload.mock.calls;
+    if (!uploaded) throw new Error("Expected a replacement upload");
+    expect(remove).toHaveBeenCalledWith([uploaded[0]]);
   });
 
   it("only accepts the built-in receipt in test mode and scopes it to the order", async () => {
@@ -53,6 +57,6 @@ describe("receipt uploads without customer-entered references", () => {
     expect(await submitProof("one", "first", receipt())).toEqual({ ok: false, code: "test_requires_sample" });
     expect(upload).not.toHaveBeenCalled();
     expect(await submitProof("one", "first", receipt(sampleReceiptBytes()))).toEqual({ ok: true });
-    expect(rpc.mock.calls[0][1]._reference).toBe("sample:first");
+    expect(rpc).toHaveBeenNthCalledWith(1, "submit_payment_proof", expect.objectContaining({ _reference: "sample:first" }));
   });
 });
