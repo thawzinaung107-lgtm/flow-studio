@@ -167,6 +167,17 @@ export interface EditorProjectSummary {
 }
 
 export async function listEditorProjects(userId: string): Promise<EditorProjectSummary[]> {
+  // A deploy restart can kill an in-flight analysis; free stale jobs for retry.
+  const staleBefore = new Date(Date.now() - 25 * 60 * 1000).toISOString();
+  await db
+    .from("editor_projects")
+    .update({
+      status: "failed",
+      error_message: "Analysis was interrupted. Please tap Analyze again.",
+    })
+    .eq("user_id", userId)
+    .in("status", ["queued", "analyzing"])
+    .lt("updated_at", staleBefore);
   const { data, error } = await db
     .from("editor_projects")
     .select("id, title, style, aspect_ratio, status, audio_seconds, created_at")

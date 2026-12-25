@@ -209,6 +209,7 @@ export async function startEditorAnalysis(
     try {
       await runAnalysis(projectId);
     } catch (err) {
+      console.error("[editor] analysis failed", projectId, err);
       await setStatus(projectId, {
         status: "failed",
         error_message: err instanceof Error ? err.message.slice(0, 500) : "Analysis failed",
