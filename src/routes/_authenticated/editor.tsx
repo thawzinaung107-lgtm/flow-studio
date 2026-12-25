@@ -3,20 +3,19 @@ import {
   AudioLines,
   Check,
   Clapperboard,
-  Download,
   FileAudio,
+  FolderOpen,
   ImagePlus,
   ListVideo,
-  MonitorPlay,
   Palette,
+  Plus,
   Sparkles,
   Trash2,
   Upload,
-  Wand2,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { PageHeader, RouteError } from "@/components/states";
+import { RouteError } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -70,7 +69,13 @@ function formatDuration(seconds: number | null) {
   return `${m}:${String(s).padStart(2, "0")}`;
 }
 
+type Panel = "setup" | "projects" | "storyboard";
+
+const selectClass =
+  "h-9 w-full rounded-md border border-border bg-background px-2 text-sm text-foreground";
+
 function Editor() {
+  const [panel, setPanel] = useState<Panel>("setup");
   const [audio, setAudio] = useState<{ file: File; url: string; duration: number | null } | null>(
     null,
   );
@@ -101,38 +106,6 @@ function Editor() {
         ? 5000
         : false,
   });
-
-  useEffect(() => {
-    if (detail.data?.storyboard) setBoardDraft(detail.data.storyboard);
-  }, [detail.data?.storyboard]);
-
-  async function analyze(projectId: string) {
-    setOpenProjectId(projectId);
-    try {
-      const result = await analyzeEditorProjectFn({ data: { projectId } });
-      if (!result.ok) throw new Error(result.code);
-      toast.success(
-        result.status === "queued"
-          ? "Queued — analysis starts when a worker slot frees up."
-          : "Analysis started. Transcribing your voice-over…",
-      );
-      await queryClient.invalidateQueries({ queryKey: ["editor-projects"] });
-      await queryClient.invalidateQueries({ queryKey: ["editor-project", projectId] });
-    } catch {
-      toast.error("Analysis could not start. Please try again.");
-    }
-  }
-
-  async function saveBoard() {
-    if (!openProjectId || !boardDraft) return;
-    try {
-      await saveEditorStoryboardFn({ data: { projectId: openProjectId, storyboard: boardDraft } });
-      toast.success("Storyboard saved.");
-      await queryClient.invalidateQueries({ queryKey: ["editor-project", openProjectId] });
-    } catch {
-      toast.error("The storyboard could not be saved.");
-    }
-  }
   const audioInput = useRef<HTMLInputElement>(null);
   const logoInput = useRef<HTMLInputElement>(null);
   const refsInput = useRef<HTMLInputElement>(null);
@@ -147,25 +120,9 @@ function Editor() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const steps = useMemo(
-    () =>
-      [
-        { icon: FileAudio, label: "Upload voice-over", state: audio ? "done" : "current" },
-        { icon: Clapperboard, label: "Choose editing style", state: audio ? "done" : "next" },
-        {
-          icon: Palette,
-          label: "Brand kit & references",
-          state: logo || references.length ? "done" : "next",
-        },
-        { icon: AudioLines, label: "AI audio analysis", state: "soon" },
-        { icon: ListVideo, label: "Storyboard & timeline", state: "soon" },
-        { icon: Sparkles, label: "Generate scenes", state: "soon" },
-        { icon: Wand2, label: "Motion graphics & subtitles", state: "soon" },
-        { icon: MonitorPlay, label: "Render & quality check", state: "soon" },
-        { icon: Download, label: "Download MP4", state: "soon" },
-      ] as const,
-    [audio, logo, references.length],
-  );
+  useEffect(() => {
+    if (detail.data?.storyboard) setBoardDraft(detail.data.storyboard);
+  }, [detail.data?.storyboard]);
 
   function pickAudio(file: File | undefined) {
     if (!file) return;
@@ -244,9 +201,7 @@ function Editor() {
       toast.success("Project saved. Your voice-over is uploaded.");
       setOpenProjectId(created.projectId);
       await queryClient.invalidateQueries({ queryKey: ["editor-projects"] });
-      document
-        .getElementById("editor-projects")
-        ?.scrollIntoView({ behavior: "smooth", block: "start" });
+      setPanel("projects");
     } catch (error) {
       const code = error instanceof Error ? error.message : "";
       toast.error(
@@ -263,466 +218,456 @@ function Editor() {
     }
   }
 
-  const styleLabel = editorStyleLabel(style);
+  async function analyze(projectId: string) {
+    setOpenProjectId(projectId);
+    setPanel("storyboard");
+    try {
+      const result = await analyzeEditorProjectFn({ data: { projectId } });
+      if (!result.ok) throw new Error(result.code);
+      toast.success(
+        result.status === "queued"
+          ? "Queued — analysis starts when a worker slot frees up."
+          : "Analysis started. Transcribing your voice-over…",
+      );
+      await queryClient.invalidateQueries({ queryKey: ["editor-projects"] });
+      await queryClient.invalidateQueries({ queryKey: ["editor-project", projectId] });
+    } catch {
+      toast.error("Analysis could not start. Please try again.");
+    }
+  }
+
+  async function saveBoard() {
+    if (!openProjectId || !boardDraft) return;
+    try {
+      await saveEditorStoryboardFn({ data: { projectId: openProjectId, storyboard: boardDraft } });
+      toast.success("Storyboard saved.");
+      await queryClient.invalidateQueries({ queryKey: ["editor-project", openProjectId] });
+    } catch {
+      toast.error("The storyboard could not be saved.");
+    }
+  }
+
+  const styleHint = EDITOR_STYLES.find((s) => s.id === style)?.hint;
+  const projectCount = projects.data?.projects.length ?? 0;
+
+  const navItems: { id: Panel; label: string; icon: typeof Plus; badge?: string }[] = [
+    { id: "setup", label: "New project", icon: Plus },
+    {
+      id: "projects",
+      label: "Projects",
+      icon: FolderOpen,
+      badge: projectCount ? String(projectCount) : undefined,
+    },
+    { id: "storyboard", label: "Storyboard", icon: ListVideo },
+  ];
 
   return (
-    <>
-      <PageHeader
-        title="Audio Video Editor"
-        lead="Upload a voice-over, pick a style, and turn it into a finished video with AI analysis, storyboard, generated scenes, motion graphics and subtitles."
-      />
-
-      <ol
-        className="mb-6 grid grid-cols-3 gap-2 sm:grid-cols-5 lg:grid-cols-9"
-        aria-label="Editor workflow"
-      >
-        {steps.map((step, i) => (
-          <li
-            key={step.label}
-            className={cn(
-              "rounded-xl border px-2.5 py-2.5 text-center",
-              step.state === "done" && "border-primary/40 bg-primary/10 text-foreground",
-              step.state === "current" && "border-primary bg-card text-foreground",
-              step.state === "next" && "border-border bg-card text-muted-foreground",
-              step.state === "soon" &&
-                "border-dashed border-border bg-card/50 text-muted-foreground",
-            )}
-          >
-            <span className="mx-auto mb-1 grid size-7 place-items-center rounded-full bg-secondary text-primary">
-              {step.state === "done" ? (
-                <Check className="size-4" aria-hidden />
-              ) : (
-                <step.icon className="size-4" aria-hidden />
+    <div className="mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-col md:flex-row">
+      {/* Sidebar: section nav on desktop, compact tab row on mobile */}
+      <aside className="shrink-0 border-b border-border px-3 py-2 md:w-52 md:border-b-0 md:border-r md:px-3 md:py-4">
+        <h1 className="hidden items-center gap-2 px-2 text-sm font-semibold md:flex">
+          <AudioLines className="size-4 text-primary" aria-hidden /> Audio Video Editor
+        </h1>
+        <nav aria-label="Editor sections" className="flex gap-1 md:mt-4 md:flex-col">
+          {navItems.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setPanel(item.id)}
+              className={cn(
+                "flex items-center gap-2 rounded-md px-2.5 py-1.5 text-sm transition-colors",
+                panel === item.id
+                  ? "bg-secondary font-medium text-foreground"
+                  : "text-muted-foreground hover:text-foreground",
               )}
-            </span>
-            <span className="block text-[11px] font-medium leading-tight">
-              {i + 1}. {step.label}
-            </span>
-          </li>
-        ))}
-      </ol>
-
-      <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
-        <div className="space-y-5">
-          <section
-            className="rounded-2xl border border-border bg-card p-4 sm:p-5"
-            aria-labelledby="editor-audio"
-          >
-            <h2 id="editor-audio" className="text-base font-semibold">
-              1 · Voice-over
-            </h2>
-            <p className="mt-1 text-sm text-muted-foreground">
-              MP3, WAV, M4A, WebM or OGG · up to 20 minutes · up to 100 MB.
-            </p>
-            <input
-              ref={audioInput}
-              type="file"
-              accept=".mp3,.wav,.m4a,.webm,.ogg,audio/*"
-              className="sr-only"
-              aria-label="Upload voice-over audio"
-              onChange={(e) => pickAudio(e.target.files?.[0])}
-            />
-            {audio ? (
-              <div className="mt-4 space-y-3 rounded-xl border border-border bg-background p-3">
-                <div className="flex items-center gap-3">
-                  <span className="grid size-10 shrink-0 place-items-center rounded-full bg-secondary text-primary">
-                    <FileAudio className="size-5" aria-hidden />
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-medium">{audio.file.name}</p>
-                    <p className="text-xs text-muted-foreground">
-                      {formatDuration(audio.duration)} · {formatBytes(audio.file.size)}
-                    </p>
-                  </div>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    aria-label="Remove audio"
-                    onClick={() => {
-                      URL.revokeObjectURL(audio.url);
-                      setAudio(null);
-                    }}
-                  >
-                    <Trash2 className="size-4" aria-hidden />
-                  </Button>
-                </div>
-                <audio controls src={audio.url} className="w-full" />
-              </div>
-            ) : (
-              <button
-                type="button"
-                onClick={() => audioInput.current?.click()}
-                className="focus-ring mt-4 flex w-full flex-col items-center rounded-xl border border-dashed border-border px-6 py-10 text-center transition-colors hover:border-primary/50"
-              >
-                <Upload className="mb-2 size-6 text-primary" aria-hidden />
-                <span className="text-sm font-medium">Upload your voice-over</span>
-                <span className="mt-1 text-xs text-muted-foreground">
-                  Narration, dialogue, podcast or music
-                </span>
-              </button>
-            )}
-          </section>
-
-          <section
-            className="rounded-2xl border border-border bg-card p-4 sm:p-5"
-            aria-labelledby="editor-style"
-          >
-            <h2 id="editor-style" className="text-base font-semibold">
-              2 · Editing style
-            </h2>
-            <div
-              className="mt-3 grid gap-2 sm:grid-cols-2"
-              role="radiogroup"
-              aria-label="Editing style"
             >
-              {EDITOR_STYLES.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={style === item.id}
-                  onClick={() => setStyle(item.id)}
-                  className={cn(
-                    "focus-ring rounded-xl border px-3 py-2.5 text-left transition-colors",
-                    style === item.id
-                      ? "border-primary bg-primary/10"
-                      : "border-border bg-background hover:border-primary/40",
-                  )}
-                >
-                  <span className="block text-sm font-medium">{item.label}</span>
-                  <span className="mt-0.5 block text-xs text-muted-foreground">{item.hint}</span>
-                </button>
-              ))}
-            </div>
-            {style === "custom" ? (
-              <div className="mt-3">
-                <Label htmlFor="custom-style">Describe your style</Label>
-                <Input
-                  id="custom-style"
-                  value={customStyle}
-                  onChange={(e) => setCustomStyle(e.target.value)}
-                  placeholder="e.g. Warm Burmese documentary with gold titles"
-                  className="mt-1.5"
-                />
-              </div>
-            ) : null}
-            <div className="mt-4">
-              <Label>Aspect ratio</Label>
-              <div
-                className="mt-1.5 flex flex-wrap gap-2"
-                role="radiogroup"
-                aria-label="Aspect ratio"
+              <item.icon className="size-4" aria-hidden />
+              {item.label}
+              {item.badge ? (
+                <span className="ml-auto rounded-full bg-primary/15 px-1.5 text-xs text-primary">
+                  {item.badge}
+                </span>
+              ) : null}
+            </button>
+          ))}
+        </nav>
+        <ol className="mt-6 hidden space-y-1.5 px-2 text-xs text-muted-foreground md:block">
+          {[
+            { label: "Voice-over", done: !!audio },
+            { label: "Style & ratio", done: true },
+            { label: "Brand kit", done: !!logo || references.length > 0 },
+            { label: "Analysis", done: detail.data?.status === "storyboard" },
+            { label: "Storyboard", done: !!boardDraft },
+            { label: "Scenes & render", done: false },
+          ].map((step) => (
+            <li key={step.label} className="flex items-center gap-2">
+              <span
+                className={cn(
+                  "flex size-4 items-center justify-center rounded-full border",
+                  step.done
+                    ? "border-primary bg-primary text-primary-foreground"
+                    : "border-border",
+                )}
               >
-                {EDITOR_RATIOS.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    role="radio"
-                    aria-checked={ratio === item.id}
-                    onClick={() => setRatio(item.id)}
-                    className={cn(
-                      "focus-ring rounded-full border px-3.5 py-1.5 text-sm transition-colors",
-                      ratio === item.id
-                        ? "border-primary bg-primary/10 font-medium"
-                        : "border-border bg-background text-muted-foreground hover:text-foreground",
-                    )}
-                  >
-                    {item.label}{" "}
-                    <span className="text-xs text-muted-foreground">· {item.hint}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          </section>
+                {step.done ? <Check className="size-3" aria-hidden /> : null}
+              </span>
+              {step.label}
+            </li>
+          ))}
+        </ol>
+      </aside>
 
-          <section
-            className="rounded-2xl border border-border bg-card p-4 sm:p-5"
-            aria-labelledby="editor-brand"
-          >
-            <h2 id="editor-brand" className="text-base font-semibold">
-              3 · Brand kit & references{" "}
-              <span className="text-sm font-normal text-muted-foreground">(optional)</span>
-            </h2>
-            <div className="mt-3 grid gap-3 sm:grid-cols-3">
+      <section className="flex min-h-0 flex-1 flex-col px-3 py-3 sm:px-5">
+        {panel === "setup" ? (
+          <div className="flex min-h-0 flex-1 flex-col">
+            <div className="grid min-h-0 flex-1 content-start gap-4 overflow-y-auto pr-0.5">
               <div>
-                <Label>Logo</Label>
+                <Label className="flex items-center gap-1.5 text-xs">
+                  <FileAudio className="size-3.5" aria-hidden /> 1 · Voice-over
+                </Label>
+                <input
+                  ref={audioInput}
+                  type="file"
+                  accept="audio/*"
+                  className="hidden"
+                  onChange={(e) => pickAudio(e.target.files?.[0])}
+                />
+                {audio ? (
+                  <div className="mt-1.5 rounded-lg border border-border bg-card px-3 py-2">
+                    <div className="flex items-center gap-2 text-sm">
+                      <span className="min-w-0 flex-1 truncate font-medium">{audio.file.name}</span>
+                      <span className="shrink-0 text-xs text-muted-foreground">
+                        {formatDuration(audio.duration)} · {formatBytes(audio.file.size)}
+                      </span>
+                      <button
+                        type="button"
+                        aria-label="Remove voice-over"
+                        onClick={() => {
+                          URL.revokeObjectURL(audio.url);
+                          setAudio(null);
+                        }}
+                        className="shrink-0 text-muted-foreground hover:text-foreground"
+                      >
+                        <Trash2 className="size-4" aria-hidden />
+                      </button>
+                    </div>
+                    <audio controls src={audio.url} className="mt-2 h-9 w-full" />
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => audioInput.current?.click()}
+                    className="mt-1.5 flex w-full items-center justify-center gap-2 rounded-lg border border-dashed border-border px-3 py-5 text-sm text-muted-foreground transition-colors hover:border-primary/50 hover:text-foreground"
+                  >
+                    <Upload className="size-4" aria-hidden /> Upload voice-over (max 20 min ·
+                    100 MB)
+                  </button>
+                )}
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <Label htmlFor="editor-style" className="flex items-center gap-1.5 text-xs">
+                    <Clapperboard className="size-3.5" aria-hidden /> 2 · Editing style
+                  </Label>
+                  <select
+                    id="editor-style"
+                    className={cn(selectClass, "mt-1.5")}
+                    value={style}
+                    onChange={(e) => setStyle(e.target.value as EditorStyleId)}
+                  >
+                    {EDITOR_STYLES.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.label}
+                      </option>
+                    ))}
+                  </select>
+                  {style === "custom" ? (
+                    <Input
+                      className="mt-2"
+                      placeholder="Describe your style…"
+                      value={customStyle}
+                      onChange={(e) => setCustomStyle(e.target.value)}
+                      maxLength={500}
+                    />
+                  ) : (
+                    <p className="mt-1 text-xs text-muted-foreground">{styleHint}</p>
+                  )}
+                </div>
+                <div>
+                  <Label htmlFor="editor-ratio" className="text-xs">
+                    Aspect ratio
+                  </Label>
+                  <select
+                    id="editor-ratio"
+                    className={cn(selectClass, "mt-1.5")}
+                    value={ratio}
+                    onChange={(e) => setRatio(e.target.value as EditorRatioId)}
+                  >
+                    {EDITOR_RATIOS.map((r) => (
+                      <option key={r.id} value={r.id}>
+                        {r.label} · {r.hint}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <Label className="flex items-center gap-1.5 text-xs">
+                  <Palette className="size-3.5" aria-hidden /> 3 · Brand kit (optional)
+                </Label>
                 <input
                   ref={logoInput}
                   type="file"
                   accept="image/*"
-                  className="sr-only"
-                  aria-label="Upload brand logo"
+                  className="hidden"
                   onChange={(e) => pickLogo(e.target.files?.[0])}
                 />
-                <button
-                  type="button"
-                  onClick={() => logoInput.current?.click()}
-                  className="focus-ring mt-1.5 flex h-24 w-full flex-col items-center justify-center rounded-xl border border-dashed border-border px-3 text-center hover:border-primary/50"
-                >
-                  {logo ? (
-                    <img
-                      src={logo.url}
-                      alt="Brand logo preview"
-                      className="max-h-16 object-contain"
-                    />
-                  ) : (
-                    <>
-                      <ImagePlus className="mb-1 size-5 text-primary" aria-hidden />
-                      <span className="text-xs text-muted-foreground">Upload logo</span>
-                    </>
-                  )}
-                </button>
-              </div>
-              <div>
-                <Label>Reference images</Label>
                 <input
                   ref={refsInput}
                   type="file"
                   accept="image/*"
                   multiple
-                  className="sr-only"
-                  aria-label="Upload reference images"
+                  className="hidden"
                   onChange={(e) => pickReferences(e.target.files)}
                 />
-                <button
-                  type="button"
-                  onClick={() => refsInput.current?.click()}
-                  className="focus-ring mt-1.5 flex h-24 w-full flex-col items-center justify-center rounded-xl border border-dashed border-border px-3 text-center hover:border-primary/50"
-                >
-                  <ImagePlus className="mb-1 size-5 text-primary" aria-hidden />
-                  <span className="text-xs text-muted-foreground">
-                    {references.length
-                      ? `${references.length} added · add more`
-                      : "Product, character or style refs"}
-                  </span>
-                </button>
-              </div>
-              <div>
-                <Label htmlFor="brand-color">Brand colour</Label>
-                <div className="mt-1.5 flex h-24 items-center gap-3 rounded-xl border border-border bg-background px-3">
-                  <input
-                    id="brand-color"
-                    type="color"
-                    value={brandColor}
-                    onChange={(e) => setBrandColor(e.target.value)}
-                    className="size-10 shrink-0 cursor-pointer rounded-md border border-border bg-transparent"
-                  />
-                  <span className="font-mono text-sm uppercase">{brandColor}</span>
+                <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => logoInput.current?.click()}
+                    className="flex h-14 w-20 items-center justify-center overflow-hidden rounded-lg border border-dashed border-border text-xs text-muted-foreground hover:border-primary/50 hover:text-foreground"
+                  >
+                    {logo ? (
+                      <img src={logo.url} alt="Logo" className="h-full w-full object-contain" />
+                    ) : (
+                      "Logo"
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => refsInput.current?.click()}
+                    className="flex h-14 items-center gap-1.5 rounded-lg border border-dashed border-border px-3 text-xs text-muted-foreground hover:border-primary/50 hover:text-foreground"
+                  >
+                    <ImagePlus className="size-4" aria-hidden /> References ({references.length}/8)
+                  </button>
+                  {references.map((ref, i) => (
+                    <span key={ref.url} className="relative">
+                      <img
+                        src={ref.url}
+                        alt={`Reference ${i + 1}`}
+                        className="h-14 w-14 rounded-lg border border-border object-cover"
+                      />
+                      <button
+                        type="button"
+                        aria-label={`Remove reference ${i + 1}`}
+                        onClick={() => {
+                          URL.revokeObjectURL(ref.url);
+                          setReferences(references.filter((_, j) => j !== i));
+                        }}
+                        className="absolute -right-1 -top-1 rounded-full bg-background p-0.5 text-muted-foreground hover:text-foreground"
+                      >
+                        <Trash2 className="size-3" aria-hidden />
+                      </button>
+                    </span>
+                  ))}
+                  <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                    Brand colour
+                    <input
+                      type="color"
+                      value={brandColor}
+                      onChange={(e) => setBrandColor(e.target.value)}
+                      className="h-8 w-10 cursor-pointer rounded border border-border bg-background"
+                    />
+                    <span className="font-mono uppercase">{brandColor}</span>
+                  </label>
                 </div>
               </div>
             </div>
-            {references.length ? (
-              <ul className="mt-3 flex flex-wrap gap-2" aria-label="Reference image previews">
-                {references.map((ref, i) => (
-                  <li key={ref.url} className="relative">
-                    <img
-                      src={ref.url}
-                      alt={`Reference ${i + 1}`}
-                      className="size-16 rounded-lg border border-border object-cover"
-                    />
-                    <button
-                      type="button"
-                      aria-label={`Remove reference ${i + 1}`}
-                      onClick={() => {
-                        URL.revokeObjectURL(ref.url);
-                        setReferences((c) => c.filter((r) => r.url !== ref.url));
-                      }}
-                      className="focus-ring absolute -right-1.5 -top-1.5 grid size-5 place-items-center rounded-full bg-background text-muted-foreground shadow"
-                    >
-                      <Trash2 className="size-3" aria-hidden />
-                    </button>
+
+            <div className="mt-3 flex shrink-0 items-center gap-3 border-t border-border pt-3">
+              <p className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
+                {audio
+                  ? `${formatDuration(audio.duration)} · ${editorStyleLabel(style)} · ${ratio}${logo ? " · logo" : ""}${references.length ? ` · ${references.length} refs` : ""}`
+                  : "Add a voice-over to start."}
+              </p>
+              <Button
+                type="button"
+                disabled={!audio || saving}
+                onClick={() => void saveProject()}
+                className="shrink-0"
+              >
+                <Upload className="size-4" aria-hidden />{" "}
+                {saving ? "Uploading…" : "Save project & upload"}
+              </Button>
+            </div>
+          </div>
+        ) : null}
+
+        {panel === "projects" ? (
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            {projects.data?.projects.length ? (
+              <ul className="grid content-start gap-2 sm:grid-cols-2">
+                {projects.data.projects.map((project) => (
+                  <li
+                    key={project.id}
+                    className="rounded-xl border border-border bg-card px-4 py-3"
+                  >
+                    <p className="truncate text-sm font-medium">{project.title}</p>
+                    <p className="mt-0.5 text-xs text-muted-foreground">
+                      {editorStyleLabel(project.style)} · {project.aspectRatio}
+                      {project.audioSeconds
+                        ? ` · ${formatDuration(project.audioSeconds)}`
+                        : ""} · {project.status}
+                    </p>
+                    <div className="mt-2 flex gap-2">
+                      {project.status === "uploaded" || project.status === "failed" ? (
+                        <Button type="button" size="sm" onClick={() => void analyze(project.id)}>
+                          <Sparkles className="size-4" aria-hidden /> Analyze
+                        </Button>
+                      ) : null}
+                      {project.status === "storyboard" ? (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => {
+                            setOpenProjectId(project.id);
+                            setPanel("storyboard");
+                          }}
+                        >
+                          <ListVideo className="size-4" aria-hidden /> Storyboard
+                        </Button>
+                      ) : null}
+                      {project.status === "queued" || project.status === "analyzing" ? (
+                        <span className="text-xs text-muted-foreground">
+                          {project.status === "queued"
+                            ? "Waiting for a worker slot…"
+                            : "Analyzing…"}
+                        </span>
+                      ) : null}
+                    </div>
                   </li>
                 ))}
               </ul>
-            ) : null}
-          </section>
-        </div>
+            ) : (
+              <p className="text-sm text-muted-foreground">
+                No projects yet. Start with a voice-over in New project.
+              </p>
+            )}
+          </div>
+        ) : null}
 
-        <aside
-          className="h-fit rounded-2xl border border-border bg-card p-4 sm:p-5 lg:sticky lg:top-20"
-          aria-labelledby="editor-summary"
-        >
-          <h2 id="editor-summary" className="text-base font-semibold">
-            Project summary
-          </h2>
-          <dl className="mt-3 space-y-2.5 text-sm">
-            <div className="flex justify-between gap-3">
-              <dt className="text-muted-foreground">Voice-over</dt>
-              <dd className="min-w-0 truncate font-medium">
-                {audio ? `${formatDuration(audio.duration)} · ${audio.file.name}` : "Not added"}
-              </dd>
-            </div>
-            <div className="flex justify-between gap-3">
-              <dt className="text-muted-foreground">Style</dt>
-              <dd className="text-right font-medium">
-                {style === "custom" && customStyle ? customStyle : styleLabel}
-              </dd>
-            </div>
-            <div className="flex justify-between gap-3">
-              <dt className="text-muted-foreground">Aspect ratio</dt>
-              <dd className="font-medium">{ratio}</dd>
-            </div>
-            <div className="flex justify-between gap-3">
-              <dt className="text-muted-foreground">Brand kit</dt>
-              <dd className="font-medium">
-                {logo ? "Logo" : "No logo"}
-                {references.length ? ` · ${references.length} refs` : ""}
-              </dd>
-            </div>
-          </dl>
-          <Button
-            type="button"
-            disabled={!audio || saving}
-            onClick={() => void saveProject()}
-            className="mt-5 w-full"
-          >
-            <Upload className="size-4" aria-hidden />{" "}
-            {saving ? "Uploading…" : "Save project & upload"}
-          </Button>
-          <p className="mt-2 text-center text-xs text-muted-foreground">
-            {projects.data && !projects.data.analysisConfigured
-              ? "Next: connect GPT-6.3 Astra analysis, then storyboard, scenes and MP4 render."
-              : "Next: GPT-6.3 Astra analysis, storyboard review, scenes and MP4 render."}
-          </p>
-        </aside>
-      </div>
-
-      {projects.data?.projects.length ? (
-        <section className="mt-6" aria-labelledby="editor-projects">
-          <h2 id="editor-projects" className="text-base font-semibold">
-            Your projects
-          </h2>
-          <ul className="mt-3 grid gap-2 sm:grid-cols-2">
-            {projects.data.projects.map((project) => (
-              <li key={project.id} className="rounded-xl border border-border bg-card px-4 py-3">
-                <p className="truncate text-sm font-medium">{project.title}</p>
-                <p className="mt-0.5 text-xs text-muted-foreground">
-                  {editorStyleLabel(project.style)} · {project.aspectRatio}
-                  {project.audioSeconds ? ` · ${formatDuration(project.audioSeconds)}` : ""} ·{" "}
-                  {project.status}
-                </p>
-                <div className="mt-2 flex gap-2">
-                  {project.status === "uploaded" || project.status === "failed" ? (
-                    <Button type="button" size="sm" onClick={() => void analyze(project.id)}>
-                      <Sparkles className="size-4" aria-hidden /> Analyze
-                    </Button>
-                  ) : null}
-                  {project.status === "storyboard" ? (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={() => setOpenProjectId(project.id)}
-                    >
-                      <ListVideo className="size-4" aria-hidden /> Storyboard
-                    </Button>
-                  ) : null}
-                  {project.status === "queued" || project.status === "analyzing" ? (
-                    <span className="text-xs text-muted-foreground">
-                      {project.status === "queued" ? "Waiting for a worker slot…" : "Analyzing…"}
+        {panel === "storyboard" ? (
+          <div className="flex min-h-0 flex-1 flex-col">
+            {!openProjectId || !detail.data ? (
+              <p className="text-sm text-muted-foreground">
+                Pick a project and run Analyze — the storyboard will appear here.
+              </p>
+            ) : (
+              <>
+                <div className="flex shrink-0 items-center gap-3">
+                  <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">
+                    {detail.data.title}
+                    <span className="ml-2 font-normal text-muted-foreground">
+                      {detail.data.status}
                     </span>
+                  </h2>
+                  {boardDraft ? (
+                    <Button type="button" size="sm" onClick={() => void saveBoard()}>
+                      <Check className="size-4" aria-hidden /> Save storyboard
+                    </Button>
                   ) : null}
                 </div>
-              </li>
-            ))}
-          </ul>
-        </section>
-      ) : null}
-
-      {openProjectId && detail.data ? (
-        <section className="mt-6 rounded-xl border border-border bg-card px-4 py-4" aria-labelledby="editor-storyboard">
-          <h2 id="editor-storyboard" className="text-base font-semibold">
-            {detail.data.title} — {detail.data.status}
-          </h2>
-          {detail.data.status === "queued" || detail.data.status === "analyzing" ? (
-            <p className="mt-2 text-sm text-muted-foreground">
-              Transcribing with Whisper, then GPT-6.3 Astra builds the storyboard. This page
-              updates automatically.
-            </p>
-          ) : null}
-          {detail.data.status === "failed" ? (
-            <p className="mt-2 text-sm text-destructive">
-              {detail.data.errorMessage ?? "Analysis failed."}
-            </p>
-          ) : null}
-          {boardDraft ? (
-            <div className="mt-3 grid gap-3">
-              {boardDraft.summary ? (
-                <p className="text-sm text-muted-foreground">{boardDraft.summary}</p>
-              ) : null}
-              {boardDraft.scenes.map((scene, i) => (
-                <div key={i} className="rounded-lg border border-border px-3 py-3">
-                  <p className="text-xs font-medium text-muted-foreground">
-                    Scene {i + 1} · {formatDuration(scene.start)}–{formatDuration(scene.end)}
+                {detail.data.status === "queued" || detail.data.status === "analyzing" ? (
+                  <p className="mt-2 text-sm text-muted-foreground">
+                    Transcribing with Whisper, then GPT-6.3 Astra builds the storyboard. This
+                    page updates automatically.
                   </p>
-                  <Label className="mt-2 block text-xs">Narration</Label>
-                  <textarea
-                    className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm"
-                    rows={2}
-                    value={scene.narration}
-                    onChange={(e) =>
-                      setBoardDraft({
-                        ...boardDraft,
-                        scenes: boardDraft.scenes.map((sc, j) =>
-                          j === i ? { ...sc, narration: e.target.value } : sc,
-                        ),
-                      })
-                    }
-                  />
-                  <Label className="mt-2 block text-xs">Visual prompt</Label>
-                  <textarea
-                    className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm"
-                    rows={2}
-                    value={scene.visualPrompt}
-                    onChange={(e) =>
-                      setBoardDraft({
-                        ...boardDraft,
-                        scenes: boardDraft.scenes.map((sc, j) =>
-                          j === i ? { ...sc, visualPrompt: e.target.value } : sc,
-                        ),
-                      })
-                    }
-                  />
-                  <div className="mt-2 grid gap-2 sm:grid-cols-2">
-                    <div>
-                      <Label className="block text-xs">On-screen text</Label>
-                      <Input
-                        value={scene.onScreenText}
-                        onChange={(e) =>
-                          setBoardDraft({
-                            ...boardDraft,
-                            scenes: boardDraft.scenes.map((sc, j) =>
-                              j === i ? { ...sc, onScreenText: e.target.value } : sc,
-                            ),
-                          })
-                        }
-                      />
-                    </div>
-                    <div>
-                      <Label className="block text-xs">Motion</Label>
-                      <Input
-                        value={scene.motion}
-                        onChange={(e) =>
-                          setBoardDraft({
-                            ...boardDraft,
-                            scenes: boardDraft.scenes.map((sc, j) =>
-                              j === i ? { ...sc, motion: e.target.value } : sc,
-                            ),
-                          })
-                        }
-                      />
-                    </div>
+                ) : null}
+                {detail.data.status === "failed" ? (
+                  <p className="mt-2 text-sm text-destructive">
+                    {detail.data.errorMessage ?? "Analysis failed."}
+                  </p>
+                ) : null}
+                {boardDraft ? (
+                  <div className="mt-3 grid min-h-0 flex-1 content-start gap-3 overflow-y-auto pr-0.5">
+                    {boardDraft.summary ? (
+                      <p className="text-sm text-muted-foreground">{boardDraft.summary}</p>
+                    ) : null}
+                    {boardDraft.scenes.map((scene, i) => (
+                      <div key={i} className="rounded-lg border border-border px-3 py-3">
+                        <p className="text-xs font-medium text-muted-foreground">
+                          Scene {i + 1} · {formatDuration(scene.start)}–
+                          {formatDuration(scene.end)}
+                        </p>
+                        <Label className="mt-2 block text-xs">Narration</Label>
+                        <textarea
+                          className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm"
+                          rows={2}
+                          value={scene.narration}
+                          onChange={(e) =>
+                            setBoardDraft({
+                              ...boardDraft,
+                              scenes: boardDraft.scenes.map((sc, j) =>
+                                j === i ? { ...sc, narration: e.target.value } : sc,
+                              ),
+                            })
+                          }
+                        />
+                        <Label className="mt-2 block text-xs">Visual prompt</Label>
+                        <textarea
+                          className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm"
+                          rows={2}
+                          value={scene.visualPrompt}
+                          onChange={(e) =>
+                            setBoardDraft({
+                              ...boardDraft,
+                              scenes: boardDraft.scenes.map((sc, j) =>
+                                j === i ? { ...sc, visualPrompt: e.target.value } : sc,
+                              ),
+                            })
+                          }
+                        />
+                        <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                          <div>
+                            <Label className="block text-xs">On-screen text</Label>
+                            <Input
+                              value={scene.onScreenText}
+                              onChange={(e) =>
+                                setBoardDraft({
+                                  ...boardDraft,
+                                  scenes: boardDraft.scenes.map((sc, j) =>
+                                    j === i ? { ...sc, onScreenText: e.target.value } : sc,
+                                  ),
+                                })
+                              }
+                            />
+                          </div>
+                          <div>
+                            <Label className="block text-xs">Motion</Label>
+                            <Input
+                              value={scene.motion}
+                              onChange={(e) =>
+                                setBoardDraft({
+                                  ...boardDraft,
+                                  scenes: boardDraft.scenes.map((sc, j) =>
+                                    j === i ? { ...sc, motion: e.target.value } : sc,
+                                  ),
+                                })
+                              }
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    ))}
                   </div>
-                </div>
-              ))}
-              <Button type="button" onClick={() => void saveBoard()} className="w-full sm:w-auto">
-                <Check className="size-4" aria-hidden /> Save storyboard
-              </Button>
-            </div>
-          ) : null}
-        </section>
-      ) : null}
-    </>
+                ) : null}
+              </>
+            )}
+          </div>
+        ) : null}
+      </section>
+    </div>
   );
 }

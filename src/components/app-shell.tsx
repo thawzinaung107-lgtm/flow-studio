@@ -22,7 +22,7 @@ const NAV = [
 ] as const;
 
 export function AppShell({ children }: { children: ReactNode }) {
-  const studio = useLocation({ select: (location) => location.pathname === "/" });
+  const studio = useLocation({ select: (location) => location.pathname === "/" || location.pathname === "/editor" });
   const { user, ready } = useAuth();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
