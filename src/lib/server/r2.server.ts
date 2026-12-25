@@ -97,6 +97,34 @@ export async function r2Put(cfg: R2Config, key: string, bytes: Uint8Array, conte
   return res.ok;
 }
 
+/** Presigned PUT link so the owner's browser can upload one object directly to R2. */
+export function presignPut(cfg: R2Config, key: string, expiresSeconds: number): string {
+  const now = new Date();
+  const { date, stamp } = amzDate(now);
+  const scope = `${date}/${REGION}/${SERVICE}/aws4_request`;
+  const params: Record<string, string> = {
+    "X-Amz-Algorithm": "AWS4-HMAC-SHA256",
+    "X-Amz-Credential": `${cfg.accessKeyId}/${scope}`,
+    "X-Amz-Date": stamp,
+    "X-Amz-Expires": String(Math.min(Math.max(expiresSeconds, 1), 604800)),
+    "X-Amz-SignedHeaders": "host",
+  };
+  const query = canonicalQuery(params);
+  const uri = `/${cfg.bucket}${canonicalUri(key)}`;
+  const canonical = ["PUT", uri, query, `host:${host(cfg)}\n`, "host", "UNSIGNED-PAYLOAD"].join("\n");
+  const toSign = ["AWS4-HMAC-SHA256", stamp, scope, sha256Hex(canonical)].join("\n");
+  const signature = createHmac("sha256", signingKey(cfg.secretAccessKey, date)).update(toSign).digest("hex");
+  return `https://${host(cfg)}${uri}?${query}&X-Amz-Signature=${signature}`;
+}
+
+/** Object size in bytes, or null when the object is not there. */
+export async function r2Head(cfg: R2Config, key: string): Promise<number | null> {
+  const res = await signedFetch(cfg, "HEAD", key);
+  if (!res.ok) return null;
+  const size = Number(res.headers.get("content-length"));
+  return Number.isFinite(size) ? size : null;
+}
+
 export interface R2Object { key: string; size: number | null; lastModified: string | null }
 
 export async function r2List(cfg: R2Config, prefix: string, startAfter = ""): Promise<R2Object[]> {

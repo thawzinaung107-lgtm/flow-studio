@@ -20,6 +20,21 @@ import { PageHeader, RouteError } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  EDITOR_RATIOS,
+  EDITOR_STYLES,
+  editorStyleLabel,
+  MAX_AUDIO_BYTES,
+  MAX_AUDIO_SECONDS,
+  type EditorRatioId,
+  type EditorStyleId,
+} from "@/lib/editor";
+import {
+  confirmEditorUploadsFn,
+  createEditorProjectFn,
+  listEditorProjectsFn,
+} from "@/lib/editor.functions";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/_authenticated/editor")({
@@ -38,49 +53,6 @@ export const Route = createFileRoute("/_authenticated/editor")({
   component: Editor,
 });
 
-const STYLES = [
-  {
-    id: "professional-motion",
-    label: "Professional Motion Edit",
-    hint: "Clean cuts, bold graphics, polished pacing",
-  },
-  {
-    id: "cinematic-documentary",
-    label: "Cinematic Documentary",
-    hint: "Slow cinematic shots, film colour",
-  },
-  {
-    id: "historical-documentary",
-    label: "Historical Documentary",
-    hint: "Archive feel, maps and timelines",
-  },
-  {
-    id: "fast-social",
-    label: "Fast-Paced TikTok / Reels",
-    hint: "Hook first, quick cuts, big captions",
-  },
-  { id: "educational", label: "Educational Explainer", hint: "Minimal, clear diagrams and steps" },
-  { id: "vox-editorial", label: "Vox-Style Editorial", hint: "Paper collage, charts, highlights" },
-  { id: "luxury-commercial", label: "Luxury Commercial", hint: "Premium brand film, elegant type" },
-  { id: "kinetic-typography", label: "Kinetic Typography", hint: "Words as the main visual" },
-  { id: "podcast", label: "Podcast / Talking-Head", hint: "Speaker focus, lower thirds, captions" },
-  { id: "product-tutorial", label: "Product Tutorial", hint: "Screen steps, callouts, zooms" },
-  { id: "travel-lifestyle", label: "Travel / Lifestyle Film", hint: "Warm, scenic, music-led" },
-  { id: "music-driven", label: "Music-Driven Edit", hint: "Cuts locked to the beat" },
-  { id: "corporate", label: "Corporate Presentation", hint: "Business-safe, structured, branded" },
-  { id: "custom", label: "Custom Style", hint: "Describe it in your own words" },
-] as const;
-
-const RATIOS = [
-  { id: "16:9", label: "16:9", hint: "YouTube" },
-  { id: "9:16", label: "9:16", hint: "TikTok / Reels" },
-  { id: "1:1", label: "1:1", hint: "Square" },
-  { id: "4:5", label: "4:5", hint: "Feed" },
-] as const;
-
-const MAX_AUDIO_BYTES = 100 * 1024 * 1024; // Astra per-file limit
-const MAX_AUDIO_SECONDS = 20 * 60; // Astra per-recording limit
-
 function formatBytes(bytes: number) {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
@@ -98,12 +70,18 @@ function Editor() {
   const [audio, setAudio] = useState<{ file: File; url: string; duration: number | null } | null>(
     null,
   );
-  const [style, setStyle] = useState<string>("professional-motion");
+  const [style, setStyle] = useState<EditorStyleId>("professional-motion");
   const [customStyle, setCustomStyle] = useState("");
-  const [ratio, setRatio] = useState<string>("9:16");
+  const [ratio, setRatio] = useState<EditorRatioId>("9:16");
   const [logo, setLogo] = useState<{ file: File; url: string } | null>(null);
   const [references, setReferences] = useState<{ file: File; url: string }[]>([]);
   const [brandColor, setBrandColor] = useState("#7c3aed");
+  const [saving, setSaving] = useState(false);
+  const queryClient = useQueryClient();
+  const projects = useQuery({
+    queryKey: ["editor-projects"],
+    queryFn: () => listEditorProjectsFn(),
+  });
   const audioInput = useRef<HTMLInputElement>(null);
   const logoInput = useRef<HTMLInputElement>(null);
   const refsInput = useRef<HTMLInputElement>(null);
@@ -172,7 +150,65 @@ function Editor() {
     setReferences((current) => [...current, ...next].slice(0, 8));
   }
 
-  const styleLabel = STYLES.find((s) => s.id === style)?.label ?? style;
+  async function saveProject() {
+    if (!audio || saving) return;
+    setSaving(true);
+    try {
+      const created = await createEditorProjectFn({
+        data: {
+          style,
+          customStyle: style === "custom" ? customStyle : undefined,
+          aspectRatio: ratio,
+          brandColor,
+          audio: {
+            name: audio.file.name,
+            mime: audio.file.type,
+            bytes: audio.file.size,
+            seconds: audio.duration ?? undefined,
+          },
+          logo: logo
+            ? { name: logo.file.name, mime: logo.file.type, bytes: logo.file.size }
+            : undefined,
+          references: references.map((r) => ({
+            name: r.file.name,
+            mime: r.file.type,
+            bytes: r.file.size,
+          })),
+        },
+      });
+      if (!created.ok) throw new Error(created.code);
+      const files = {
+        audio: [audio.file],
+        logo: logo ? [logo.file] : [],
+        reference: references.map((r) => r.file),
+      };
+      for (const upload of created.uploads) {
+        const file = files[upload.kind][upload.index];
+        if (!file) throw new Error("upload_incomplete");
+        const res = await fetch(upload.url, { method: "PUT", body: file });
+        if (!res.ok) throw new Error("upload_failed");
+      }
+      const confirmed = await confirmEditorUploadsFn({ data: { projectId: created.projectId } });
+      if (!confirmed.ok) throw new Error(confirmed.code);
+      toast.success("Project saved. Your voice-over is uploaded.");
+      await queryClient.invalidateQueries({ queryKey: ["editor-projects"] });
+    } catch (error) {
+      const code = error instanceof Error ? error.message : "";
+      toast.error(
+        code === "unsupported_type"
+          ? "That file type is not supported."
+          : code === "audio_too_long"
+            ? "Audio is longer than 20 minutes."
+            : code === "too_large"
+              ? "A file is too large."
+              : "The project could not be saved. Please try again.",
+      );
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const styleLabel = editorStyleLabel(style);
 
   return (
     <>
@@ -285,7 +321,7 @@ function Editor() {
               role="radiogroup"
               aria-label="Editing style"
             >
-              {STYLES.map((item) => (
+              {EDITOR_STYLES.map((item) => (
                 <button
                   key={item.id}
                   type="button"
@@ -323,7 +359,7 @@ function Editor() {
                 role="radiogroup"
                 aria-label="Aspect ratio"
               >
-                {RATIOS.map((item) => (
+                {EDITOR_RATIOS.map((item) => (
                   <button
                     key={item.id}
                     type="button"
@@ -480,14 +516,42 @@ function Editor() {
               </dd>
             </div>
           </dl>
-          <Button type="button" disabled className="mt-5 w-full">
-            <AudioLines className="size-4" aria-hidden /> Analyze audio & build storyboard
+          <Button
+            type="button"
+            disabled={!audio || saving}
+            onClick={() => void saveProject()}
+            className="mt-5 w-full"
+          >
+            <Upload className="size-4" aria-hidden />{" "}
+            {saving ? "Uploading…" : "Save project & upload"}
           </Button>
           <p className="mt-2 text-center text-xs text-muted-foreground">
-            Coming next: GPT-6.3 Astra analysis, storyboard review, scene generation and MP4 render.
+            {projects.data && !projects.data.analysisConfigured
+              ? "Next: connect GPT-6.3 Astra analysis, then storyboard, scenes and MP4 render."
+              : "Next: GPT-6.3 Astra analysis, storyboard review, scenes and MP4 render."}
           </p>
         </aside>
       </div>
+
+      {projects.data?.projects.length ? (
+        <section className="mt-6" aria-labelledby="editor-projects">
+          <h2 id="editor-projects" className="text-base font-semibold">
+            Your projects
+          </h2>
+          <ul className="mt-3 grid gap-2 sm:grid-cols-2">
+            {projects.data.projects.map((project) => (
+              <li key={project.id} className="rounded-xl border border-border bg-card px-4 py-3">
+                <p className="truncate text-sm font-medium">{project.title}</p>
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  {editorStyleLabel(project.style)} · {project.aspectRatio}
+                  {project.audioSeconds ? ` · ${formatDuration(project.audioSeconds)}` : ""} ·{" "}
+                  {project.status}
+                </p>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
     </>
   );
 }

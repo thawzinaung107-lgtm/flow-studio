@@ -14,6 +14,11 @@ export function topApiEnvKey(): string | null {
   return env("TOPAPI_API_KEY") ?? null;
 }
 
+/** OpenAI key for GPT-6.3 Astra audio analysis in the editor; null until configured. */
+export function openAiKey(): string | null {
+  return env("OPENAI_API_KEY") ?? null;
+}
+
 export interface FlowSandboxEnv {
   baseUrl: string;
   apiKey: string;
