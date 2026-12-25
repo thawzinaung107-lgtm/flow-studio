@@ -39,6 +39,15 @@ for attempt in 1 2 3; do
     sleep 2
     if code=$(curl -s -o /dev/null -w '%{http_code}' -m 4 http://127.0.0.1:34570/auth) && [ "$code" = "200" ]; then
       echo "local auth: 200"
+      # Run once after the app is healthy. An optional poster must not take the site offline.
+      if [ ! -f .library-thumbnails-v1.done ] && [ -f .output/tools/backfill.cjs ]; then
+        node_bin="$(ls -d /opt/alt/alt-nodejs*/root/usr/bin/node 2>/dev/null | sort -V | tail -1)"
+        if timeout 300 "${node_bin:-node}" --env-file=.env .output/tools/backfill.cjs 2>/dev/null; then
+          touch .library-thumbnails-v1.done
+        else
+          echo "Library thumbnails: incomplete, retry on next deploy"
+        fi
+      fi
       exit 0
     fi
   done

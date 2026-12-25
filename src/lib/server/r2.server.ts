@@ -99,8 +99,8 @@ export async function r2Put(cfg: R2Config, key: string, bytes: Uint8Array, conte
 
 export interface R2Object { key: string; size: number | null; lastModified: string | null }
 
-export async function r2List(cfg: R2Config, prefix: string): Promise<R2Object[]> {
-  const res = await signedFetch(cfg, "GET", "", { query: { "list-type": "2", prefix, "max-keys": "200" } });
+export async function r2List(cfg: R2Config, prefix: string, startAfter = ""): Promise<R2Object[]> {
+  const res = await signedFetch(cfg, "GET", "", { query: { "list-type": "2", prefix, "max-keys": "200", ...(startAfter ? { "start-after": startAfter } : {}) } });
   if (!res.ok) throw new Error(`R2 list failed (${res.status})`);
   const xml = await res.text();
   const out: R2Object[] = [];

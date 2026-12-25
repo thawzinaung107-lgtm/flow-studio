@@ -10,6 +10,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { formatBytes, type ProviderTestItem } from "@/lib/provider-tests";
 import { mediaDownloadFn, mediaLinksFn, providerTestsFn } from "@/lib/studio.functions";
 import { stashPrompt } from "@/lib/draft";
+import { thumbnailPath } from "@/lib/thumbnails";
 import { libraryQuery } from "@/lib/queries";
 
 export const Route = createFileRoute("/_authenticated/library")({
@@ -24,31 +25,73 @@ async function loadProviderTests(): Promise<ProviderTestItem[]> {
   return items;
 }
 
-function Library() {
-  const { user } = useAuth();
-  const items = useQuery(libraryQuery);
-  const tests = useQuery({
-    queryKey: ["library", "provider-tests", user?.id ?? ""],
-    enabled: !!user,
-    queryFn: () => loadProviderTests(),
-  });
-  const testItems = tests.data ?? [];
-  const [openTestPath, setOpenTestPath] = useState<string | null>(null);
-  const openTest = testItems.find((t) => t.path === openTestPath);
-  const paths = [...(items.data ?? []).flatMap((j) => (j.result_path ? [j.result_path] : [])), ...testItems.map((t) => t.path)];
-  // Files are private. Short-lived links are issued only for the signed-in owner's own folder.
-  const links = useQuery({
-    queryKey: ["library", "links", paths],
-    enabled: paths.length > 0,
+function gridPath(path: string, kind: string) {
+  return kind === "video" ? thumbnailPath(path) : path;
+}
+
+function usePrivateLinks(owner: string, paths: string[]) {
+  return useQuery({
+    queryKey: ["private-media", owner, paths],
+    enabled: !!owner && paths.length > 0,
     staleTime: 20 * 60_000,
+    retry: 1,
     queryFn: async () => {
-      const { links } = await mediaLinksFn({ data: { paths } });
-      return links;
+      const urls: Record<string, string> = {};
+      for (let i = 0; i < paths.length; i += 100) {
+        const { links } = await mediaLinksFn({ data: { paths: paths.slice(i, i + 100) } });
+        Object.assign(urls, links);
+      }
+      return urls;
     },
   });
+}
+
+function Tile({ url, video, label }: { url: string | undefined; video: boolean; label: string }) {
+  const [failed, setFailed] = useState<string>();
+  return (
+    <>
+      {url && failed !== url ? (
+        <img src={url} loading="lazy" decoding="async" alt="" onError={() => setFailed(url)}
+          className="size-full object-cover transition-transform duration-300 group-hover:scale-105 motion-reduce:transition-none" />
+      ) : (
+        <span className="absolute inset-x-2 bottom-3 line-clamp-2 text-xs text-muted-foreground">{label}</span>
+      )}
+      {video && <span className="absolute inset-0 grid place-items-center"><span className="grid size-10 place-items-center rounded-full bg-background/80"><Play className="size-4" aria-hidden /></span></span>}
+    </>
+  );
+}
+
+// Only mounted for the selected item. A missing poster never triggers a video request.
+function Preview({ owner, path, video, alt }: { owner: string; path: string; video: boolean; alt: string }) {
+  const link = usePrivateLinks(owner, [path]);
+  const url = link.data?.[path];
+  if (link.isPending) return <div role="status" className="grid h-64 place-items-center text-sm text-muted-foreground">Loading preview…</div>;
+  if (!url) return <button className="focus-ring p-6 underline" onClick={() => void link.refetch()}>Preview unavailable. Try again</button>;
+  return video ? (
+    <video key={path} src={url} controls playsInline autoPlay className="max-h-[60dvh] w-full" />
+  ) : (
+    <img src={url} alt={alt} className="max-h-[60dvh] w-full object-contain" />
+  );
+}
+
+function Library() {
+  const { user } = useAuth();
+  const owner = user?.id ?? "";
+  const items = useQuery({ ...libraryQuery, queryKey: ["library", owner], enabled: !!owner });
+  const [showTests, setShowTests] = useState(false);
+  const tests = useQuery({
+    queryKey: ["library", "provider-tests", owner],
+    enabled: !!owner && showTests,
+    queryFn: loadProviderTests,
+    staleTime: 5 * 60_000,
+  });
+  const testItems = showTests ? tests.data ?? [] : [];
+  const [openTestPath, setOpenTestPath] = useState<string | null>(null);
+  const openTest = testItems.find((t) => t.path === openTestPath);
+  const links = usePrivateLinks(owner, (items.data ?? []).flatMap((j) => j.result_path ? [gridPath(j.result_path, j.kind)] : []));
+  const testLinks = usePrivateLinks(owner, testItems.map((t) => gridPath(t.path, t.kind)));
   const [openId, setOpenId] = useState<string | null>(null);
   const open = items.data?.find((j) => j.id === openId);
-  const urlFor = (path: string | null) => (path ? (links.data?.[path] as string | undefined) : undefined);
 
   async function download(path: string) {
     const { url } = await mediaDownloadFn({ data: { path } });
@@ -83,7 +126,7 @@ function Library() {
       ) : (
         <ul className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-4">
           {items.data.map((job) => {
-            const url = urlFor(job.result_path);
+            const url = job.result_path ? links.data?.[gridPath(job.result_path, job.kind)] : undefined;
             return (
               <li key={job.id}>
                 <button
@@ -92,16 +135,7 @@ function Library() {
                   aria-label={`Open result: ${job.prompt.slice(0, 80)}`}
                   className="focus-ring group relative block aspect-square w-full overflow-hidden rounded-xl border border-border bg-card"
                 >
-                  {!url ? (
-                    <span className="block size-full animate-pulse bg-muted" />
-                  ) : job.kind === "video" ? (
-                    <>
-                      <video src={url} preload="metadata" muted playsInline className="size-full object-cover" />
-                      <span className="absolute inset-0 grid place-items-center"><span className="grid size-10 place-items-center rounded-full bg-background/80"><Play className="size-4" aria-hidden /></span></span>
-                    </>
-                  ) : (
-                    <img src={url} alt="" loading="lazy" className="size-full object-cover transition-transform duration-300 group-hover:scale-105 motion-reduce:transition-none" />
-                  )}
+                  <Tile url={url} video={job.kind === "video"} label={job.prompt} />
                 </button>
               </li>
             );
@@ -109,7 +143,12 @@ function Library() {
         </ul>
       )}
 
-      {tests.isError ? (
+      <Button className="mt-6" variant="outline" aria-expanded={showTests} onClick={() => setShowTests(!showTests)}>
+        <FlaskConical aria-hidden /> {showTests ? "Hide provider tests" : "Show provider tests"}
+      </Button>
+      {!showTests ? null : tests.isPending ? (
+        <LoadingRows label="Loading provider tests" rows={1} />
+      ) : tests.isError ? (
         <p role="alert" className="mt-8 rounded-xl border border-destructive/30 p-4 text-sm">
           Provider test files couldn't be loaded. <button className="focus-ring rounded underline underline-offset-4" onClick={() => void tests.refetch()}>Try again</button>
         </p>
@@ -126,7 +165,7 @@ function Library() {
           </p>
           <ul className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-4">
             {testItems.map((item) => {
-              const url = urlFor(item.path);
+              const url = testLinks.data?.[gridPath(item.path, item.kind)];
               return (
                 <li key={item.path}>
                   <button
@@ -135,16 +174,7 @@ function Library() {
                     aria-label={`Open provider test: ${item.name}`}
                     className="focus-ring group relative block aspect-square w-full overflow-hidden rounded-xl border border-border bg-card"
                   >
-                    {!url ? (
-                      <span className="block size-full animate-pulse bg-muted" />
-                    ) : item.kind === "video" ? (
-                      <>
-                        <video src={url} preload="metadata" muted playsInline className="size-full object-cover" />
-                        <span className="absolute inset-0 grid place-items-center"><span className="grid size-10 place-items-center rounded-full bg-background/80"><Play className="size-4" aria-hidden /></span></span>
-                      </>
-                    ) : (
-                      <img src={url} alt="" loading="lazy" className="size-full object-cover" />
-                    )}
+                    <Tile url={url} video={item.kind === "video"} label={item.name} />
                     <span className="absolute left-2 top-2 rounded-full bg-background/85 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-primary">Test</span>
                   </button>
                   <p className="mt-1.5 truncate text-xs text-muted-foreground">{item.name}</p>
@@ -153,7 +183,7 @@ function Library() {
             })}
           </ul>
         </section>
-      ) : null}
+      ) : <p className="mt-3 text-sm text-muted-foreground">No provider tests yet.</p>}
 
       <Dialog open={!!openTest} onOpenChange={(o) => !o && setOpenTestPath(null)}>
         <DialogContent className="max-h-[92dvh] max-w-3xl overflow-y-auto">
@@ -166,13 +196,7 @@ function Library() {
                 </DialogDescription>
               </DialogHeader>
               <div className="overflow-hidden rounded-lg bg-background">
-                {!urlFor(openTest.path) ? (
-                  <div role="status" className="grid h-64 place-items-center text-sm text-muted-foreground">Loading preview…</div>
-                ) : openTest.kind === "video" ? (
-                  <video src={urlFor(openTest.path)} controls playsInline className="max-h-[60dvh] w-full" />
-                ) : (
-                  <img src={urlFor(openTest.path)} alt={`Provider test ${openTest.name}`} className="max-h-[60dvh] w-full object-contain" />
-                )}
+                <Preview owner={owner} path={openTest.path} video={openTest.kind === "video"} alt={`Provider test ${openTest.name}`} />
               </div>
               <div className="flex flex-wrap gap-2">
                 <Button onClick={() => void download(openTest.path)}><Download /> Download</Button>
@@ -191,13 +215,7 @@ function Library() {
                 <DialogDescription>{timeAgo(open.created_at)} · {open.credits === 0 ? "Free" : open.credits === 1 ? "1 credit" : open.credits + " credits"}{open.aspect_ratio ? ` · ${open.aspect_ratio}` : ""}</DialogDescription>
               </DialogHeader>
               <div className="overflow-hidden rounded-lg bg-background">
-                {!urlFor(open.result_path) ? (
-                  <div role="status" className="grid h-64 place-items-center text-sm text-muted-foreground">Loading preview…</div>
-                ) : open.kind === "video" ? (
-                  <video src={urlFor(open.result_path)} controls playsInline className="max-h-[60dvh] w-full" />
-                ) : (
-                  <img src={urlFor(open.result_path)} alt={open.prompt} className="max-h-[60dvh] w-full object-contain" />
-                )}
+                {open.result_path && <Preview owner={owner} path={open.result_path} video={open.kind === "video"} alt={open.prompt} />}
               </div>
               <p dir="auto" className="leading-loose break-words text-sm text-muted-foreground">{open.prompt}</p>
               <div className="flex flex-wrap gap-2">

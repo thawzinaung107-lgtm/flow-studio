@@ -6,6 +6,7 @@ import { createFlowClient } from "./flow2api.server";
 import { inlineInputs, dispatchLinks, purgeAbandonedInputs } from "./inputs.server";
 import { decodeBase64, downloadMedia, extensionFor, validateBytes, type MediaBytes, type MediaKind } from "./media.server";
 import { uploadMedia } from "./media-store.server";
+import { savePoster } from "./thumbnail.server";
 import { currentTopApiKey } from "./provider-keys.server";
 import { createTopApi } from "./topapi.server";
 import {
@@ -199,6 +200,9 @@ async function upload(job: JobRow, media: MediaBytes): Promise<SaveResult> {
   const path = `${job.user_id}/${job.id}.${extensionFor(media.mime)}`;
   const saved = await uploadMedia(path, media.bytes, media.mime);
   if (!saved) return { ok: false, code: "media_store_failed", message: "The result could not be saved to private storage", transient: true };
+  if (media.mime.startsWith("video/") && !(await savePoster(path, media.bytes, uploadMedia))) {
+    console.warn("Video saved without a thumbnail");
+  }
   return { ok: true, path, mime: media.mime, bytes: media.bytes.byteLength };
 }
 
