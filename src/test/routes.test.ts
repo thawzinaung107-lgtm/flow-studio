@@ -15,7 +15,7 @@ describe("routes", () => {
     expect(matches.some((m) => m.routeId === "/_authenticated")).toBe(false);
   });
 
-  it.each(["/library", "/queue", "/admin"])("%s sits behind the sign-in gate", (path) => {
+  it.each(["/library", "/queue", "/admin", "/editor"])("%s sits behind the sign-in gate", (path) => {
     expect(leaf(path).some((m) => m.routeId === "/_authenticated")).toBe(true);
   });
 

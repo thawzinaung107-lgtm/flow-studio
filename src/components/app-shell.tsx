@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
-import { Coins, Images, ListChecks, NotebookPen, Sparkles } from "lucide-react";
+import { AudioLines, Coins, Images, ListChecks, NotebookPen, Sparkles } from "lucide-react";
 import { lazy, Suspense, type ReactNode } from "react";
 import { PreviewImage } from "@/components/preview-image";
 import { SiteFooter } from "@/components/site-footer";
@@ -14,6 +14,7 @@ const AccountMenu = lazy(() => import("./account-menu"));
 
 const NAV = [
   { to: "/", label: "Studio", icon: Sparkles },
+  { to: "/editor", label: "Editor", icon: AudioLines },
   { to: "/library", label: "Library", icon: Images },
   { to: "/queue", label: "Queue", icon: ListChecks },
   { to: "/prompts", label: "Prompts", icon: NotebookPen },
@@ -89,7 +90,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       {!studio && <SiteFooter />}
 
       <nav aria-label="Main" className="sticky bottom-0 z-40 shrink-0 border-t border-border bg-background/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md md:hidden">
-        <ul className="mx-auto grid max-w-md grid-cols-5">
+        <ul className="mx-auto grid max-w-md grid-cols-6">
           {NAV.map((item) => (
             <li key={item.to}>
               <Link

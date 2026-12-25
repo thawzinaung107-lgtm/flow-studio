@@ -19,6 +19,7 @@ import { Route as HelpRouteImport } from './routes/help'
 import { Route as PromptsRouteImport } from './routes/prompts'
 import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as AuthenticatedAdminRouteImport } from './routes/_authenticated/admin'
+import { Route as AuthenticatedEditorRouteImport } from './routes/_authenticated/editor'
 import { Route as AuthenticatedLibraryRouteImport } from './routes/_authenticated/library'
 import { Route as AuthenticatedQueueRouteImport } from './routes/_authenticated/queue'
 import { Route as ApiPublicWorkerTickRouteImport } from './routes/api/public/worker/tick'
@@ -72,6 +73,11 @@ const AuthenticatedAdminRoute = AuthenticatedAdminRouteImport.update({
   path: '/admin',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const AuthenticatedEditorRoute = AuthenticatedEditorRouteImport.update({
+  id: '/editor',
+  path: '/editor',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
 const AuthenticatedLibraryRoute = AuthenticatedLibraryRouteImport.update({
   id: '/library',
   path: '/library',
@@ -98,6 +104,7 @@ export interface FileRoutesByFullPath {
   '/prompts': typeof PromptsRoute
   '/reset-password': typeof ResetPasswordRoute
   '/admin': typeof AuthenticatedAdminRoute
+  '/editor': typeof AuthenticatedEditorRoute
   '/library': typeof AuthenticatedLibraryRoute
   '/queue': typeof AuthenticatedQueueRoute
   '/api/public/worker/tick': typeof ApiPublicWorkerTickRoute
@@ -112,6 +119,7 @@ export interface FileRoutesByTo {
   '/prompts': typeof PromptsRoute
   '/reset-password': typeof ResetPasswordRoute
   '/admin': typeof AuthenticatedAdminRoute
+  '/editor': typeof AuthenticatedEditorRoute
   '/library': typeof AuthenticatedLibraryRoute
   '/queue': typeof AuthenticatedQueueRoute
   '/api/public/worker/tick': typeof ApiPublicWorkerTickRoute
@@ -128,6 +136,7 @@ export interface FileRoutesById {
   '/prompts': typeof PromptsRoute
   '/reset-password': typeof ResetPasswordRoute
   '/_authenticated/admin': typeof AuthenticatedAdminRoute
+  '/_authenticated/editor': typeof AuthenticatedEditorRoute
   '/_authenticated/library': typeof AuthenticatedLibraryRoute
   '/_authenticated/queue': typeof AuthenticatedQueueRoute
   '/api/public/worker/tick': typeof ApiPublicWorkerTickRoute
@@ -144,6 +153,7 @@ export interface FileRouteTypes {
     | '/prompts'
     | '/reset-password'
     | '/admin'
+    | '/editor'
     | '/library'
     | '/queue'
     | '/api/public/worker/tick'
@@ -158,6 +168,7 @@ export interface FileRouteTypes {
     | '/prompts'
     | '/reset-password'
     | '/admin'
+    | '/editor'
     | '/library'
     | '/queue'
     | '/api/public/worker/tick'
@@ -173,6 +184,7 @@ export interface FileRouteTypes {
     | '/prompts'
     | '/reset-password'
     | '/_authenticated/admin'
+    | '/_authenticated/editor'
     | '/_authenticated/library'
     | '/_authenticated/queue'
     | '/api/public/worker/tick'
@@ -263,6 +275,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedAdminRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/editor': {
+      id: '/_authenticated/editor'
+      path: '/editor'
+      fullPath: '/editor'
+      preLoaderRoute: typeof AuthenticatedEditorRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/library': {
       id: '/_authenticated/library'
       path: '/library'
@@ -289,12 +308,14 @@ declare module '@tanstack/react-router' {
 
 interface AuthenticatedRouteRouteChildren {
   AuthenticatedAdminRoute: typeof AuthenticatedAdminRoute
+  AuthenticatedEditorRoute: typeof AuthenticatedEditorRoute
   AuthenticatedLibraryRoute: typeof AuthenticatedLibraryRoute
   AuthenticatedQueueRoute: typeof AuthenticatedQueueRoute
 }
 
 const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedAdminRoute: AuthenticatedAdminRoute,
+  AuthenticatedEditorRoute: AuthenticatedEditorRoute,
   AuthenticatedLibraryRoute: AuthenticatedLibraryRoute,
   AuthenticatedQueueRoute: AuthenticatedQueueRoute,
 }
