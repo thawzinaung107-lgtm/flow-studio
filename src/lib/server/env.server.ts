@@ -19,10 +19,26 @@ export function editorAiKey(): string | null {
   return env("EDITOR_AI_API_KEY") ?? env("OPENAI_API_KEY") ?? null;
 }
 
-/** OpenAI-compatible gateway for editor analysis (user-chosen provider). */
+/** OpenAI-compatible gateway for editor storyboard (user-chosen provider). */
 export function editorAiBaseUrl(): string {
   const raw = env("EDITOR_AI_BASE_URL") ?? "https://vapi.chuangxiangai.asia/v1";
   return raw.replace(/\/+$/, "");
+}
+
+export function editorAiModel(): string {
+  return env("EDITOR_AI_MODEL") ?? "gpt-6.3-astra";
+}
+
+/** Docker Cloud Sandboxes credentials for editor worker jobs; null until configured. */
+export function dockerSandboxCreds(): { username: string; pat: string } | null {
+  const username = env("DOCKER_ID");
+  const pat = env("DOCKER_PAT");
+  return username && pat ? { username, pat } : null;
+}
+
+/** Snapshot every editor job forks from; one template, many isolated sandboxes. */
+export function editorWorkerSnapshot(): string {
+  return env("EDITOR_WORKER_SNAPSHOT") ?? "snapshots/tmpl_001maqqrpa0tvxptgr3hm06w2t4";
 }
 
 export interface FlowSandboxEnv {

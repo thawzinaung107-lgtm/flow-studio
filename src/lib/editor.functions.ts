@@ -8,6 +8,11 @@ import {
   editorAnalysisConfigured,
   listEditorProjects,
 } from "./server/editor.server";
+import {
+  getEditorProject,
+  saveEditorStoryboard,
+  startEditorAnalysis,
+} from "./server/editor-analyze.server";
 
 const uploadFile = z.object({
   name: z.string().min(1).max(200),
@@ -44,3 +49,40 @@ export const listEditorProjectsFn = createServerFn({ method: "GET" })
     projects: await listEditorProjects(context.userId),
     analysisConfigured: editorAnalysisConfigured(),
   }));
+
+export const analyzeEditorProjectFn = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((d) => z.object({ projectId: z.string().uuid() }).parse(d))
+  .handler(async ({ data, context }) => startEditorAnalysis(context.userId, data.projectId));
+
+export const getEditorProjectFn = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((d) => z.object({ projectId: z.string().uuid() }).parse(d))
+  .handler(async ({ data, context }) => getEditorProject(context.userId, data.projectId));
+
+const storyboardSchema = z.object({
+  title: z.string().max(160),
+  summary: z.string().max(1000),
+  scenes: z
+    .array(
+      z.object({
+        start: z.number().min(0),
+        end: z.number().min(0),
+        narration: z.string().max(2000),
+        visualPrompt: z.string().max(2000),
+        onScreenText: z.string().max(200),
+        motion: z.string().max(300),
+      }),
+    )
+    .min(1)
+    .max(60),
+});
+
+export const saveEditorStoryboardFn = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((d) =>
+    z.object({ projectId: z.string().uuid(), storyboard: storyboardSchema }).parse(d),
+  )
+  .handler(async ({ data, context }) =>
+    saveEditorStoryboard(context.userId, data.projectId, data.storyboard),
+  );

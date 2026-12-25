@@ -31,10 +31,14 @@ import {
   type EditorStyleId,
 } from "@/lib/editor";
 import {
+  analyzeEditorProjectFn,
   confirmEditorUploadsFn,
   createEditorProjectFn,
+  getEditorProjectFn,
   listEditorProjectsFn,
+  saveEditorStoryboardFn,
 } from "@/lib/editor.functions";
+import type { Storyboard } from "@/lib/editor-storyboard";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/_authenticated/editor")({
@@ -77,11 +81,58 @@ function Editor() {
   const [references, setReferences] = useState<{ file: File; url: string }[]>([]);
   const [brandColor, setBrandColor] = useState("#7c3aed");
   const [saving, setSaving] = useState(false);
+  const [openProjectId, setOpenProjectId] = useState<string | null>(null);
+  const [boardDraft, setBoardDraft] = useState<Storyboard | null>(null);
   const queryClient = useQueryClient();
   const projects = useQuery({
     queryKey: ["editor-projects"],
     queryFn: () => listEditorProjectsFn(),
+    refetchInterval: (query) =>
+      query.state.data?.projects.some((p) => p.status === "queued" || p.status === "analyzing")
+        ? 5000
+        : false,
   });
+  const detail = useQuery({
+    queryKey: ["editor-project", openProjectId],
+    queryFn: () => getEditorProjectFn({ data: { projectId: openProjectId as string } }),
+    enabled: openProjectId !== null,
+    refetchInterval: (query) =>
+      query.state.data?.status === "queued" || query.state.data?.status === "analyzing"
+        ? 5000
+        : false,
+  });
+
+  useEffect(() => {
+    if (detail.data?.storyboard) setBoardDraft(detail.data.storyboard);
+  }, [detail.data?.storyboard]);
+
+  async function analyze(projectId: string) {
+    setOpenProjectId(projectId);
+    try {
+      const result = await analyzeEditorProjectFn({ data: { projectId } });
+      if (!result.ok) throw new Error(result.code);
+      toast.success(
+        result.status === "queued"
+          ? "Queued — analysis starts when a worker slot frees up."
+          : "Analysis started. Transcribing your voice-over…",
+      );
+      await queryClient.invalidateQueries({ queryKey: ["editor-projects"] });
+      await queryClient.invalidateQueries({ queryKey: ["editor-project", projectId] });
+    } catch {
+      toast.error("Analysis could not start. Please try again.");
+    }
+  }
+
+  async function saveBoard() {
+    if (!openProjectId || !boardDraft) return;
+    try {
+      await saveEditorStoryboardFn({ data: { projectId: openProjectId, storyboard: boardDraft } });
+      toast.success("Storyboard saved.");
+      await queryClient.invalidateQueries({ queryKey: ["editor-project", openProjectId] });
+    } catch {
+      toast.error("The storyboard could not be saved.");
+    }
+  }
   const audioInput = useRef<HTMLInputElement>(null);
   const logoInput = useRef<HTMLInputElement>(null);
   const refsInput = useRef<HTMLInputElement>(null);
@@ -547,9 +598,125 @@ function Editor() {
                   {project.audioSeconds ? ` · ${formatDuration(project.audioSeconds)}` : ""} ·{" "}
                   {project.status}
                 </p>
+                <div className="mt-2 flex gap-2">
+                  {project.status === "uploaded" || project.status === "failed" ? (
+                    <Button type="button" size="sm" onClick={() => void analyze(project.id)}>
+                      <Sparkles className="size-4" aria-hidden /> Analyze
+                    </Button>
+                  ) : null}
+                  {project.status === "storyboard" ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setOpenProjectId(project.id)}
+                    >
+                      <ListVideo className="size-4" aria-hidden /> Storyboard
+                    </Button>
+                  ) : null}
+                  {project.status === "queued" || project.status === "analyzing" ? (
+                    <span className="text-xs text-muted-foreground">
+                      {project.status === "queued" ? "Waiting for a worker slot…" : "Analyzing…"}
+                    </span>
+                  ) : null}
+                </div>
               </li>
             ))}
           </ul>
+        </section>
+      ) : null}
+
+      {openProjectId && detail.data ? (
+        <section className="mt-6 rounded-xl border border-border bg-card px-4 py-4" aria-labelledby="editor-storyboard">
+          <h2 id="editor-storyboard" className="text-base font-semibold">
+            {detail.data.title} — {detail.data.status}
+          </h2>
+          {detail.data.status === "queued" || detail.data.status === "analyzing" ? (
+            <p className="mt-2 text-sm text-muted-foreground">
+              Transcribing with Whisper, then GPT-6.3 Astra builds the storyboard. This page
+              updates automatically.
+            </p>
+          ) : null}
+          {detail.data.status === "failed" ? (
+            <p className="mt-2 text-sm text-destructive">
+              {detail.data.errorMessage ?? "Analysis failed."}
+            </p>
+          ) : null}
+          {boardDraft ? (
+            <div className="mt-3 grid gap-3">
+              {boardDraft.summary ? (
+                <p className="text-sm text-muted-foreground">{boardDraft.summary}</p>
+              ) : null}
+              {boardDraft.scenes.map((scene, i) => (
+                <div key={i} className="rounded-lg border border-border px-3 py-3">
+                  <p className="text-xs font-medium text-muted-foreground">
+                    Scene {i + 1} · {formatDuration(scene.start)}–{formatDuration(scene.end)}
+                  </p>
+                  <Label className="mt-2 block text-xs">Narration</Label>
+                  <textarea
+                    className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm"
+                    rows={2}
+                    value={scene.narration}
+                    onChange={(e) =>
+                      setBoardDraft({
+                        ...boardDraft,
+                        scenes: boardDraft.scenes.map((sc, j) =>
+                          j === i ? { ...sc, narration: e.target.value } : sc,
+                        ),
+                      })
+                    }
+                  />
+                  <Label className="mt-2 block text-xs">Visual prompt</Label>
+                  <textarea
+                    className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm"
+                    rows={2}
+                    value={scene.visualPrompt}
+                    onChange={(e) =>
+                      setBoardDraft({
+                        ...boardDraft,
+                        scenes: boardDraft.scenes.map((sc, j) =>
+                          j === i ? { ...sc, visualPrompt: e.target.value } : sc,
+                        ),
+                      })
+                    }
+                  />
+                  <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                    <div>
+                      <Label className="block text-xs">On-screen text</Label>
+                      <Input
+                        value={scene.onScreenText}
+                        onChange={(e) =>
+                          setBoardDraft({
+                            ...boardDraft,
+                            scenes: boardDraft.scenes.map((sc, j) =>
+                              j === i ? { ...sc, onScreenText: e.target.value } : sc,
+                            ),
+                          })
+                        }
+                      />
+                    </div>
+                    <div>
+                      <Label className="block text-xs">Motion</Label>
+                      <Input
+                        value={scene.motion}
+                        onChange={(e) =>
+                          setBoardDraft({
+                            ...boardDraft,
+                            scenes: boardDraft.scenes.map((sc, j) =>
+                              j === i ? { ...sc, motion: e.target.value } : sc,
+                            ),
+                          })
+                        }
+                      />
+                    </div>
+                  </div>
+                </div>
+              ))}
+              <Button type="button" onClick={() => void saveBoard()} className="w-full sm:w-auto">
+                <Check className="size-4" aria-hidden /> Save storyboard
+              </Button>
+            </div>
+          ) : null}
         </section>
       ) : null}
     </>
