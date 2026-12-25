@@ -1,7 +1,7 @@
 // Audio-Driven Video Editor projects. Media uploads go browser -> R2 directly on
 // short-lived presigned PUT links issued here; the server verifies each object
 // landed (HEAD) before a project counts as uploaded. Analysis (GPT-6.3 Astra)
-// is wired separately and reports not_configured until OPENAI_API_KEY is set.
+// is wired separately and reports not_configured until EDITOR_AI_API_KEY is set.
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import {
   AUDIO_MIME_EXT,
@@ -13,7 +13,7 @@ import {
   type EditorRatioId,
   type EditorStyleId,
 } from "../editor";
-import { openAiKey, r2Env } from "./env.server";
+import { editorAiKey, r2Env } from "./env.server";
 import { presignPut, r2Head } from "./r2.server";
 
 // editor_projects is newer than the generated Database types; rows are shaped here.
@@ -186,5 +186,5 @@ export async function listEditorProjects(userId: string): Promise<EditorProjectS
 }
 
 export function editorAnalysisConfigured(): boolean {
-  return openAiKey() !== null;
+  return editorAiKey() !== null;
 }

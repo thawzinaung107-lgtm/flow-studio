@@ -14,9 +14,15 @@ export function topApiEnvKey(): string | null {
   return env("TOPAPI_API_KEY") ?? null;
 }
 
-/** OpenAI key for GPT-6.3 Astra audio analysis in the editor; null until configured. */
-export function openAiKey(): string | null {
-  return env("OPENAI_API_KEY") ?? null;
+/** Key for GPT-6.3 Astra audio analysis in the editor; null until configured. */
+export function editorAiKey(): string | null {
+  return env("EDITOR_AI_API_KEY") ?? env("OPENAI_API_KEY") ?? null;
+}
+
+/** OpenAI-compatible gateway for editor analysis (user-chosen provider). */
+export function editorAiBaseUrl(): string {
+  const raw = env("EDITOR_AI_BASE_URL") ?? "https://vapi.chuangxiangai.asia/v1";
+  return raw.replace(/\/+$/, "");
 }
 
 export interface FlowSandboxEnv {
