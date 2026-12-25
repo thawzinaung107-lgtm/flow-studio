@@ -6,14 +6,20 @@ FROM python:3.12-slim AS model
 # image build, so each sandbox run starts transcribing immediately.
 # Vanilla Whisper is near-unusable for Burmese; do not swap in a stock model.
 ARG WHISPER_HF_MODEL=ToeLay/whisper_large_v3_turbo_mm2
-RUN pip install --no-cache-dir "ctranslate2>=4" "transformers>=4.40" torch --index-url https://download.pytorch.org/whl/cpu \
- && ct2-transformers-converter --model "$WHISPER_HF_MODEL" --output_dir /opt/whisper-model \
+# Pin the verified combo: ctranslate2 4.9.5 + transformers 5 + av 13.1.0.
+# The fine-tune repo ships no tokenizer files; without merging the base
+# model's tokenizer in before conversion, CTranslate2 marks the model
+# English-only and Burmese transcription fails.
+RUN pip install --no-cache-dir "ctranslate2==4.9.5" "transformers>=5" \
+ && pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu \
+ && python3 -c "from huggingface_hub import snapshot_download, hf_hub_download; import shutil, os; d=snapshot_download('$WHISPER_HF_MODEL'); [shutil.copy(hf_hub_download('openai/whisper-large-v3', f), os.path.join(d, f)) for f in ['tokenizer.json','tokenizer_config.json','vocab.json','merges.txt','special_tokens_map.json','added_tokens.json','normalizer.json']]; print(d)" > /tmp/model-dir.txt \
+ && ct2-transformers-converter --model "$(tail -1 /tmp/model-dir.txt)" --output_dir /opt/whisper-model \
       --copy_files tokenizer.json preprocessor_config.json --quantization int8
 
 FROM python:3.12-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg fonts-noto-core \
  && rm -rf /var/lib/apt/lists/* \
- && pip install --no-cache-dir "faster-whisper>=1.1"
+ && pip install --no-cache-dir "faster-whisper==1.2.1" "av==13.1.0"
 COPY --from=model /opt/whisper-model /opt/whisper-model
 COPY transcribe.py /opt/editor/transcribe.py
 ENV WHISPER_MODEL_DIR=/opt/whisper-model
