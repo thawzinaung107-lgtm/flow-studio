@@ -171,6 +171,7 @@ export async function listEditorProjects(userId: string): Promise<EditorProjectS
     .from("editor_projects")
     .select("id, title, style, aspect_ratio, status, audio_seconds, created_at")
     .eq("user_id", userId)
+    .neq("status", "draft")
     .order("created_at", { ascending: false })
     .limit(20);
   if (error) throw new Error("Your projects could not be loaded");

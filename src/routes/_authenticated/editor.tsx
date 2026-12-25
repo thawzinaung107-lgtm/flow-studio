@@ -242,7 +242,11 @@ function Editor() {
       const confirmed = await confirmEditorUploadsFn({ data: { projectId: created.projectId } });
       if (!confirmed.ok) throw new Error(confirmed.code);
       toast.success("Project saved. Your voice-over is uploaded.");
+      setOpenProjectId(created.projectId);
       await queryClient.invalidateQueries({ queryKey: ["editor-projects"] });
+      document
+        .getElementById("editor-projects")
+        ?.scrollIntoView({ behavior: "smooth", block: "start" });
     } catch (error) {
       const code = error instanceof Error ? error.message : "";
       toast.error(
