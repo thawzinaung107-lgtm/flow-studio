@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { LogOut, ShieldCheck, UserRound } from "lucide-react";
+import { LogOut, NotebookPen, ShieldCheck, UserRound } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -10,7 +10,11 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 
-export default function AccountMenu({ email, isAdmin, onSignOut }: {
+export default function AccountMenu({
+  email,
+  isAdmin,
+  onSignOut,
+}: {
   email: string | undefined;
   isAdmin: boolean;
   onSignOut: () => Promise<void>;
@@ -23,8 +27,15 @@ export default function AccountMenu({ email, isAdmin, onSignOut }: {
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-56">
-        <DropdownMenuLabel className="truncate font-normal text-muted-foreground">{email}</DropdownMenuLabel>
+        <DropdownMenuLabel className="truncate font-normal text-muted-foreground">
+          {email}
+        </DropdownMenuLabel>
         <DropdownMenuSeparator />
+        <DropdownMenuItem asChild>
+          <Link to="/prompts">
+            <NotebookPen /> Prompts
+          </Link>
+        </DropdownMenuItem>
         {isAdmin ? (
           <DropdownMenuItem asChild>
             <Link to="/admin">

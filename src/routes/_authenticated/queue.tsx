@@ -3,14 +3,27 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { Clapperboard, Image as ImageIcon, ListChecks } from "lucide-react";
 import { toast } from "sonner";
-import { EmptyState, LoadingRows, PageHeader, RouteError, StatusPill, timeAgo } from "@/components/states";
+import {
+  EmptyState,
+  LoadingRows,
+  PageHeader,
+  RouteError,
+  StatusPill,
+  timeAgo,
+} from "@/components/states";
 import { Button } from "@/components/ui/button";
 import { JOB_STATUS_LABEL } from "@/lib/catalog";
 import { jobsQuery } from "@/lib/queries";
 import { cancelJobFn } from "@/lib/studio.functions";
 
 export const Route = createFileRoute("/_authenticated/queue")({
-  head: () => ({ meta: [{ title: "Queue · Scene Flow" }, { name: "description", content: "Status and history of your generation jobs." }, { name: "robots", content: "noindex" }] }),
+  head: () => ({
+    meta: [
+      { title: "Queue · Scene Flow" },
+      { name: "description", content: "Status and history of your generation jobs." },
+      { name: "robots", content: "noindex" },
+    ],
+  }),
   errorComponent: RouteError,
   component: Queue,
 });
@@ -20,15 +33,12 @@ const ACTIVE = ["queued", "dispatching", "running"];
 function Queue() {
   const queryClient = useQueryClient();
   const cancel = useServerFn(cancelJobFn);
-  const jobs = useQuery({
-    ...jobsQuery,
-    // This page only looks in on jobs while something is in progress; JobProgress moves them forward.
-    refetchInterval: (q) => (q.state.data?.some((j) => ACTIVE.includes(j.status)) ? 5000 : false),
-  });
+  const jobs = useQuery(jobsQuery);
   const cancelMutation = useMutation({
     mutationFn: (jobId: string) => cancel({ data: { jobId } }),
     onSuccess: ({ result }) => {
-      if (result === "ok") toast.success("Canceled. Your credits or free output have been returned.");
+      if (result === "ok")
+        toast.success("Canceled. Your credits or free output have been returned.");
       else toast.error("This job has already started and can't be canceled.");
       void queryClient.invalidateQueries({ queryKey: ["jobs"] });
       void queryClient.invalidateQueries({ queryKey: ["account"] });
@@ -42,39 +52,80 @@ function Queue() {
 
   return (
     <div>
-      <PageHeader title="Queue" lead={jobs.data ? `${active} in progress · ${list.length} shown` : "Your jobs and their history"} />
+      <PageHeader
+        title="Queue"
+        lead={
+          jobs.data ? `${active} in progress · ${list.length} shown` : "Your jobs and their history"
+        }
+      />
       {active > 0 ? (
-        <p role="note" className="mb-3 rounded-lg border border-border bg-card px-3 py-2 text-xs leading-relaxed text-muted-foreground">
-          TPI images and clips move forward while Scene Flow is open and you're signed in. If you close it, they pause safely and pick up
-          when you come back — nothing is sent or charged twice. FPI clips are run by the operator's background worker.
+        <p
+          role="note"
+          className="mb-3 rounded-lg border border-border bg-card px-3 py-2 text-xs leading-relaxed text-muted-foreground"
+        >
+          TPI images and clips move forward while Scene Flow is open and you're signed in. If you
+          close it, they pause safely and pick up when you come back — nothing is sent or charged
+          twice. FPI clips are run by the operator's background worker.
         </p>
       ) : null}
       {jobs.isPending ? (
         <LoadingRows label="Loading your jobs" />
       ) : jobs.isError ? (
         <div role="alert" className="rounded-xl border border-destructive/30 p-6 text-sm">
-          Your jobs couldn't be loaded. <button className="focus-ring rounded underline underline-offset-4" onClick={() => void jobs.refetch()}>Try again</button>
+          Your jobs couldn't be loaded.{" "}
+          <button
+            className="focus-ring rounded underline underline-offset-4"
+            onClick={() => void jobs.refetch()}
+          >
+            Try again
+          </button>
         </div>
       ) : list.length === 0 ? (
         <EmptyState icon={ListChecks} title="Nothing queued yet">
-          <p>Jobs you submit from the studio show up here with their status. They are kept even after you close the page.</p>
-          <Button asChild><Link to="/">Open the studio</Link></Button>
+          <p>
+            Jobs you submit from the studio show up here with their status. They are kept even after
+            you close the page.
+          </p>
+          <Button asChild>
+            <Link to="/">Open the studio</Link>
+          </Button>
         </EmptyState>
       ) : (
         <ul className="space-y-2.5">
           {list.map((job) => (
-            <li key={job.id} className="grid grid-cols-[auto_minmax(0,1fr)] gap-3 rounded-xl border border-border bg-card p-3 sm:p-4">
+            <li
+              key={job.id}
+              className="grid grid-cols-[auto_minmax(0,1fr)] gap-3 rounded-xl border border-border bg-card p-3 sm:p-4"
+            >
               <div className="grid size-9 place-items-center rounded-lg bg-secondary text-muted-foreground">
-                {job.kind === "video" ? <Clapperboard className="size-4" aria-hidden /> : <ImageIcon className="size-4" aria-hidden />}
+                {job.kind === "video" ? (
+                  <Clapperboard className="size-4" aria-hidden />
+                ) : (
+                  <ImageIcon className="size-4" aria-hidden />
+                )}
               </div>
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                  <StatusPill status={job.status} label={JOB_STATUS_LABEL[job.status] ?? job.status} />
-                  <span className="text-xs text-muted-foreground">{job.model_label}{job.aspect_ratio ? ` · ${job.aspect_ratio}` : ""}</span>
-                  <span className="font-mono text-xs tabular-nums text-muted-foreground">{job.credits === 0 ? "Free" : job.credits === 1 ? "1 credit" : job.credits + " credits"}</span>
+                  <StatusPill
+                    status={job.status}
+                    label={JOB_STATUS_LABEL[job.status] ?? job.status}
+                  />
+                  <span className="text-xs text-muted-foreground">
+                    {job.model_label}
+                    {job.aspect_ratio ? ` · ${job.aspect_ratio}` : ""}
+                  </span>
+                  <span className="font-mono text-xs tabular-nums text-muted-foreground">
+                    {job.credits === 0
+                      ? "Free"
+                      : job.credits === 1
+                        ? "1 credit"
+                        : job.credits + " credits"}
+                  </span>
                   <span className="text-xs text-muted-foreground">{timeAgo(job.created_at)}</span>
                 </div>
-                <p dir="auto" className="leading-loose mt-1.5 line-clamp-2 break-words text-sm">{job.prompt}</p>
+                <p dir="auto" className="leading-loose mt-1.5 line-clamp-2 break-words text-sm">
+                  {job.prompt}
+                </p>
                 {job.error_message && job.status !== "succeeded" ? (
                   <p className="mt-1.5 text-xs text-muted-foreground">
                     {job.status === "needs_review"
@@ -84,10 +135,19 @@ function Queue() {
                 ) : null}
                 <div className="mt-2 flex gap-2">
                   {job.status === "queued" ? (
-                    <Button size="sm" variant="outline" disabled={cancelMutation.isPending} onClick={() => cancelMutation.mutate(job.id)}>Cancel</Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={cancelMutation.isPending}
+                      onClick={() => cancelMutation.mutate(job.id)}
+                    >
+                      Cancel
+                    </Button>
                   ) : null}
                   {job.status === "succeeded" ? (
-                    <Button asChild size="sm" variant="outline"><Link to="/library">View in library</Link></Button>
+                    <Button asChild size="sm" variant="outline">
+                      <Link to="/library">View in library</Link>
+                    </Button>
                   ) : null}
                 </div>
               </div>
