@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   feedScenes,
   generateScenes,
+  regenerateScene,
   sceneSlots,
   sourceRatio,
   summarizeScenes,
@@ -173,6 +174,68 @@ describe("Editor scene queue", () => {
     expect(mocks.change).toHaveBeenCalledWith(
       retry,
       expect.objectContaining({ scene_jobs: expect.objectContaining({ slots: ["a", null] }) }),
+    );
+  });
+  it("regenerates one scene with a server quote and preserves the other slots", async () => {
+    const readyProject = {
+      ...project,
+      status: "storyboard",
+      scene_mode: "image",
+      storyboard: { ...storyboard, scenes: [scene, { ...scene, narration: "Two" }] },
+      scene_jobs: { ...project.scene_jobs, slots: ["old-a", "old-b"] },
+    };
+    mocks.load.mockResolvedValue(readyProject);
+    mocks.jobs.mockResolvedValue({
+      data: [
+        { id: "old-a", status: "succeeded", result_path: "owner/a.png" },
+        { id: "old-b", status: "succeeded", result_path: "owner/b.png" },
+      ],
+    });
+    mocks.catalog.mockResolvedValue({
+      starterEnabled: false,
+      ready: { image: true },
+      models: [{ model_key: "image.demo", kind: "image", provider: "topapi", credits: 7 }],
+    });
+    mocks.wallet.mockResolvedValue({ data: { balance: 10 } });
+    mocks.change.mockResolvedValue({ ...readyProject, status: "generating" });
+
+    await expect(regenerateScene("owner", "project", 0, "rev1", 7)).resolves.toEqual({
+      ok: true,
+      count: 1,
+      total: 7,
+    });
+    expect(mocks.change).toHaveBeenCalledWith(
+      readyProject,
+      expect.objectContaining({
+        status: "generating",
+        scene_jobs: expect.objectContaining({ slots: [null, "old-b"] }),
+      }),
+    );
+  });
+  it("clears the single-scene target when the selected scene finishes", async () => {
+    const regenerating = {
+      ...project,
+      status: "generating",
+      scene_jobs: {
+        ...project.scene_jobs,
+        slots: ["new-a", "old-b"],
+        onlyIndex: 0,
+      },
+    };
+    mocks.load.mockResolvedValue(regenerating);
+    mocks.jobs.mockResolvedValue({
+      data: [
+        { id: "new-a", status: "succeeded", result_path: "owner/a.png" },
+        { id: "old-b", status: "succeeded", result_path: "owner/b.png" },
+      ],
+    });
+    await feedScenes("owner", "project");
+    expect(mocks.change).toHaveBeenCalledWith(
+      regenerating,
+      expect.objectContaining({
+        status: "storyboard",
+        scene_jobs: expect.not.objectContaining({ onlyIndex: expect.anything() }),
+      }),
     );
   });
 });

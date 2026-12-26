@@ -32,8 +32,12 @@ import {
   r2Env,
 } from "./env.server";
 import { presignGet } from "./r2.server";
+import { r2Head } from "./r2.server";
+import { thumbnailPath } from "../thumbnails";
 import {
   feedScenes,
+  sceneRows,
+  sceneSlots,
   sceneProgress,
   sceneQuote,
   type SceneProgress,
@@ -230,6 +234,14 @@ export interface EditorProjectDetail {
   storyboard: Storyboard | null;
   sceneMode: string | null;
   scenes: SceneProgress | null;
+  sceneItems: Array<{
+    index: number;
+    jobId: string | null;
+    status: string | null;
+    kind: "image" | "video" | null;
+    previewUrl: string | null;
+    previewType: "image" | "video" | null;
+  }>;
   quote: Awaited<ReturnType<typeof sceneQuote>> | null;
   downloadUrl: string | null;
 }
@@ -242,10 +254,55 @@ export async function getEditorProject(
   if (!row) return null;
   if (row.status === "generating") void feedScenes(userId, projectId);
   const scenes = await sceneProgress(row);
+  const slots = sceneSlots(row);
+  const rows = await sceneRows(row);
+  const byId = new Map(rows.map((job) => [job.id, job]));
+  const r2 = r2Env();
+  const sceneItems = await Promise.all(
+    (row.storyboard?.scenes ?? []).map(async (_, index) => {
+      const jobId = slots[index] ?? null;
+      const job = jobId ? byId.get(jobId) : undefined;
+      const kind: "image" | "video" | null =
+        job?.kind === "video" ? "video" : job?.kind === "image" ? "image" : null;
+      const safeResult =
+        typeof job?.result_path === "string" &&
+        job.result_path.startsWith(`${userId}/`) &&
+        !job.result_path.includes("..")
+          ? job.result_path
+          : null;
+      let previewUrl: string | null = null;
+      let previewType: "image" | "video" | null = null;
+      if (r2 && job?.status === "succeeded" && safeResult) {
+        try {
+          if (kind === "video") {
+            const thumbnail = thumbnailPath(safeResult);
+            const hasThumbnail = !!(await r2Head(r2, thumbnail));
+            previewUrl = hasThumbnail
+              ? presignGet(r2, thumbnail, 600)
+              : presignGet(r2, safeResult, 600);
+            previewType = hasThumbnail ? "image" : "video";
+          } else if (kind === "image") {
+            previewUrl = presignGet(r2, safeResult, 600);
+            previewType = "image";
+          }
+        } catch {
+          previewUrl = null;
+          previewType = null;
+        }
+      }
+      return {
+        index,
+        jobId,
+        status: job?.status ?? null,
+        kind,
+        previewUrl,
+        previewType,
+      };
+    }),
+  );
   const canGenerate =
     ["storyboard", "failed", "done"].includes(row.status) && !scenes?.active && !scenes?.review;
   const resultPath = `editor/${userId}/${projectId}/final.mp4`;
-  const r2 = r2Env();
   return {
     id: row.id,
     revision: row.updated_at,
@@ -258,6 +315,7 @@ export async function getEditorProject(
     storyboard: row.storyboard,
     sceneMode: row.scene_mode,
     scenes,
+    sceneItems,
     quote:
       canGenerate && row.storyboard?.scenes.length
         ? await sceneQuote(row, scenes).catch(() => null)
