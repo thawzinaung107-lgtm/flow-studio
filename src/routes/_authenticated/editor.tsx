@@ -3,6 +3,7 @@ import {
   AudioLines,
   Check,
   Clapperboard,
+  Download,
   FileAudio,
   FolderOpen,
   ImagePlus,
@@ -33,8 +34,10 @@ import {
   analyzeEditorProjectFn,
   confirmEditorUploadsFn,
   createEditorProjectFn,
+  generateEditorScenesFn,
   getEditorProjectFn,
   listEditorProjectsFn,
+  renderEditorProjectFn,
   saveEditorStoryboardFn,
 } from "@/lib/editor.functions";
 import type { Storyboard } from "@/lib/editor-storyboard";
@@ -88,6 +91,8 @@ function Editor() {
   const [saving, setSaving] = useState(false);
   const [openProjectId, setOpenProjectId] = useState<string | null>(null);
   const [boardDraft, setBoardDraft] = useState<Storyboard | null>(null);
+  const [sceneMode, setSceneMode] = useState<"image" | "video">("image");
+  const [generating, setGenerating] = useState(false);
   const queryClient = useQueryClient();
   const projects = useQuery({
     queryKey: ["editor-projects"],
@@ -102,7 +107,7 @@ function Editor() {
     queryFn: () => getEditorProjectFn({ data: { projectId: openProjectId as string } }),
     enabled: openProjectId !== null,
     refetchInterval: (query) =>
-      query.state.data?.status === "queued" || query.state.data?.status === "analyzing"
+      ["queued", "analyzing", "generating", "rendering"].includes(query.state.data?.status ?? "")
         ? 5000
         : false,
   });
@@ -244,6 +249,42 @@ function Editor() {
       await queryClient.invalidateQueries({ queryKey: ["editor-project", openProjectId] });
     } catch {
       toast.error("The storyboard could not be saved.");
+    }
+  }
+
+  async function generate() {
+    if (!openProjectId || generating) return;
+    setGenerating(true);
+    try {
+      await saveBoard();
+      const result = await generateEditorScenesFn({
+        data: { projectId: openProjectId, mode: sceneMode },
+      });
+      if (!result.ok)
+        throw new Error(
+          result.code === "insufficient_credits" || result.needed
+            ? `Not enough credits: need ${result.needed}, balance ${result.balance}.`
+            : `Scene generation could not start (${result.code}).`,
+        );
+      toast.success(`Generating ${boardDraft?.scenes.length ?? ""} scenes · ${result.total} credits.`);
+      await queryClient.invalidateQueries({ queryKey: ["editor-project", openProjectId] });
+      await queryClient.invalidateQueries({ queryKey: ["editor-projects"] });
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Scene generation failed.");
+    } finally {
+      setGenerating(false);
+    }
+  }
+
+  async function render() {
+    if (!openProjectId) return;
+    try {
+      const result = await renderEditorProjectFn({ data: { projectId: openProjectId } });
+      if (!result.ok) throw new Error(result.code);
+      toast.success("Rendering your video…");
+      await queryClient.invalidateQueries({ queryKey: ["editor-project", openProjectId] });
+    } catch {
+      toast.error("Render could not start. Please try again.");
     }
   }
 
@@ -579,6 +620,62 @@ function Editor() {
                     </Button>
                   ) : null}
                 </div>
+                {boardDraft ? (
+                  <div className="mt-3 flex shrink-0 flex-wrap items-center gap-2 rounded-lg border border-border bg-card px-3 py-2">
+                    <select
+                      aria-label="Scene type"
+                      className="h-9 rounded-md border border-border bg-background px-2 text-sm"
+                      value={sceneMode}
+                      onChange={(e) => setSceneMode(e.target.value as "image" | "video")}
+                    >
+                      <option value="image">
+                        Image + motion
+                        {detail.data.quote?.image
+                          ? ` · ${detail.data.quote.image.credits} credits`
+                          : ""}
+                      </option>
+                      <option value="video">
+                        AI video clips
+                        {detail.data.quote?.video
+                          ? ` · ${detail.data.quote.video.credits} credits`
+                          : ""}
+                      </option>
+                    </select>
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={generating || detail.data.status === "generating" || detail.data.status === "rendering"}
+                      onClick={() => void generate()}
+                    >
+                      <Sparkles className="size-4" aria-hidden /> Generate scenes
+                    </Button>
+                    {detail.data.scenes ? (
+                      <span className="text-xs text-muted-foreground">
+                        Scenes {detail.data.scenes.done}/{detail.data.scenes.total} ready
+                        {detail.data.scenes.failed
+                          ? ` · ${detail.data.scenes.failed} failed`
+                          : ""}
+                      </span>
+                    ) : null}
+                    {detail.data.scenes?.ready && detail.data.status !== "done" ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={detail.data.status === "rendering"}
+                        onClick={() => void render()}
+                      >
+                        {detail.data.status === "rendering" ? "Rendering…" : "Render MP4"}
+                      </Button>
+                    ) : null}
+                    {detail.data.downloadUrl ? (
+                      <Button type="button" size="sm" asChild>
+                        <a href={detail.data.downloadUrl}>
+                          <Download className="size-4" aria-hidden /> Download MP4
+                        </a>
+                      </Button>
+                    ) : null}
+                  </div>
+                ) : null}
                 {detail.data.status === "queued" || detail.data.status === "analyzing" ? (
                   <p className="mt-2 text-sm text-muted-foreground">
                     Transcribing with Whisper, then GPT-6.3 Astra builds the storyboard. This

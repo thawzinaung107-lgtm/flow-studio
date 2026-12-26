@@ -24,6 +24,7 @@ import {
   r2Env,
 } from "./env.server";
 import { presignGet } from "./r2.server";
+import { sceneProgress, sceneQuote, type SceneProgress } from "./editor-generate.server";
 
 type Row = Record<string, unknown>;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -228,6 +229,10 @@ export interface EditorProjectDetail {
   errorMessage: string | null;
   transcript: { duration: number; segments: TranscriptSegment[] } | null;
   storyboard: Storyboard | null;
+  sceneMode: string | null;
+  scenes: SceneProgress | null;
+  quote: Awaited<ReturnType<typeof sceneQuote>> | null;
+  downloadUrl: string | null;
 }
 
 export async function getEditorProject(
@@ -236,7 +241,7 @@ export async function getEditorProject(
 ): Promise<EditorProjectDetail | null> {
   const { data, error } = await db
     .from("editor_projects")
-    .select("id, title, status, error_message, transcript, storyboard")
+    .select("id, title, status, error_message, transcript, storyboard, scene_mode, scene_jobs, result_path")
     .eq("id", projectId)
     .eq("user_id", userId)
     .maybeSingle();
@@ -250,6 +255,15 @@ export async function getEditorProject(
     errorMessage: typeof row.error_message === "string" ? row.error_message : null,
     transcript: (row.transcript as EditorProjectDetail["transcript"]) ?? null,
     storyboard: (row.storyboard as Storyboard | null) ?? null,
+    sceneMode: typeof row.scene_mode === "string" ? row.scene_mode : null,
+    scenes: await sceneProgress(row),
+    quote: (row.storyboard as Storyboard | null)?.scenes?.length
+      ? await sceneQuote((row.storyboard as Storyboard).scenes.length)
+      : null,
+    downloadUrl:
+      row.status === "done" && typeof row.result_path === "string" && r2Env()
+        ? presignGet(r2Env()!, row.result_path, 3600, { downloadName: "flow-editor-video.mp4" })
+        : null,
   };
 }
 
