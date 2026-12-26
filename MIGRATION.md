@@ -67,3 +67,13 @@ Resend (domain verified, DKIM/SPF DNS in cPanel zone), Supabase SMTP
 smtp.resend.com:587 user resend, sender Flow Studio <noreply@aitoolsbydavid.xyz>,
 branded templates installed. Recovery test mail returned 200.
 Register collects phone (metadata, +95 normalised, no verification).
+
+Singapore migration 2026-12-27: new Supabase project Flow SG
+(fsbxnqmgdznhyhyphmvr, ap-southeast-1). Schema from repo migrations/operations
+plus live-only constraints/functions copied from London (editor/JPI drift).
+Data, auth users/identities, storage buckets/objects copied; counts verified
+equal (7 users, 95 jobs, 192 ledger, 2578 credits). Google OAuth + Resend
+SMTP secrets re-entered by owner; templates copied. Server .env (backup
+.env.bak-london) and GitHub vars switched; deploy run 52004176493 success;
+worker tick ok; recovery mail 200. London project kept as fallback - do not
+delete until owner decides. DB password for Flow SG in private/sg-db-pass.txt.
