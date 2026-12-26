@@ -1,0 +1,89 @@
+import { supabaseAdmin } from "@/integrations/supabase/client.server";
+import type { Storyboard, TranscriptSegment } from "../editor-storyboard";
+
+// This table postdates the generated Supabase types. Keep the boundary here.
+export interface SceneRun {
+  slots: (string | null)[];
+  runId: string;
+  modelKey: string;
+  perScene: number;
+  free: number;
+}
+
+export interface Project {
+  id: string;
+  user_id: string;
+  status: string;
+  title: string;
+  style: string;
+  custom_style: string | null;
+  aspect_ratio: string;
+  brand_color: string | null;
+  audio_path: string;
+  audio_seconds: number | null;
+  audio_bytes: number;
+  logo_path: string | null;
+  reference_paths: string[];
+  storyboard: Storyboard | null;
+  transcript: { duration: number; segments: TranscriptSegment[] } | null;
+  scene_jobs: (string | null)[] | SceneRun | null;
+  scene_mode: "image" | "video" | null;
+  result_path: string | null;
+  error_message: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export const db = supabaseAdmin as unknown as { from: (table: "editor_projects") => any };
+
+export async function loadProject(userId: string, projectId: string): Promise<Project | null> {
+  const { data, error } = await db
+    .from("editor_projects")
+    .select("*")
+    .eq("id", projectId)
+    .eq("user_id", userId)
+    .maybeSingle();
+  if (error) throw new Error("The project could not be loaded");
+  return data ?? null;
+}
+
+// Each action owns one revision. A second click or stale worker cannot replace it.
+export async function changeProject(
+  project: Project,
+  patch: Partial<Project>,
+): Promise<Project | null> {
+  const updated = new Date(Math.max(Date.now(), Date.parse(project.updated_at) + 1)).toISOString();
+  const { data, error } = await db
+    .from("editor_projects")
+    .update({ ...patch, updated_at: updated })
+    .eq("id", project.id)
+    .eq("user_id", project.user_id)
+    .eq("status", project.status)
+    .eq("updated_at", project.updated_at)
+    .select("*")
+    .maybeSingle();
+  if (error) throw new Error("The project could not be updated");
+  return data ?? null;
+}
+
+export function projectFile(project: Project, name: "voice-over" | "logo") {
+  const path = name === "logo" ? project.logo_path : project.audio_path;
+  const prefix = `${project.user_id}/editor/${project.id}/${name}.`;
+  if (!path?.startsWith(prefix) || !/^[a-z0-9]+$/.test(path.slice(prefix.length)))
+    throw new Error("Invalid project file");
+  return path;
+}
+
+export function projectReferences(project: Project) {
+  const prefix = `${project.user_id}/editor/${project.id}/`;
+  if (!Array.isArray(project.reference_paths)) return [];
+  return project.reference_paths
+    .filter(
+      (path) =>
+        typeof path === "string" &&
+        path.startsWith(prefix) &&
+        /^reference-[1-8]\.(jpg|png|webp)$/.test(path.slice(prefix.length)),
+    )
+    .slice(0, 8);
+}

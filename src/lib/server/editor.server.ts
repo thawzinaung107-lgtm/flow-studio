@@ -2,7 +2,7 @@
 // short-lived presigned PUT links issued here; the server verifies each object
 // landed (HEAD) before a project counts as uploaded. Analysis (GPT-6.3 Astra)
 // is wired separately and reports not_configured until EDITOR_AI_API_KEY is set.
-import { supabaseAdmin } from "@/integrations/supabase/client.server";
+import { db, projectFile, projectReferences, type Project as Row } from "./editor-project.server";
 import {
   AUDIO_MIME_EXT,
   IMAGE_MIME_EXT,
@@ -13,13 +13,8 @@ import {
   type EditorRatioId,
   type EditorStyleId,
 } from "../editor";
-import { editorAiKey, r2Env } from "./env.server";
+import { dockerSandboxCreds, editorAiKey, r2Env } from "./env.server";
 import { presignPut, r2Head } from "./r2.server";
-
-// editor_projects is newer than the generated Database types; rows are shaped here.
-type Row = Record<string, unknown>;
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const db = supabaseAdmin as unknown as { from: (table: string) => any };
 
 const UPLOAD_LINK_SECONDS = 900;
 
@@ -31,12 +26,12 @@ export interface EditorUploadFile {
 
 export interface CreateEditorProjectInput {
   style: EditorStyleId;
-  customStyle?: string;
+  customStyle?: string | undefined;
   aspectRatio: EditorRatioId;
-  brandColor?: string;
-  audio: EditorUploadFile & { seconds?: number };
-  logo?: EditorUploadFile;
-  references?: EditorUploadFile[];
+  brandColor?: string | undefined;
+  audio: EditorUploadFile & { seconds?: number | undefined };
+  logo?: EditorUploadFile | undefined;
+  references?: EditorUploadFile[] | undefined;
 }
 
 export type CreateEditorProjectResult =
@@ -52,7 +47,7 @@ function checkFile(
   allowed: Record<string, string>,
   maxBytes: number,
 ): string | null {
-  if (!allowed[file.mime]) return "unsupported_type";
+  if (!Object.hasOwn(allowed, file.mime)) return "unsupported_type";
   if (!Number.isFinite(file.bytes) || file.bytes <= 0 || file.bytes > maxBytes) return "too_large";
   return null;
 }
@@ -129,7 +124,7 @@ export async function confirmEditorUploads(
   if (!r2) return { ok: false, code: "storage_not_configured" };
   const { data, error } = await db
     .from("editor_projects")
-    .select("audio_path, logo_path, reference_paths, status")
+    .select("id, user_id, audio_path, audio_bytes, logo_path, reference_paths, status")
     .eq("id", projectId)
     .eq("user_id", userId)
     .maybeSingle();
@@ -138,20 +133,25 @@ export async function confirmEditorUploads(
   const row = data as Row;
   if (row.status !== "draft") return { ok: true };
 
-  const paths = [
-    row.audio_path,
-    row.logo_path,
-    ...((row.reference_paths as string[] | null) ?? []),
-  ].filter((p): p is string => typeof p === "string" && p.length > 0);
+  const paths = [projectFile(row, "voice-over"), ...projectReferences(row)];
+  if (row.logo_path) paths.push(projectFile(row, "logo"));
   for (const path of paths) {
     const size = await r2Head(r2, path);
-    if (size === null || size <= 0) return { ok: false, code: "upload_incomplete" };
+    if (
+      size === null ||
+      size <= 0 ||
+      (path === row.audio_path
+        ? size !== Number(row.audio_bytes) || size > MAX_AUDIO_BYTES
+        : size > MAX_BRAND_IMAGE_BYTES)
+    )
+      return { ok: false, code: "upload_incomplete" };
   }
   const { error: updateError } = await db
     .from("editor_projects")
     .update({ status: "uploaded", updated_at: new Date().toISOString() })
     .eq("id", projectId)
-    .eq("user_id", userId);
+    .eq("user_id", userId)
+    .eq("status", "draft");
   if (updateError) throw new Error("The project could not be updated");
   return { ok: true };
 }
@@ -168,16 +168,28 @@ export interface EditorProjectSummary {
 
 export async function listEditorProjects(userId: string): Promise<EditorProjectSummary[]> {
   // A deploy restart can kill an in-flight analysis; free stale jobs for retry.
-  const staleBefore = new Date(Date.now() - 25 * 60 * 1000).toISOString();
+  const staleBefore = new Date(Date.now() - 45 * 60 * 1000).toISOString();
   await db
     .from("editor_projects")
     .update({
       status: "failed",
+      updated_at: new Date().toISOString(),
       error_message: "Analysis was interrupted. Please tap Analyze again.",
     })
     .eq("user_id", userId)
     .in("status", ["queued", "analyzing"])
     .lt("updated_at", staleBefore);
+  // Allow the full worker startup, render and upload time before offering retry.
+  await db
+    .from("editor_projects")
+    .update({
+      status: "failed",
+      updated_at: new Date().toISOString(),
+      error_message: "Render was interrupted. Render again using your existing scenes.",
+    })
+    .eq("user_id", userId)
+    .eq("status", "rendering")
+    .lt("updated_at", new Date(Date.now() - 80 * 60_000).toISOString());
   const { data, error } = await db
     .from("editor_projects")
     .select("id, title, style, aspect_ratio, status, audio_seconds, created_at")
@@ -198,5 +210,5 @@ export async function listEditorProjects(userId: string): Promise<EditorProjectS
 }
 
 export function editorAnalysisConfigured(): boolean {
-  return editorAiKey() !== null;
+  return !!(editorAiKey() && dockerSandboxCreds() && r2Env());
 }

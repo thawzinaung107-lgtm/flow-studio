@@ -8,15 +8,22 @@ describe("parseStoryboard", () => {
         title: "T",
         summary: "S",
         scenes: [
-          { start: 0, end: 4, narration: "a", visualPrompt: "v", onScreenText: "x", motion: "zoom" },
+          {
+            start: 0,
+            end: 4,
+            narration: "a",
+            visualPrompt: "v",
+            onScreenText: "x",
+            motion: "zoom",
+          },
           { start: 4, end: 99, narration: "b", visual_prompt: "w" },
         ],
       }),
       10,
     );
     expect(board?.scenes).toHaveLength(2);
-    expect(board?.scenes[1].end).toBe(10);
-    expect(board?.scenes[1].visualPrompt).toBe("w");
+    expect(board?.scenes[1]?.end).toBe(10);
+    expect(board?.scenes[1]?.visualPrompt).toBe("w");
   });
 
   it("rejects unusable output", () => {
@@ -37,4 +44,21 @@ describe("storyboardPrompt", () => {
     expect(prompt).toContain("9:16");
     expect(prompt).toContain("[0.0-5.0s] မင်္ဂလာပါ");
   });
+});
+
+it("aligns frame boundaries and covers the end of the recording", () => {
+  const board = parseStoryboard(
+    JSON.stringify({
+      scenes: [
+        { start: 0.4, end: 3, narration: "one" },
+        { start: 4.5, end: 6, narration: "two" },
+        { start: 13, end: 14, narration: "outside" },
+      ],
+    }),
+    8,
+  );
+  expect(board?.scenes.map((s) => [s.start, s.end])).toEqual([
+    [0, 4.5],
+    [4.5, 8],
+  ]);
 });

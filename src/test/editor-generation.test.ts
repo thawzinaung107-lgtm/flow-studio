@@ -1,0 +1,175 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  feedScenes,
+  generateScenes,
+  sceneSlots,
+  sourceRatio,
+  summarizeScenes,
+} from "@/lib/server/editor-generate.server";
+import type { Project } from "@/lib/server/editor-project.server";
+import { saveEditorStoryboard } from "@/lib/server/editor-analyze.server";
+const mocks = vi.hoisted(() => ({
+  load: vi.fn(),
+  change: vi.fn(),
+  submit: vi.fn(),
+  catalog: vi.fn(),
+  jobs: vi.fn(),
+  wallet: vi.fn(),
+}));
+vi.mock("@/lib/server/editor-project.server", () => ({
+  loadProject: mocks.load,
+  changeProject: mocks.change,
+  projectFile: vi.fn(),
+}));
+vi.mock("@/lib/server/jobs.server", () => ({ submitJobs: mocks.submit }));
+vi.mock("@/lib/server/public.server", () => ({ loadCatalog: mocks.catalog }));
+vi.mock("@/integrations/supabase/client.server", () => ({
+  supabaseAdmin: {
+    from: () => ({ select: () => ({ eq: () => ({ in: mocks.jobs, maybeSingle: mocks.wallet }) }) }),
+  },
+}));
+vi.mock("@docker/sandboxes", () => ({ pat: vi.fn(), Sandboxes: vi.fn() }));
+
+const scene = {
+  start: 0,
+  end: 1,
+  narration: "One",
+  visualPrompt: "Trees",
+  motion: "pan",
+  onScreenText: "",
+};
+const storyboard = { title: "", summary: "", scenes: [scene] };
+const project = {
+  id: "project",
+  user_id: "owner",
+  updated_at: "rev1",
+  status: "generating",
+  aspect_ratio: "4:5",
+  style: "educational",
+  storyboard,
+  scene_mode: "image",
+  scene_jobs: { slots: [null], modelKey: "image.demo", free: 0, perScene: 1, runId: "same-run" },
+};
+afterEach(() => {
+  vi.resetAllMocks();
+  vi.useRealTimers();
+});
+describe("Editor scene queue", () => {
+  it("uses supported source shapes for cropped outputs", () => {
+    expect(sourceRatio("image", "4:5")).toBe("1:1");
+    expect(sourceRatio("video", "1:1")).toBe("9:16");
+    expect(sourceRatio("video", "4:5")).toBe("9:16");
+    expect(sourceRatio("video", "16:9")).toBe("16:9");
+  });
+  it("reads legacy arrays and separates pending jobs from uncertain and cancelled outcomes", () => {
+    const slots = sceneSlots({ scene_jobs: ["a", "b", "c", "missing", null] } as Project);
+    expect(
+      summarizeScenes(slots, [
+        { id: "a", status: "dispatching", result_path: null },
+        { id: "b", status: "canceled", result_path: null },
+        { id: "c", status: "needs_review", result_path: null },
+      ]),
+    ).toMatchObject({ total: 5, active: 1, review: 2, failed: 1, ready: false });
+  });
+  it("refuses generation or storyboard writes from a stale tab", async () => {
+    mocks.load.mockResolvedValue({ ...project, status: "storyboard" });
+    expect(await generateScenes("owner", "project", "image", "old", 1)).toEqual({
+      ok: false,
+      code: "project_changed",
+    });
+    expect(await saveEditorStoryboard("owner", "project", storyboard, "old")).toEqual({
+      ok: false,
+    });
+    expect(
+      await saveEditorStoryboard(
+        "owner",
+        "project",
+        { ...storyboard, scenes: [{ ...scene, end: 500 }] },
+        "rev1",
+      ),
+    ).toEqual({ ok: false });
+    expect(mocks.change).not.toHaveBeenCalled();
+  });
+  it.each(["concurrency_limit", "rate_limit"])(
+    "waits for %s and reuses the same reservation key",
+    async (code) => {
+      vi.useFakeTimers();
+      mocks.load
+        .mockResolvedValueOnce(project)
+        .mockResolvedValueOnce(project)
+        .mockResolvedValue(null);
+      mocks.submit
+        .mockResolvedValueOnce({ ok: false, code, limit: 2 })
+        .mockResolvedValueOnce({ ok: true, jobIds: ["a"] });
+      mocks.change.mockResolvedValue(project);
+      const feeding = feedScenes("owner", "project");
+      await vi.advanceTimersByTimeAsync(17000);
+      await feeding;
+      expect(mocks.submit).toHaveBeenCalledTimes(2);
+      expect(mocks.submit.mock.calls[0]?.[1]).toBe(mocks.submit.mock.calls[1]?.[1]);
+      expect(mocks.submit).toHaveBeenCalledWith(
+        "owner",
+        "editor-same-run-0",
+        [expect.objectContaining({ aspectRatio: "1:1" })],
+        1,
+        1,
+      );
+      expect(mocks.change).toHaveBeenCalledWith(project, {
+        scene_jobs: expect.objectContaining({ slots: ["a"] }),
+      });
+    },
+  );
+  it("finishes generation when every scene has a real asset", async () => {
+    mocks.load.mockResolvedValue({ ...project, scene_jobs: ["a"] });
+    mocks.jobs.mockResolvedValue({
+      data: [{ id: "a", status: "succeeded", result_path: "owner/a.png" }],
+    });
+    await feedScenes("owner", "project");
+    expect(mocks.change).toHaveBeenCalledWith(expect.anything(), {
+      status: "storyboard",
+      error_message: null,
+    });
+    expect(mocks.submit).not.toHaveBeenCalled();
+  });
+  it("keeps completed scenes on retry and checks price and balance before starting", async () => {
+    const retry = {
+      ...project,
+      status: "failed",
+      scene_jobs: ["a", "b"],
+      storyboard: { ...storyboard, scenes: [scene, scene] },
+    };
+    mocks.load.mockResolvedValue(retry);
+    mocks.jobs.mockResolvedValue({
+      data: [
+        { id: "a", status: "succeeded", result_path: "owner/a.png" },
+        { id: "b", status: "failed", result_path: null },
+      ],
+    });
+    mocks.catalog.mockResolvedValue({
+      ready: { image: true },
+      models: [{ model_key: "image.demo", kind: "image", provider: "topapi", credits: 1 }],
+    });
+    mocks.wallet
+      .mockResolvedValueOnce({ data: { balance: 0 } })
+      .mockResolvedValue({ data: { balance: 1 } });
+    expect(await generateScenes("owner", "project", "image", "rev1", 1)).toMatchObject({
+      ok: false,
+      code: "insufficient_credits",
+    });
+    expect(await generateScenes("owner", "project", "image", "rev1", 2)).toMatchObject({
+      ok: false,
+      code: "quote_changed",
+    });
+    expect(mocks.change).not.toHaveBeenCalled();
+    mocks.change.mockResolvedValue(retry);
+    expect(await generateScenes("owner", "project", "image", "rev1", 1)).toEqual({
+      ok: true,
+      count: 1,
+      total: 1,
+    });
+    expect(mocks.change).toHaveBeenCalledWith(
+      retry,
+      expect.objectContaining({ scene_jobs: expect.objectContaining({ slots: ["a", null] }) }),
+    );
+  });
+});

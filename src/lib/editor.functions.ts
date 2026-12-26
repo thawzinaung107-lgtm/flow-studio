@@ -21,18 +21,20 @@ const uploadFile = z.object({
   bytes: z.number().int().positive(),
 });
 
-const createSchema = z.object({
-  style: z.enum(EDITOR_STYLE_IDS),
-  customStyle: z.string().trim().max(500).optional(),
-  aspectRatio: z.enum(EDITOR_RATIO_IDS),
-  brandColor: z
-    .string()
-    .regex(/^#[0-9a-fA-F]{6}$/)
-    .optional(),
-  audio: uploadFile.extend({ seconds: z.number().positive().max(3600).optional() }),
-  logo: uploadFile.optional(),
-  references: z.array(uploadFile).max(8).optional(),
-});
+const createSchema = z
+  .object({
+    style: z.enum(EDITOR_STYLE_IDS),
+    customStyle: z.string().trim().max(500).optional(),
+    aspectRatio: z.enum(EDITOR_RATIO_IDS),
+    brandColor: z
+      .string()
+      .regex(/^#[0-9a-fA-F]{6}$/)
+      .optional(),
+    audio: uploadFile.extend({ seconds: z.number().positive().max(3600).optional() }),
+    logo: uploadFile.optional(),
+    references: z.array(uploadFile).max(8).optional(),
+  })
+  .refine((input) => input.style !== "custom" || !!input.customStyle);
 
 export const createEditorProjectFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
@@ -82,20 +84,31 @@ const storyboardSchema = z.object({
 export const saveEditorStoryboardFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d) =>
-    z.object({ projectId: z.string().uuid(), storyboard: storyboardSchema }).parse(d),
+    z
+      .object({ projectId: z.string().uuid(), storyboard: storyboardSchema, revision: z.string() })
+      .parse(d),
   )
   .handler(async ({ data, context }) =>
-    saveEditorStoryboard(context.userId, data.projectId, data.storyboard),
+    saveEditorStoryboard(context.userId, data.projectId, data.storyboard, data.revision),
   );
 
 export const generateEditorScenesFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d) =>
-    z.object({ projectId: z.string().uuid(), mode: z.enum(["image", "video"]) }).parse(d),
+    z
+      .object({
+        projectId: z.string().uuid(),
+        mode: z.enum(["image", "video"]),
+        revision: z.string(),
+        expected: z.number().int().nonnegative(),
+      })
+      .parse(d),
   )
-  .handler(async ({ data, context }) => generateScenes(context.userId, data.projectId, data.mode));
+  .handler(async ({ data, context }) =>
+    generateScenes(context.userId, data.projectId, data.mode, data.revision, data.expected),
+  );
 
 export const renderEditorProjectFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((d) => z.object({ projectId: z.string().uuid() }).parse(d))
-  .handler(async ({ data, context }) => startRender(context.userId, data.projectId));
+  .inputValidator((d) => z.object({ projectId: z.string().uuid(), revision: z.string() }).parse(d))
+  .handler(async ({ data, context }) => startRender(context.userId, data.projectId, data.revision));

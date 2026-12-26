@@ -7,8 +7,14 @@
 // (Docker's default account quota is 10; we keep headroom); extra jobs wait
 // in the database as 'queued' and start as slots free up.
 import { pat, Sandboxes } from "@docker/sandboxes";
-import { supabaseAdmin } from "@/integrations/supabase/client.server";
-import { editorStyleLabel } from "../editor";
+import {
+  changeProject,
+  loadProject,
+  projectFile,
+  projectReferences,
+  type Project,
+} from "./editor-project.server";
+import { editorStyleLabel, MAX_AUDIO_SECONDS } from "../editor";
 import {
   parseStoryboard,
   storyboardPrompt,
@@ -24,11 +30,12 @@ import {
   r2Env,
 } from "./env.server";
 import { presignGet } from "./r2.server";
-import { feedScenes, sceneProgress, sceneQuote, type SceneProgress } from "./editor-generate.server";
-
-type Row = Record<string, unknown>;
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const db = supabaseAdmin as unknown as { from: (table: string) => any };
+import {
+  feedScenes,
+  sceneProgress,
+  sceneQuote,
+  type SceneProgress,
+} from "./editor-generate.server";
 
 export const MAX_CONCURRENT_SANDBOXES = 8;
 const AUDIO_LINK_SECONDS = 3600;
@@ -51,13 +58,6 @@ function releaseSlot(): void {
   else running = Math.max(0, running - 1);
 }
 
-async function setStatus(projectId: string, patch: Row): Promise<void> {
-  await db
-    .from("editor_projects")
-    .update({ ...patch, updated_at: new Date().toISOString() })
-    .eq("id", projectId);
-}
-
 async function transcribeInSandbox(audioUrl: string): Promise<{
   duration: number;
   segments: TranscriptSegment[];
@@ -73,18 +73,14 @@ async function transcribeInSandbox(audioUrl: string): Promise<{
     const sandbox = await fork.waitUntilRunning({ timeoutMs: 300_000 });
     const result = await sandbox.processes.run(
       {
-        args: [
-          "python3",
-          "/opt/editor/transcribe.py",
-          audioUrl,
-          "/tmp/transcript.json",
-          "my",
-        ],
+        args: ["python3", "/opt/editor/transcribe.py", audioUrl, "/tmp/transcript.json", "my"],
       },
       { timeoutMs: TRANSCRIBE_TIMEOUT_MS },
     );
     if (result.exitCode !== 0) {
-      throw new Error(`Transcription failed: ${(result.stderr || result.stdout || "").slice(0, 300)}`);
+      throw new Error(
+        `Transcription failed: ${(result.stderr || result.stdout || "").slice(0, 300)}`,
+      );
     }
     const raw = await sandbox.files.read("/tmp/transcript.json", { encoding: "utf8" });
     const parsed = JSON.parse(String(raw)) as {
@@ -95,7 +91,7 @@ async function transcribeInSandbox(audioUrl: string): Promise<{
       (s) => typeof s.text === "string" && s.text.trim().length > 0,
     );
     if (!segments.length) throw new Error("No speech was recognized in the voice-over");
-    return { duration: parsed.duration ?? segments[segments.length - 1].end, segments };
+    return { duration: parsed.duration ?? segments[segments.length - 1]!.end, segments };
   } finally {
     await fork.delete().catch(() => undefined);
   }
@@ -116,8 +112,7 @@ async function storyboardWithAstra(input: {
       Authorization: `Bearer ${key}`,
       "Content-Type": "application/json",
       // The gateway sits behind Cloudflare and blocks default library agents.
-      "User-Agent":
-        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/120 Safari/537.36",
+      "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/120 Safari/537.36",
     },
     body: JSON.stringify({
       model: editorAiModel(),
@@ -148,38 +143,31 @@ async function storyboardWithAstra(input: {
   return board;
 }
 
-async function runAnalysis(projectId: string): Promise<void> {
-  const { data, error } = await db
-    .from("editor_projects")
-    .select("audio_path, style, custom_style, aspect_ratio")
-    .eq("id", projectId)
-    .maybeSingle();
-  if (error || !data) throw new Error("The project could not be loaded");
-  const row = data as Row;
+async function runAnalysis(row: Project): Promise<void> {
   const r2 = r2Env();
   if (!r2) throw new Error("Storage is not configured");
-
-  await setStatus(projectId, { status: "analyzing", error_message: null });
-  const audioUrl = presignGet(r2, String(row.audio_path), AUDIO_LINK_SECONDS);
+  const audioUrl = presignGet(r2, projectFile(row, "voice-over"), AUDIO_LINK_SECONDS);
   const transcript = await transcribeInSandbox(audioUrl);
+  if (!(transcript.duration > 0 && transcript.duration <= MAX_AUDIO_SECONDS))
+    throw new Error("Invalid duration");
   const storyboard = await storyboardWithAstra({
-    styleLabel: editorStyleLabel(String(row.style ?? "")),
-    customStyle: typeof row.custom_style === "string" ? row.custom_style : null,
-    aspectRatio: String(row.aspect_ratio ?? "9:16"),
+    styleLabel: editorStyleLabel(row.style),
+    customStyle: row.custom_style,
+    aspectRatio: row.aspect_ratio,
     duration: transcript.duration,
     segments: transcript.segments,
   });
-  await setStatus(projectId, {
+  await changeProject(row, {
     status: "storyboard",
-    transcript: { duration: transcript.duration, segments: transcript.segments },
+    transcript,
     storyboard,
+    audio_seconds: transcript.duration,
     error_message: null,
   });
 }
 
 export type StartAnalysisResult =
-  | { ok: true; status: "queued" | "analyzing" }
-  | { ok: false; code: string };
+  { ok: true; status: "queued" | "analyzing" } | { ok: false; code: string };
 
 /** Queues analysis for one uploaded project; returns immediately. */
 export async function startEditorAnalysis(
@@ -187,34 +175,38 @@ export async function startEditorAnalysis(
   projectId: string,
 ): Promise<StartAnalysisResult> {
   if (!dockerSandboxCreds() || !editorAiKey()) return { ok: false, code: "not_configured" };
-  const { data, error } = await db
-    .from("editor_projects")
-    .select("status")
-    .eq("id", projectId)
-    .eq("user_id", userId)
-    .maybeSingle();
-  if (error) throw new Error("The project could not be loaded");
-  if (!data) return { ok: false, code: "not_found" };
-  const status = String((data as Row).status ?? "");
+  const project = await loadProject(userId, projectId);
+  if (!project) return { ok: false, code: "not_found" };
+  const status = project.status;
   if (status === "queued" || status === "analyzing") return { ok: true, status };
-  if (status !== "uploaded" && status !== "storyboard" && status !== "failed") {
+  if (project.storyboard || !["uploaded", "failed"].includes(status))
     return { ok: false, code: "not_uploaded" };
-  }
   const willWait = running >= MAX_CONCURRENT_SANDBOXES;
-  await setStatus(projectId, {
+  const claim = await changeProject(project, {
     status: willWait ? "queued" : "analyzing",
     error_message: null,
   });
+  if (!claim) return { ok: false, code: "project_changed" };
   void (async () => {
     await acquireSlot();
+    let current = claim;
     try {
-      await runAnalysis(projectId);
+      if (willWait) {
+        const started = await changeProject(current, { status: "analyzing" });
+        if (!started) return;
+        current = started;
+      }
+      await runAnalysis(current);
     } catch (err) {
-      console.error("[editor] analysis failed", projectId, err);
-      await setStatus(projectId, {
-        status: "failed",
-        error_message: err instanceof Error ? err.message.slice(0, 500) : "Analysis failed",
-      }).catch(() => undefined);
+      const reason = err instanceof Error ? err.message : "";
+      const error_message =
+        reason === "Invalid duration"
+          ? "Please use a voice-over up to 20 minutes long."
+          : reason === "No speech was recognized in the voice-over"
+            ? reason
+            : "Analysis failed. Check the voice-over and try again.";
+      console.error("[editor] analysis failed", projectId, error_message);
+      await changeProject(current, { status: "failed", error_message }).catch(() => undefined);
     } finally {
       releaseSlot();
     }
@@ -225,6 +217,9 @@ export async function startEditorAnalysis(
 export interface EditorProjectDetail {
   id: string;
   title: string;
+  revision: string;
+  hasLogo: boolean;
+  referenceUrls: string[];
   status: string;
   errorMessage: string | null;
   transcript: { duration: number; segments: TranscriptSegment[] } | null;
@@ -239,46 +234,64 @@ export async function getEditorProject(
   userId: string,
   projectId: string,
 ): Promise<EditorProjectDetail | null> {
-  const { data, error } = await db
-    .from("editor_projects")
-    .select("id, title, status, error_message, transcript, storyboard, scene_mode, scene_jobs, result_path")
-    .eq("id", projectId)
-    .eq("user_id", userId)
-    .maybeSingle();
-  if (error) throw new Error("The project could not be loaded");
-  if (!data) return null;
-  if ((data as Row).status === "generating") void feedScenes(userId, projectId);
-  const row = data as Row;
+  const row = await loadProject(userId, projectId);
+  if (!row) return null;
+  if (row.status === "generating") void feedScenes(userId, projectId);
+  const scenes = await sceneProgress(row);
+  const canGenerate =
+    ["storyboard", "failed", "done"].includes(row.status) && !scenes?.active && !scenes?.review;
+  const resultPath = `editor/${userId}/${projectId}/final.mp4`;
+  const r2 = r2Env();
   return {
-    id: String(row.id),
-    title: String(row.title ?? "Untitled video"),
-    status: String(row.status ?? "draft"),
-    errorMessage: typeof row.error_message === "string" ? row.error_message : null,
-    transcript: (row.transcript as EditorProjectDetail["transcript"]) ?? null,
-    storyboard: (row.storyboard as Storyboard | null) ?? null,
-    sceneMode: typeof row.scene_mode === "string" ? row.scene_mode : null,
-    scenes: await sceneProgress(row),
-    quote: (row.storyboard as Storyboard | null)?.scenes?.length
-      ? await sceneQuote((row.storyboard as Storyboard).scenes.length)
-      : null,
+    id: row.id,
+    revision: row.updated_at,
+    hasLogo: !!row.logo_path,
+    referenceUrls: r2 ? projectReferences(row).map((path) => presignGet(r2, path, 3600)) : [],
+    title: row.title,
+    status: row.status,
+    errorMessage: row.error_message,
+    transcript: row.transcript,
+    storyboard: row.storyboard,
+    sceneMode: row.scene_mode,
+    scenes,
+    quote:
+      canGenerate && row.storyboard?.scenes.length
+        ? await sceneQuote(row, scenes).catch(() => null)
+        : null,
     downloadUrl:
-      row.status === "done" && typeof row.result_path === "string" && r2Env()
-        ? presignGet(r2Env()!, row.result_path, 3600, { downloadName: "flow-editor-video.mp4" })
+      row.result_path === resultPath && r2
+        ? presignGet(r2, resultPath, 3600, { downloadName: "flow-editor-video.mp4" })
         : null,
   };
 }
 
-/** Saves the user's storyboard edits; scene times stay as reviewed. */
+/** Only the text fields are editable. A stale tab must not overwrite a different revision. */
 export async function saveEditorStoryboard(
   userId: string,
   projectId: string,
   storyboard: Storyboard,
-): Promise<{ ok: boolean }> {
-  const { error } = await db
-    .from("editor_projects")
-    .update({ storyboard, updated_at: new Date().toISOString() })
-    .eq("id", projectId)
-    .eq("user_id", userId);
-  if (error) throw new Error("The storyboard could not be saved");
-  return { ok: true };
+  revision: string,
+) {
+  const project = await loadProject(userId, projectId);
+  const saved = project?.storyboard;
+  if (
+    !project ||
+    !saved ||
+    revision !== project.updated_at ||
+    !["storyboard", "failed", "done"].includes(project.status) ||
+    saved.scenes.length !== storyboard.scenes.length ||
+    saved.scenes.some(
+      (scene, i) =>
+        scene.start !== storyboard.scenes[i]?.start || scene.end !== storyboard.scenes[i]?.end,
+    )
+  )
+    return { ok: false } as const;
+  const progress = await sceneProgress(project);
+  if (progress?.active || progress?.review) return { ok: false } as const;
+  const updated = await changeProject(project, {
+    storyboard,
+    status: "storyboard",
+    error_message: null,
+  });
+  return updated ? ({ ok: true, revision: updated.updated_at } as const) : ({ ok: false } as const);
 }

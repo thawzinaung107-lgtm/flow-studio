@@ -11,9 +11,16 @@ import { dockerSandboxCreds, editorWorkerSnapshot, r2Env } from "./env.server";
 import { submitJobs } from "./jobs.server";
 import { presignGet, presignPut } from "./r2.server";
 
-type Row = Record<string, unknown>;
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const db = supabaseAdmin as unknown as { from: (table: string) => any };
+import { modelReady, STARTER, walletAllowance } from "../catalog";
+import { capabilityOf } from "../studio-options";
+import { loadCatalog } from "./public.server";
+import {
+  changeProject,
+  loadProject,
+  projectFile,
+  type Project,
+  type SceneRun,
+} from "./editor-project.server";
 
 export type SceneMode = "image" | "video";
 
@@ -24,220 +31,316 @@ const RATIO_SIZE: Record<string, { width: number; height: number }> = {
   "4:5": { width: 1080, height: 1350 },
 };
 
-async function loadProject(userId: string, projectId: string): Promise<Row | null> {
-  const { data } = await db
-    .from("editor_projects")
-    .select("*")
-    .eq("id", projectId)
-    .eq("user_id", userId)
-    .maybeSingle();
-  return (data as Row | null) ?? null;
+export function sourceRatio(mode: SceneMode, target: string) {
+  if (target === "4:5") return mode === "image" ? "1:1" : "9:16";
+  if (target === "1:1" && mode === "video") return "9:16";
+  return target;
 }
 
-async function cheapestModel(kind: SceneMode): Promise<{ modelKey: string; credits: number } | null> {
-  const { data } = await supabaseAdmin
-    .from("model_prices")
-    .select("model_key, credits")
-    .eq("kind", kind)
-    .eq("active", true)
-    .order("credits", { ascending: true })
-    .limit(1);
-  const row = data?.[0];
-  return row ? { modelKey: row.model_key, credits: row.credits } : null;
+// Existing projects contain just an array. New runs retain the approved model,
+// price and retry key across restarts in the same JSON column.
+export function sceneSlots(project: Project) {
+  const jobs = project.scene_jobs;
+  return Array.isArray(jobs) ? jobs : (jobs?.slots ?? []);
 }
 
-export async function sceneQuote(sceneCount: number) {
-  const [image, video] = await Promise.all([cheapestModel("image"), cheapestModel("video")]);
+async function pricing(userId: string) {
+  const [catalog, wallet] = await Promise.all([
+    loadCatalog(),
+    supabaseAdmin.from("wallets").select("*").eq("user_id", userId).maybeSingle(),
+  ]);
+  if (wallet.error) throw new Error("Cannot load credits");
+  const free = catalog.starterEnabled ? (walletAllowance(wallet.data) ?? STARTER) : null;
+  function offer(kind: SceneMode) {
+    const model = catalog.models
+      .filter((m) => {
+        if (m.kind !== kind || !modelReady(m, catalog.ready)) return false;
+        const cap = capabilityOf(m);
+        return (
+          !cap.extend && (kind === "image" || m.provider === "topapi" || cap.durations?.includes(8))
+        );
+      })
+      .sort((a, b) => a.credits - b.credits)[0];
+    return model
+      ? { modelKey: model.model_key, perScene: model.credits, free: free?.[kind] ?? 0 }
+      : null;
+  }
+  return { image: offer("image"), video: offer("video"), balance: wallet.data?.balance ?? 0 };
+}
+
+type Offer = Awaited<ReturnType<typeof pricing>>["image"];
+function quote(offer: Offer, count: number) {
+  return offer ? { count, credits: Math.max(0, count - offer.free) * offer.perScene } : null;
+}
+
+export async function sceneQuote(project: Project, progress: SceneProgress | null) {
+  const offers = await pricing(project.user_id);
+  const count = project.storyboard!.scenes.length;
+  const reuse = progress && !progress.ready ? progress.done : 0;
   return {
-    image: image ? { credits: image.credits * sceneCount, perScene: image.credits } : null,
-    video: video ? { credits: video.credits * sceneCount, perScene: video.credits } : null,
+    image: quote(offers.image, count - (project.scene_mode === "image" ? reuse : 0)),
+    video: quote(offers.video, count - (project.scene_mode === "video" ? reuse : 0)),
   };
+}
+
+async function sceneRows(project: Project) {
+  const ids = sceneSlots(project).filter((id): id is string => !!id);
+  if (!ids.length) return [];
+  const { data, error } = await supabaseAdmin
+    .from("jobs")
+    .select("id, status, result_path, kind, model_key")
+    .eq("user_id", project.user_id)
+    .in("id", ids);
+  if (error) throw new Error("Cannot read scene status");
+  return data;
+}
+
+export function summarizeScenes(
+  slots: (string | null)[],
+  rows: { id: string; status: string; result_path: string | null }[],
+) {
+  const jobs = new Map(rows.map((j) => [j.id, j]));
+  let done = 0,
+    failed = 0,
+    review = 0,
+    active = 0;
+  for (const id of slots) {
+    if (!id) continue;
+    const job = jobs.get(id);
+    if (job?.status === "succeeded" && job.result_path) done++;
+    else if (job && ["failed", "canceled", "cancelled"].includes(job.status)) failed++;
+    else if (job && ["queued", "dispatching", "running"].includes(job.status)) active++;
+    else review++;
+  }
+  return {
+    total: slots.length,
+    done,
+    failed,
+    review,
+    active,
+    ready: slots.length > 0 && done === slots.length,
+  };
+}
+export type SceneProgress = ReturnType<typeof summarizeScenes>;
+
+export async function sceneProgress(project: Project) {
+  const slots = sceneSlots(project);
+  return slots.length ? summarizeScenes(slots, await sceneRows(project)) : null;
 }
 
 export async function generateScenes(
   userId: string,
   projectId: string,
   mode: SceneMode,
-): Promise<{ ok: true; total: number; balance: number } | { ok: false; code: string; needed?: number; balance?: number }> {
+  revision: string,
+  expected: number,
+): Promise<
+  | { ok: true; total: number; count: number }
+  | { ok: false; code: string; needed?: number; balance?: number }
+> {
   const project = await loadProject(userId, projectId);
-  if (!project) return { ok: false, code: "not_found" };
-  const storyboard = project.storyboard as Storyboard | null;
-  if (!storyboard?.scenes?.length) return { ok: false, code: "no_storyboard" };
-  if (project.status === "generating" || project.status === "rendering")
-    return { ok: false, code: "busy" };
-  const model = await cheapestModel(mode);
-  if (!model) return { ok: false, code: "unknown_model" };
-
-  const jobSlots: (string | null)[] = storyboard.scenes.map(() => null);
-  await db
-    .from("editor_projects")
-    .update({
-      status: "generating",
-      scene_mode: mode,
-      scene_jobs: jobSlots,
-      result_path: null,
-      error_message: null,
-      updated_at: new Date().toISOString(),
-    })
-    .eq("id", projectId);
+  if (!project?.storyboard?.scenes.length) return { ok: false, code: "no_storyboard" };
+  if (project.updated_at !== revision || !["storyboard", "done", "failed"].includes(project.status))
+    return { ok: false, code: "project_changed" };
+  const rows = await sceneRows(project);
+  const slots = sceneSlots(project);
+  const progress = summarizeScenes(slots, rows);
+  if (progress.active || progress.review) return { ok: false, code: "busy" };
+  const reusable = new Set(
+    rows.filter((r) => r.status === "succeeded" && r.result_path).map((r) => r.id),
+  );
+  const next = project.storyboard.scenes.map((_, i) => {
+    const id = slots[i];
+    return !progress.ready && project.scene_mode === mode && id && reusable.has(id) ? id : null;
+  });
+  const count = next.filter((id) => !id).length;
+  const offers = await pricing(userId);
+  const offer = offers[mode];
+  if (!offer) return { ok: false, code: "unknown_model" };
+  const total = quote(offer, count)!.credits;
+  if (total !== expected) return { ok: false, code: "quote_changed" };
+  if (offers.balance < total)
+    return { ok: false, code: "insufficient_credits", needed: total, balance: offers.balance };
+  const claimed = await changeProject(project, {
+    status: "generating",
+    scene_mode: mode,
+    error_message: null,
+    scene_jobs: { ...offer, slots: next, runId: crypto.randomUUID() },
+  });
+  if (!claimed) return { ok: false, code: "project_changed" };
   void feedScenes(userId, projectId);
-  return { ok: true, total: model.credits * storyboard.scenes.length, balance: -1 };
+  return { ok: true, total, count };
 }
 
 const feeding = new Set<string>();
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/**
- * Submits scene jobs a few at a time, respecting the app-wide limits
- * (max_batch_size / max_active_jobs_per_user / max_jobs_per_minute),
- * refilling as earlier scenes finish.
- */
-export async function feedScenes(userId: string, projectId: string): Promise<void> {
+// Reserve one slot at a time. create_jobs handles account limits and replays
+// the existing job if a process stopped between reservation and recording it.
+export async function feedScenes(userId: string, projectId: string) {
   if (feeding.has(projectId)) return;
   feeding.add(projectId);
   try {
     for (;;) {
       const project = await loadProject(userId, projectId);
-      if (!project || project.status !== "generating") return;
-      const storyboard = project.storyboard as Storyboard | null;
-      const slots = (project.scene_jobs as (string | null)[] | null) ?? [];
-      if (!storyboard?.scenes?.length || !slots.length) return;
-      const pending = slots.map((v, i) => (v ? -1 : i)).filter((i) => i >= 0);
-      if (!pending.length) return;
-
-      const submitted = slots.filter(Boolean) as string[];
-      let active = 0;
-      if (submitted.length) {
-        const { data } = await supabaseAdmin
-          .from("jobs")
-          .select("id, status")
-          .in("id", submitted);
-        active = (data ?? []).filter((j) =>
-          ["queued", "running"].includes(String(j.status)),
-        ).length;
-      }
-      const room = Math.max(0, 4 - active);
-      if (room === 0) {
-        await new Promise((r) => setTimeout(r, 20_000));
-        continue;
-      }
-      const mode = (project.scene_mode as SceneMode) ?? "image";
-      const model = await cheapestModel(mode);
-      if (!model) throw new Error("No active model for scene generation");
-      const styleLabel = editorStyleLabel(String(project.style));
-      const batch = pending.slice(0, Math.min(room, 10));
-      const items = batch.map((i) => ({
-        modelKey: model.modelKey,
-        prompt:
-          `${storyboard.scenes[i].visualPrompt}\nStyle: ${styleLabel}. ` +
-          (mode === "video"
-            ? "Cinematic motion matching the scene, no text, no watermark, no subtitles."
-            : "One clear cinematic frame, no text, no watermark, no subtitles."),
-        aspectRatio: String(project.aspect_ratio),
-        ...(mode === "video" ? { seconds: 8 } : {}),
-      }));
-      const result = await submitJobs(
-        userId,
-        `editor-${projectId}-${mode}-${Date.now()}`,
-        items,
-        1,
-      );
-      if (!result.ok) {
-        if (result.code === "rate_limited" || result.code === "active_limit" || result.code === "batch_size") {
-          await new Promise((r) => setTimeout(r, 30_000));
+      if (!project || project.status !== "generating" || !project.storyboard || !project.scene_mode)
+        return;
+      const mode = project.scene_mode;
+      const slots = sceneSlots(project);
+      const rows = await sceneRows(project);
+      const progress = summarizeScenes(slots, rows);
+      const index = slots.findIndex((id) => !id);
+      if (index < 0 || progress.review) {
+        if (progress.active) {
+          await wait(10000);
           continue;
         }
-        throw new Error(
-          result.code === "insufficient_credits" || result.needed
-            ? `Not enough credits: need ${result.needed}, balance ${result.balance}.`
-            : `Scene generation stopped (${result.code}).`,
+        await changeProject(
+          project,
+          progress.ready
+            ? { status: "storyboard", error_message: null }
+            : {
+                status: "failed",
+                error_message: progress.review
+                  ? "A scene needs review. Check Queue before continuing."
+                  : "Some scenes failed. Retry to generate only missing scenes in the same mode.",
+              },
         );
+        return;
       }
-      batch.forEach((sceneIndex, j) => {
-        slots[sceneIndex] = result.jobIds[j] ?? null;
-      });
-      await db
-        .from("editor_projects")
-        .update({ scene_jobs: slots, updated_at: new Date().toISOString() })
-        .eq("id", projectId);
-      await new Promise((r) => setTimeout(r, 5_000));
+      if (progress.active >= 4) {
+        await wait(10000);
+        continue;
+      }
+      const run = project.scene_jobs;
+      if (!run || Array.isArray(run)) {
+        // Migrate an interrupted legacy queue before reserving more work.
+        const offer = (await pricing(userId))[mode];
+        if (!offer || rows.some((row) => row.model_key !== offer.modelKey)) {
+          await changeProject(project, {
+            status: "failed",
+            error_message: "The original model is unavailable. Review your scenes.",
+          });
+          return;
+        }
+        if (
+          !(await changeProject(project, {
+            scene_jobs: { ...offer, slots, runId: crypto.randomUUID() },
+          }))
+        )
+          return;
+        continue;
+      }
+      const scene = project.storyboard.scenes[index];
+      if (!scene) throw new Error("Scene missing");
+      const style = project.custom_style || editorStyleLabel(project.style);
+      const prompt = [
+        scene.visualPrompt || scene.narration,
+        "Style: " + style,
+        mode === "video"
+          ? "Camera motion: " + (scene.motion || "cinematic")
+          : "One clear cinematic frame.",
+        "Center the subject for a " +
+          project.aspect_ratio +
+          " crop. No text, watermark or subtitles.",
+      ].join("\n");
+      const result = await submitJobs(
+        userId,
+        `editor-${run.runId}-${index}`,
+        [
+          {
+            modelKey: run.modelKey,
+            prompt,
+            aspectRatio: sourceRatio(mode, project.aspect_ratio),
+            ...(mode === "video" ? { seconds: 8 } : {}),
+          },
+        ],
+        1,
+        run.free > 0 ? 0 : run.perScene,
+      );
+      if (!result.ok) {
+        if (
+          ["concurrency_limit", "rate_limit", "active_limit", "rate_limited"].includes(
+            result.code,
+          ) &&
+          result.limit !== 0
+        ) {
+          await wait(15000);
+          continue;
+        }
+        await changeProject(project, {
+          status: "failed",
+          error_message:
+            result.code === "insufficient_credits"
+              ? "Insufficient credits. Top up and retry missing scenes."
+              : "Generation stopped (" + result.code + "). Review the project before retrying.",
+        });
+        return;
+      }
+      const id = result.jobIds[0];
+      if (!id) throw new Error("Missing job id");
+      const next: SceneRun = {
+        ...run,
+        slots: slots.map((old, i) => (i === index ? id : old)),
+        free: Math.max(0, run.free - 1),
+      };
+      if (!(await changeProject(project, { scene_jobs: next }))) return;
+      await wait(1000);
     }
-  } catch (err) {
-    console.error("[editor] scene feeder failed", projectId, err);
-    await db
-      .from("editor_projects")
-      .update({
-        status: "failed",
-        error_message: err instanceof Error ? err.message.slice(0, 500) : "Scene generation failed",
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", projectId)
-      .catch(() => undefined);
+  } catch {
+    // Retain the same run and idempotency key on an uncertain database response.
+    console.error("[editor] Could not advance scenes", projectId);
   } finally {
     feeding.delete(projectId);
   }
 }
 
-export interface SceneProgress {
-  total: number;
-  done: number;
-  failed: number;
-  ready: boolean;
-}
-
-export async function sceneProgress(project: Row): Promise<SceneProgress | null> {
-  const slots = project.scene_jobs as (string | null)[] | null;
-  if (!slots?.length) return null;
-  const jobIds = slots.filter(Boolean) as string[];
-  const { data } = await supabaseAdmin
-    .from("jobs")
-    .select("id, status, result_path")
-    .in("id", jobIds);
-  const rows = data ?? [];
-  const done = rows.filter((r) => r.status === "succeeded" && r.result_path).length;
-  const failed = rows.filter((r) =>
-    ["failed", "needs_review"].includes(String(r.status)),
-  ).length;
-  return { total: slots.length, done, failed, ready: done === slots.length };
-}
-
 export async function startRender(
   userId: string,
   projectId: string,
+  revision: string,
 ): Promise<{ ok: true } | { ok: false; code: string }> {
   const project = await loadProject(userId, projectId);
   if (!project) return { ok: false, code: "not_found" };
-  if (project.status === "rendering") return { ok: true };
+  if (
+    !project.storyboard ||
+    project.updated_at !== revision ||
+    !["storyboard", "failed", "generating"].includes(project.status)
+  )
+    return { ok: false, code: "project_changed" };
   const progress = await sceneProgress(project);
-  if (!progress?.ready) return { ok: false, code: "scenes_not_ready" };
+  if (!progress?.ready || progress.total !== project.storyboard.scenes.length)
+    return { ok: false, code: "scenes_not_ready" };
   const creds = dockerSandboxCreds();
   const r2 = r2Env();
   if (!creds || !r2) return { ok: false, code: "not_configured" };
 
-  await db
-    .from("editor_projects")
-    .update({ status: "rendering", error_message: null, updated_at: new Date().toISOString() })
-    .eq("id", projectId);
+  const claim = await changeProject(project, { status: "rendering", error_message: null });
+  if (!claim) return { ok: false, code: "project_changed" };
 
   void (async () => {
     let fork: Awaited<ReturnType<Sandboxes["create"]>> | null = null;
     try {
       const storyboard = project.storyboard as Storyboard;
-      const jobIds = project.scene_jobs as (string | null)[];
-      const { data: jobs } = await supabaseAdmin
-        .from("jobs")
-        .select("id, result_path, kind")
-        .in("id", jobIds);
+      const jobIds = sceneSlots(project);
+      const jobs = await sceneRows(project);
       const byId = new Map((jobs ?? []).map((j) => [j.id, j]));
-      const size = RATIO_SIZE[String(project.aspect_ratio)] ?? RATIO_SIZE["9:16"];
+      const size = RATIO_SIZE[String(project.aspect_ratio)] ?? RATIO_SIZE["9:16"]!;
+      const resultPath = `editor/${userId}/${projectId}/final.mp4`;
       const manifest = {
-        audioUrl: presignGet(r2, String(project.audio_path), 7200),
-        logoUrl: project.logo_path ? presignGet(r2, String(project.logo_path), 7200) : null,
+        uploadUrl: presignPut(r2, resultPath, 7200),
+        duration: project.transcript?.duration ?? project.audio_seconds,
+        audioUrl: presignGet(r2, projectFile(project, "voice-over"), 7200),
+        logoUrl: project.logo_path ? presignGet(r2, projectFile(project, "logo"), 7200) : null,
         width: size.width,
         height: size.height,
         brandColor: String(project.brand_color ?? "#7c3aed"),
         scenes: storyboard.scenes.map((scene, i) => {
           const job = byId.get(jobIds[i] as string);
+          if (!job?.result_path?.startsWith(userId + "/") || job.result_path.includes(".."))
+            throw new Error("Invalid scene file");
           return {
+            onScreenText: scene.onScreenText,
             start: scene.start,
             end: scene.end,
             narration: scene.narration,
@@ -246,8 +349,6 @@ export async function startRender(
           };
         }),
       };
-      const resultPath = `editor/${userId}/${projectId}/final.mp4`;
-      const uploadUrl = presignPut(r2, resultPath, 7200);
 
       const client = new Sandboxes({
         auth: pat({ username: creds.username, personalAccessToken: creds.pat }),
@@ -260,39 +361,16 @@ export async function startRender(
       await fork.files.write("/tmp/manifest.json", JSON.stringify(manifest));
       const run = await fork.processes.run(
         { args: ["python3", "/tmp/render.py", "/tmp/manifest.json", "/tmp/final.mp4"] },
-        { timeoutMs: 55 * 60 * 1000 },
+        { timeoutMs: 65 * 60 * 1000 },
       );
-      if (run.exitCode !== 0)
-        throw new Error(`Render failed: ${(run.stderr || run.stdout).slice(-400)}`);
-      const upload = await fork.processes.run(
-        {
-          args: [
-            "curl", "-sS", "-f", "-X", "PUT", "-H", "Content-Type: video/mp4",
-            "--data-binary", "@/tmp/final.mp4", uploadUrl,
-          ],
-        },
-        { timeoutMs: 10 * 60 * 1000 },
-      );
-      if (upload.exitCode !== 0) throw new Error("Rendered video upload failed");
-      await db
-        .from("editor_projects")
-        .update({
-          status: "done",
-          result_path: resultPath,
-          updated_at: new Date().toISOString(),
-        })
-        .eq("id", projectId);
-    } catch (err) {
-      console.error("[editor] render failed", projectId, err);
-      await db
-        .from("editor_projects")
-        .update({
-          status: "failed",
-          error_message: err instanceof Error ? err.message.slice(0, 500) : "Render failed",
-          updated_at: new Date().toISOString(),
-        })
-        .eq("id", projectId)
-        .catch(() => undefined);
+      if (run.exitCode !== 0) throw new Error("Render failed");
+      await changeProject(claim, { status: "done", result_path: resultPath });
+    } catch {
+      console.error("[editor] render failed", projectId);
+      await changeProject(claim, {
+        status: "failed",
+        error_message: "Render failed. Retry Render MP4 using your existing scenes.",
+      }).catch(() => undefined);
     } finally {
       await fork?.delete().catch(() => undefined);
     }
