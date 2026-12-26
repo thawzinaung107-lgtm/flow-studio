@@ -12,10 +12,12 @@ import os
 import re
 import subprocess
 import sys
+import unicodedata
 import urllib.request
 
 FONT_URL = "https://github.com/googlefonts/noto-fonts/raw/main/hinted/ttf/NotoSansMyanmar/NotoSansMyanmar-Regular.ttf"
-FONT_PATH = "/tmp/NotoSansMyanmar-Regular.ttf"
+FONT_DIR = "/tmp/editor-fonts"
+FONT_PATH = os.path.join(FONT_DIR, "NotoSansMyanmar-Regular.ttf")
 
 
 def run(cmd):
@@ -55,6 +57,106 @@ def upload(url, path):
             response.read()
 
 
+def ink_for(color):
+    """Choose black or white using relative luminance of the opaque title box."""
+    def linear(value):
+        x = value / 255
+        return x / 12.92 if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4
+    r, g, b = (linear(int(color[i:i+2], 16)) for i in (1, 3, 5))
+    return "000000" if 0.2126*r + 0.7152*g + 0.0722*b > 0.179 else "FFFFFF"
+
+
+def units(text):
+    # Conservative widths in em for Noto Sans Myanmar, including stacked marks.
+    def width(c):
+        if c.isspace():
+            return 0.3
+        if c in "ိီုူျြွှေဲ" or unicodedata.category(c).startswith("M"):
+            return 0.32 if c in "ျြေ" else 0.09
+        if c.isascii() and not c.isupper():
+            return 0.62
+        return 1.05
+    return sum(width(c) for c in text)
+
+
+def caption_lines(text, limit):
+    """Break on spaces where possible, keeping Burmese marks with their base."""
+    lines = []
+    while text:
+        width = 0
+        gap = safe = 0
+        for i, char in enumerate(text):
+            if char.isspace():
+                gap = i
+            if (i and not unicodedata.category(char).startswith(("M", "P"))
+                    and text[i-1] not in "္\u200d"
+                    and text[i+1:i+2] not in ("်", "္", "\u200d")):
+                safe = i
+            width += units(char)
+            if width > limit and safe:
+                cut = gap or safe
+                lines.append(text[:cut].rstrip())
+                text = text[cut:].lstrip()
+                break
+        else:
+            lines.append(text)
+            break
+    return lines
+
+
+def caption_pages(text, limit, start, end):
+    lines = caption_lines(text, limit)
+    pages = [r"\N".join(lines[i:i+2]) for i in range(0, len(lines), 2)]
+    # Keep short final lines on screen long enough to read.
+    weights = [max(limit, units(p)) for p in pages]
+    total = sum(weights)
+    offset = 0
+    for page, weight in zip(pages, weights):
+        left = start + (end-start) * offset / total
+        offset += weight
+        yield left, start + (end-start) * offset / total, page
+
+
+def write_captions(manifest, ass):
+    w, h = manifest["width"], manifest["height"]
+    # libass scales by line height. Myanmar glyphs fill about half that height.
+    size = min(w, h) // (10 if h > w else 12)
+    margin = w // 13
+    limit = (w - 2 * margin) * 2.05 / size
+    color = manifest.get("brandColor") or ""
+    color = color if re.fullmatch(r"#[0-9a-fA-F]{6}", color) else "#7c3aed"
+    accent = color[5:7] + color[3:5] + color[1:3]
+    ink = ink_for(color)
+    with open(ass, "w", encoding="utf-8") as f:
+        f.write(
+            "[Script Info]\nScriptType: v4.00+\nWrapStyle: 2\nScaledBorderAndShadow: yes\n"
+            f"PlayResX: {w}\nPlayResY: {h}\n\n"
+            "[V4+ Styles]\n"
+            "Format: Name, Fontname, Fontsize, PrimaryColour, OutlineColour, BackColour, "
+            "Bold, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV\n"
+            f"Style: Default,Noto Sans Myanmar,{size},&H00FFFFFF,&H00120C09,&H90000000,"
+            f"-1,1,{max(2, size//22)},1,2,{margin},{margin},{h // 7 if h > w else h // 10}\n"
+            f"Style: Title,Noto Sans Myanmar,{size},&H00{ink},&H00{accent},&H00{accent},"
+            f"-1,3,9,0,8,{margin},{margin},{max(h // 9, min(w, h)//8 + 42)}\n\n"
+            "[Events]\nFormat: Layer, Start, End, Style, Text\n"
+        )
+        for scene in manifest["scenes"]:
+            text = ass_text(scene.get("narration"))
+            title = ass_text(scene.get("onScreenText"))
+            start, end = scene["start"], scene["end"]
+            if title and title.strip(" ။၊.…!?") != text.strip(" ။၊.…!?"):
+                for a, b, page in caption_pages(title, limit, start, end):
+                    f.write(f"Dialogue: 1,{ass_time(a)},{ass_time(b)},Title,{page}\n")
+            for a, b, page in caption_pages(text, limit, start, end):
+                f.write(f"Dialogue: 0,{ass_time(a)},{ass_time(b)},Default,{page}\n")
+
+
+def caption_filter(path):
+    # The generic subtitles filter can use simple shaping even with HarfBuzz
+    # installed. Myanmar requires reordering before drawing vowels and medials.
+    return f"ass=filename={path}:shaping=complex:fontsdir={FONT_DIR}"
+
+
 def main():
     manifest = json.load(open(sys.argv[1]))
     output = sys.argv[2]
@@ -62,6 +164,7 @@ def main():
     work = "/tmp/render"
     os.makedirs(work, exist_ok=True)
 
+    os.makedirs(FONT_DIR, exist_ok=True)
     if not os.path.exists(FONT_PATH) and not os.path.exists("/usr/share/fonts/truetype/noto/NotoSansMyanmar-Regular.ttf"):
         try:
             download(FONT_URL, FONT_PATH)
@@ -100,7 +203,7 @@ def main():
             vf = (
                 f"scale={w * 2}:{h * 2}:force_original_aspect_ratio=increase,"
                 f"crop={w * 2}:{h * 2},"
-                f"zoompan=z='min(zoom+0.0012,1.25)':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d={frames}:s={w}x{h}:fps=30,setsar=1"
+                f"zoompan=z='1+0.04*(1-cos(PI*on/{max(1, frames - 1)}))':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d={frames}:s={w}x{h}:fps=30,setsar=1"
             )
             run(["ffmpeg", "-y", "-loop", "1", "-i", asset, "-frames:v", str(frames),
                  "-vf", vf, "-an", "-c:v", "libx264", "-preset", "veryfast",
@@ -117,42 +220,15 @@ def main():
 
     # ASS subtitles from narration, timed per scene.
     ass = f"{work}/subs.ass"
-    font_size = max(28, h // 28)
-    color = manifest.get("brandColor", "")
-    color = color if re.fullmatch(r"#[0-9a-fA-F]{6}", color) else "#7c3aed"
-    accent = color[5:7] + color[3:5] + color[1:3]
-    with open(ass, "w", encoding="utf-8") as f:
-        f.write(
-            "[Script Info]\nScriptType: v4.00+\n"
-            f"PlayResX: {w}\nPlayResY: {h}\n\n"
-            "[V4+ Styles]\n"
-            "Format: Name, Fontname, Fontsize, PrimaryColour, OutlineColour, BackColour, "
-            "Bold, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV\n"
-            f"Style: Default,Noto Sans Myanmar,{font_size},&H00FFFFFF,&H00000000,&H64000000,"
-            f"0,1,2,0,2,{w // 12},{w // 12},{h // 14}\n\n"
-            f"Style: Title,Noto Sans Myanmar,{font_size},&H00FFFFFF,&H00{accent},&H64000000,"
-            f"1,3,5,0,8,{w // 12},{w // 12},{h // 7}\n\n"
-            "[Events]\n"
-            "Format: Layer, Start, End, Style, Text\n"
-        )
-        for scene in manifest["scenes"]:
-            text = ass_text(scene.get("narration"))
-            title = ass_text(scene.get("onScreenText"))
-            if title and title != text:
-                f.write(f"Dialogue: 1,{ass_time(scene['start'])},{ass_time(scene['end'])},Title,{title}\n")
-            if text:
-                f.write(
-                    f"Dialogue: 0,{ass_time(scene['start'])},{ass_time(scene['end'])},"
-                    f"Default,{text}\n"
-                )
+    write_captions(manifest, ass)
 
     inputs = ["-i", joined, "-i", audio]
-    filters = [f"[0:v]subtitles={ass}:fontsdir=/tmp,tpad=stop_mode=clone:stop_duration=1[v0]"]
+    filters = [f"[0:v]{caption_filter(ass)},tpad=stop_mode=clone:stop_duration=1[v0]"]
     last = "[v0]"
     if logo:
         inputs += ["-i", logo]
-        logo_w = max(64, w // 8)
-        filters.append(f"[2:v]scale={logo_w}:-1[logo]")
+        logo_w = max(64, min(w, h) // 10)
+        filters.append(f"[2:v]scale={logo_w}:{logo_w}:force_original_aspect_ratio=decrease[logo]")
         filters.append(f"{last}[logo]overlay=W-w-24:24[vout]")
         last = "[vout]"
     run(["ffmpeg", "-y", *inputs,

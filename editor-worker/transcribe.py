@@ -9,6 +9,7 @@ faster-whisper with the Burmese fine-tuned model baked into the image, and
 writes {"language", "duration", "segments": [{"start","end","text"}]} JSON.
 """
 import json
+from bisect import bisect_right
 import os
 import subprocess
 import sys
@@ -36,6 +37,17 @@ def probe_duration(path: str) -> float:
     return float(json.loads(out.stdout)["format"]["duration"])
 
 
+def piece_boundaries(duration: float, pauses: list[float]) -> list[float]:
+    """Prefer a pause before the limit. Bound continuous speech and keep the tail."""
+    bounds = [0.0]
+    while duration - bounds[-1] > MAX_PIECE_SECONDS:
+        limit = min(bounds[-1] + MAX_PIECE_SECONDS, duration - 0.5)
+        i = bisect_right(pauses, limit) - 1
+        cut = pauses[i] if i >= 0 and pauses[i] >= bounds[-1] + 1 else limit
+        bounds.append(cut)
+    return [*bounds, duration]
+
+
 def split_on_pauses(path: str, workdir: str) -> list[tuple[float, str]]:
     """Cut at silences into pieces of at most MAX_PIECE_SECONDS using ffmpeg."""
     duration = probe_duration(path)
@@ -46,25 +58,19 @@ def split_on_pauses(path: str, workdir: str) -> list[tuple[float, str]]:
         ["ffmpeg", "-i", path, "-af", "silencedetect=noise=-35dB:d=0.4", "-f", "null", "-"],
         capture_output=True, text=True,
     )
-    cuts = [0.0]
+    cuts = []
     for line in proc.stderr.splitlines():
         if "silence_end:" in line:
             try:
-                cuts.append(float(line.split("silence_end:")[1].split("|")[0].strip()))
+                # Keep both sides away from the first phoneme after the pause.
+                end, length = line.split("silence_end:")[1].split("|")
+                cuts.append(float(end) - float(length.split("silence_duration:")[1]) / 2)
             except (ValueError, IndexError):
                 pass
-    cuts.append(duration)
-    bounds = [0.0]
-    for cut in cuts[1:]:
-        if cut - bounds[-1] >= MAX_PIECE_SECONDS:
-            bounds.append(cut)
-    if bounds[-1] < duration:
-        bounds.append(duration)
+    bounds = piece_boundaries(duration, cuts)
     pieces = []
     for i in range(len(bounds) - 1):
         start, end = bounds[i], bounds[i + 1]
-        if end - start < 0.2:
-            continue
         piece = os.path.join(workdir, f"piece-{i:03d}.wav")
         subprocess.run(
             ["ffmpeg", "-y", "-v", "error", "-ss", str(start), "-to", str(end),
