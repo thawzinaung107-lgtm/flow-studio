@@ -8,7 +8,7 @@ alter table public.model_prices
   add constraint model_prices_provider_check check (
     provider in ('topapi','flow2api') or
     (provider='jcsdo' and kind='image' and model_key='image.jpi.nano-banana-2'
-      and provider_model is not distinct from 'google/nano-banana-2'
+      and provider_model is not distinct from 'model-5c508b68-dfb0-463c-bc6f-5753459b7141'
       and provider_quality is not distinct from '1k' and credits=1)),
   add constraint model_prices_image_provider check (
     kind='video' or provider in ('topapi','jcsdo') or
@@ -21,7 +21,7 @@ alter table public.jobs
   add constraint jobs_provider_known check (
     provider in ('topapi','flow2api') or
     (provider='jcsdo' and kind='image' and model_key='image.jpi.nano-banana-2'
-      and provider_model is not distinct from 'google/nano-banana-2'
+      and provider_model is not distinct from 'model-5c508b68-dfb0-463c-bc6f-5753459b7141'
       and provider_quality is not distinct from '1k' and provider_inputs='{}'::jsonb
       and aspect_ratio is not null and aspect_ratio in ('16:9','9:16','1:1')
       and batch_key ~ '^editor-jpi-[0-9a-f-]{36}$')),
@@ -33,7 +33,7 @@ alter table public.jobs
 insert into public.model_prices
   (model_key,kind,label,blurb,provider,provider_model,provider_quality,credits,sort,active)
 values ('image.jpi.nano-banana-2','image','Editor image recovery · JPI',
-        'Only for refunded Editor overloads','jcsdo','google/nano-banana-2','1k',1,200,false)
+        'Only for refunded Editor overloads','jcsdo','model-5c508b68-dfb0-463c-bc6f-5753459b7141','1k',1,200,false)
 on conflict (model_key) do nothing;
 
 -- Lock the project before reserving. No new job can escape without its slot,

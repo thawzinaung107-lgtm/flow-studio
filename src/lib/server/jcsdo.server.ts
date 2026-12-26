@@ -3,7 +3,7 @@
 import { asRecord, requestJson, type FetchLike, type DispatchOutcome } from "./http.server";
 
 const origin = "https://api.jencastudio.com";
-export const JPI_MODEL = "google/nano-banana-2";
+export const JPI_MODEL = "model-5c508b68-dfb0-463c-bc6f-5753459b7141";
 export const JPI_QUALITY = "1k";
 export const JPI_HOST = "api.jencastudio.com";
 const protocol = "2025-06-18";
@@ -29,7 +29,9 @@ function withinBudget(raw: unknown, ratio: string, limit: number) {
   const models = body?.["models"],
     pricing = body?.["pricing"];
   if (!Array.isArray(models) || !Array.isArray(pricing)) return false;
-  const model = models.map(asRecord).find((m) => m?.["id"] === JPI_MODEL);
+  const matches = models.map(asRecord).filter((m) => m?.["id"] === JPI_MODEL);
+  if (matches.length !== 1) return false;
+  const model = matches[0];
   const caps = asRecord(model?.["caps"]);
   const supports = (name: string, value: string) => {
     const options = caps?.[name];
@@ -37,6 +39,7 @@ function withinBudget(raw: unknown, ratio: string, limit: number) {
   };
   if (
     model?.["type"] !== "image" ||
+    model["name"] !== "Google Nano Banana 2" ||
     (model["is_active"] !== 1 && model["is_active"] !== true) ||
     (model["is_maintenance"] !== 0 && model["is_maintenance"] !== false) ||
     !supports("modes", "t2i") ||
@@ -50,14 +53,21 @@ function withinBudget(raw: unknown, ratio: string, limit: number) {
       (p) =>
         p?.["model"] === JPI_MODEL &&
         p["service_type"] === "image" &&
-        p["input_mode"] === "t2i" &&
         p["resolution"] === JPI_QUALITY,
     );
-  const cost = rows[0]?.["sell_price"];
+  // This catalog uses a default price for the model's sole supported mode.
+  // Never apply a default rate from a multi-mode model to an image request.
+  const row = rows[0];
+  const modes = caps?.["modes"];
+  const cost = row?.["sell_price"];
   return (
     rows.length === 1 &&
-    rows[0]?.["price_unit"] === "per_call" &&
+    row?.["duration"] === null &&
+    (row["input_mode"] === "t2i" ||
+      (row["input_mode"] === null && Array.isArray(modes) && modes.length === 1)) &&
+    row["price_unit"] === "per_generation" &&
     typeof cost === "number" &&
+    Number.isSafeInteger(cost) &&
     cost > 0 &&
     cost <= limit
   );

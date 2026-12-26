@@ -16,28 +16,75 @@ it("requires an explicit enable flag, a server key and a positive price limit", 
   expect(jcsdoConfig()).toBeNull();
 });
 
+// Public /v1/models sample. Keep its ID independent of the adapter constant.
 const catalog = {
   models: [
     {
-      id: JPI_MODEL,
+      id: "model-5c508b68-dfb0-463c-bc6f-5753459b7141",
+      name: "Google Nano Banana 2",
       type: "image",
       is_active: 1,
       is_maintenance: 0,
-      caps: { modes: ["t2i"], resolutions: ["1k"], aspectRatios: ["9:16"] },
+      caps: {
+        modes: ["t2i"],
+        durations: [],
+        resolutions: ["1k", "2k", "4k"],
+        aspectRatios: [
+          "1:1",
+          "2:3",
+          "3:2",
+          "1:4",
+          "4:1",
+          "3:4",
+          "4:3",
+          "4:5",
+          "5:4",
+          "1:8",
+          "8:1",
+          "9:16",
+          "16:9",
+          "21:9",
+        ],
+        maxRefs: 0,
+        livePricing: true,
+        selectable: { duration: false, resolution: true, aspectRatio: true },
+      },
     },
   ],
   pricing: [
     {
-      model: JPI_MODEL,
+      id: 9772,
       service_type: "image",
-      input_mode: "t2i",
+      model: "model-5c508b68-dfb0-463c-bc6f-5753459b7141",
+      input_mode: null,
+      duration: null,
       resolution: "1k",
-      price_unit: "per_call",
-      sell_price: 95,
+      price_unit: "per_generation",
+      sell_price: 1696,
+    },
+    {
+      id: 9773,
+      service_type: "image",
+      model: "model-5c508b68-dfb0-463c-bc6f-5753459b7141",
+      input_mode: null,
+      duration: null,
+      resolution: "2k",
+      price_unit: "per_generation",
+      sell_price: 2544,
+    },
+    {
+      id: 9774,
+      service_type: "image",
+      model: "model-5c508b68-dfb0-463c-bc6f-5753459b7141",
+      input_mode: null,
+      duration: null,
+      resolution: "4k",
+      price_unit: "per_generation",
+      sell_price: 3816,
     },
   ],
 };
-function fixture(response: () => Response, maxCredits = 95) {
+function fixture(response: () => Response, maxCredits = 1696) {
   const send = vi
     .fn(async (_url: string, _init?: RequestInit) => response())
     .mockResolvedValueOnce(Response.json(catalog))
@@ -92,14 +139,41 @@ it.each(["json", "sse"])(
     });
   },
 );
-it.each([
-  [94, "9:16"],
-  [100, "1:1"],
-] as const)("stops before MCP for a high price or unsupported ratio", async (limit, ratio) => {
-  const { send, client } = fixture(() => Response.json({}), limit);
-  expect((await client.generate("hill", ratio)).kind).toBe("rejected");
+it("stops before MCP when the live price is one credit over budget", async () => {
+  const { send, client } = fixture(() => Response.json({}), 1695);
+  expect((await client.generate("hill", "9:16")).kind).toBe("rejected");
   expect(send).toHaveBeenCalledTimes(1);
 });
+it("rejects a ratio outside the Editor before any request", async () => {
+  const { send, client } = fixture(() => Response.json({}));
+  expect((await client.generate("hill", "4:3")).kind).toBe("rejected");
+  expect(send).not.toHaveBeenCalled();
+});
+
+const model = catalog.models[0]!;
+const price = catalog.pricing[0]!;
+it.each([
+  { pricing: [] },
+  { pricing: [price, price] },
+  { pricing: [{ ...price, input_mode: "i2i" }] },
+  { pricing: [{ ...price, price_unit: "per_second" }] },
+  { pricing: [{ ...price, sell_price: 0 }] },
+  { pricing: [{ ...price, resolution: "2k" }] },
+  { models: [{ ...model, caps: { ...model.caps, modes: ["i2i", "t2i"] } }] },
+  { models: [{ ...model, caps: { ...model.caps, aspectRatios: ["16:9"] } }] },
+  { models: [{ ...model, is_maintenance: 1 }] },
+  { models: [{ ...model, id: "google/nano-banana-2" }] },
+  { models: [model, model] },
+])("blocks ambiguous or unsupported catalog entry %#", async (changes) => {
+  const send = vi.fn(async () => Response.json({ ...catalog, ...changes }));
+  const client = createJcsdo({ key: "test", maxCredits: 1696 }, send);
+  expect(await client.generate("hill", "9:16")).toMatchObject({
+    kind: "rejected",
+    code: "jpi_price_or_model_unavailable",
+  });
+  expect(send).toHaveBeenCalledTimes(1);
+});
+
 it.each([
   () => {
     throw new Error("connection dropped");

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { JPI_MODEL } from "@/lib/server/jcsdo.server";
 import type { FlowClient, FlowResult } from "@/lib/server/flow2api.server";
 import type { DispatchOutcome } from "@/lib/server/http.server";
 import type { PollOutcome, TopApi, VideoPollOutcome, VideoRequest } from "@/lib/server/topapi.server";
@@ -714,24 +715,52 @@ describe("Scoped FPI media", () => {
 });
 
 describe("JPI image recovery", () => {
-  const job = { id: "spare", provider: "jcsdo", provider_model: "google/nano-banana-2", provider_quality: "1k" };
+  const job = { id: "spare", provider: "jcsdo", provider_model: JPI_MODEL, provider_quality: "1k" };
   it("uses the background worker once without TopAPI, video or sandbox calls", async () => {
     const w = makeWorld([job]);
     let calls = 0;
-    const deps: WorkerDeps = { ...w.deps(), jcsdo: { async generate() {
-      calls++;
-      return { kind: "accepted", value: "https://api.jencastudio.com/media/images/one.png" };
-    } } };
+    const deps: WorkerDeps = {
+      ...w.deps(),
+      jcsdo: {
+        async generate() {
+          calls++;
+          return { kind: "accepted", value: "https://api.jencastudio.com/media/images/one.png" };
+        },
+      },
+    };
     expect((await runOwnerTick(deps, "u1")).claimed).toBe(0);
     await Promise.all([runTick(deps), runTick(deps)]);
     expect(calls).toBe(1);
     expect(w.ledger).toEqual([{ job: "spare", kind: "settle" }]);
     expect(w.calls).toMatchObject({ generate: 0, flow: 0, acquire: 0, video: [] });
   });
+  it("does not substitute the current model for a mismatched job snapshot", async () => {
+    const w = makeWorld([{ ...job, provider_model: "google/nano-banana-2" }]);
+    let calls = 0;
+    await runTick({
+      ...w.deps(),
+      jcsdo: {
+        async generate() {
+          calls++;
+          throw new Error();
+        },
+      },
+    });
+    expect(calls).toBe(0);
+    expect(w.ledger).toEqual([{ job: "spare", kind: "refund" }]);
+  });
   it("never calls the recovery provider for video or disabled image generation", async () => {
     for (const w of [makeWorld([{ ...job, kind: "video" }]), makeWorld([job], { image: false })]) {
       let calls = 0;
-      await runTick({ ...w.deps(), jcsdo: { async generate() { calls++; throw new Error(); } } });
+      await runTick({
+        ...w.deps(),
+        jcsdo: {
+          async generate() {
+            calls++;
+            throw new Error();
+          },
+        },
+      });
       expect(calls).toBe(0);
     }
   });
@@ -740,11 +769,17 @@ describe("JPI image recovery", () => {
       const w = makeWorld([job]);
       w.set.media({ ok: false, code: "storage", message: "lost", transient: true });
       let calls = 0;
-      const deps: WorkerDeps = { ...w.deps(), jcsdo: { async generate() {
-        calls++;
-        return lost ? { kind: "accepted", value: "https://api.jencastudio.com/media/images/x" }
-          : { kind: "uncertain", reason: "timeout" };
-      } } };
+      const deps: WorkerDeps = {
+        ...w.deps(),
+        jcsdo: {
+          async generate() {
+            calls++;
+            return lost
+              ? { kind: "accepted", value: "https://api.jencastudio.com/media/images/x" }
+              : { kind: "uncertain", reason: "timeout" };
+          },
+        },
+      };
       await runTick(deps);
       w.advance(3600);
       await runTick(deps);
@@ -755,9 +790,14 @@ describe("JPI image recovery", () => {
   });
   it("refunds a definite rejection once", async () => {
     const w = makeWorld([job]);
-    await runTick({ ...w.deps(), jcsdo: { async generate() {
-      return { kind: "rejected", code: "jpi_rejected_402", message: "Rejected" };
-    } } });
+    await runTick({
+      ...w.deps(),
+      jcsdo: {
+        async generate() {
+          return { kind: "rejected", code: "jpi_rejected_402", message: "Rejected" };
+        },
+      },
+    });
     expect(w.ledger).toEqual([{ job: "spare", kind: "refund" }]);
   });
 });
