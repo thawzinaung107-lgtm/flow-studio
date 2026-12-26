@@ -29,7 +29,11 @@ function str(value: unknown, max = 2000): string {
 }
 
 /** Parses the model's storyboard JSON; returns null when it is unusable. */
-export function parseStoryboard(raw: string, durationSeconds: number): Storyboard | null {
+export function parseStoryboard(
+  raw: string,
+  durationSeconds: number,
+  segments?: TranscriptSegment[],
+): Storyboard | null {
   const match = raw.match(/\{[\s\S]*\}/);
   if (!match) return null;
   let data: unknown;
@@ -44,14 +48,37 @@ export function parseStoryboard(raw: string, durationSeconds: number): Storyboar
   const scenes: StoryboardScene[] = [];
   if (rawScenes.length > 60 || !Number.isFinite(durationSeconds) || durationSeconds <= 0)
     return null;
+  // Only fresh analyses have transcript references. Never snap saved manual edits.
+  const anchored = segments?.length && rawScenes.some((s) => s?.startSegment != null);
+  let previous = -1;
   for (const item of rawScenes) {
     if (!item || typeof item !== "object") continue;
     const scene = item as Record<string, unknown>;
-    const start = Math.max(0, num(scene["start"], scenes.at(-1)?.end ?? 0));
+    let start = Math.max(0, num(scene["start"], scenes.at(-1)?.end ?? 0));
+    if (anchored && segments) {
+      const index = num(scene["startSegment"], -1);
+      const segment = segments[index];
+      if (
+        !Number.isInteger(index) ||
+        !segment ||
+        index <= previous ||
+        (previous === -1 && index !== 0) ||
+        !Number.isFinite(segment.start) ||
+        segment.start < 0 ||
+        segment.start >= durationSeconds ||
+        segment.start <= (scenes.at(-1)?.start ?? -1)
+      )
+        return null;
+      start = segment.start;
+      previous = index;
+    }
     const end = Math.min(durationSeconds, Math.max(start + 0.5, num(scene["end"], start + 3)));
     const narration = str(scene["narration"]);
     const visualPrompt = str(scene["visualPrompt"] ?? scene["visual_prompt"]);
-    if (start >= durationSeconds || (!narration && !visualPrompt)) continue;
+    if (start >= durationSeconds || (!narration && !visualPrompt)) {
+      if (anchored) return null;
+      continue;
+    }
     scenes.push({
       start: Math.round(start * 100) / 100,
       end: Math.round(end * 100) / 100,
@@ -85,7 +112,7 @@ export function storyboardPrompt(input: {
   segments: TranscriptSegment[];
 }): string {
   const transcript = input.segments
-    .map((s) => `[${s.start.toFixed(1)}-${s.end.toFixed(1)}s] ${s.text}`)
+    .map((s, i) => `#${i} [${s.start.toFixed(2)}-${s.end.toFixed(2)}s] ${s.text}`)
     .join("\n");
   return [
     "You are the storyboard director for an audio-driven video editor.",
@@ -95,8 +122,11 @@ export function storyboardPrompt(input: {
     "correct obvious recognition mistakes from context, keep the original language,",
     "and never invent claims the narration does not make.",
     "Use at most 60 scenes to cover the ENTIRE recording. Aim for 3-8 seconds per scene, using longer scenes when needed to fit the limit.",
+    "Group consecutive whole transcript segments. startSegment is the first segment index for each scene. Start at 0, then use strictly increasing indices. Never split or skip segments.",
+    "Match each visual to the words in its group. Keep years and names in narration or short onScreenText only. Describe a full scene without written text, calendar pages, numeric displays or empty title panels.",
+    "Keep the complete spoken wording in narration. No summaries, repeated headings, or ellipses in place of omitted words.",
     "Reply with ONLY a JSON object, no markdown, in this shape:",
-    '{"title":"...","summary":"...","scenes":[{"start":0,"end":4.5,"narration":"exact narration for this scene, corrected","visualPrompt":"detailed image/video generation prompt for this scene","onScreenText":"short caption or empty","motion":"camera/motion-graphics direction"}]}',
+    '{"title":"...","summary":"...","scenes":[{"startSegment":0,"start":0,"end":4.5,"narration":"exact narration for this scene, corrected","visualPrompt":"detailed image/video generation prompt for this scene","onScreenText":"short title or empty","motion":"camera/motion-graphics direction"}]}',
     "Scene times must cover the whole voice-over in order without gaps.",
     "",
     "Transcript:",

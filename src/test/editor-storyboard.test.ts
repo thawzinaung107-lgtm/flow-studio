@@ -42,7 +42,7 @@ describe("storyboardPrompt", () => {
     });
     expect(prompt).toContain("Professional Motion");
     expect(prompt).toContain("9:16");
-    expect(prompt).toContain("[0.0-5.0s] မင်္ဂလာပါ");
+    expect(prompt).toContain("#0 [0.00-5.00s] မင်္ဂလာပါ");
   });
 });
 
@@ -61,4 +61,36 @@ it("aligns frame boundaries and covers the end of the recording", () => {
     [0, 4.5],
     [4.5, 8],
   ]);
+});
+
+describe("transcript alignment", () => {
+  const segments = [
+    { start: 0.3, end: 2.3, text: "one" },
+    { start: 2.5, end: 5, text: "two" },
+    { start: 5.76, end: 9, text: "three" },
+  ];
+  const raw = (ids: (number | undefined)[]) =>
+    JSON.stringify({
+      scenes: ids.map((startSegment, i) => ({
+        startSegment,
+        start: i * 4,
+        narration: "corrected " + i,
+      })),
+    });
+
+  it("uses actual speech cues even when the model estimates are off", () => {
+    const input = raw([0, 2]);
+    const scenes = parseStoryboard(input, 10, segments)?.scenes;
+    expect(scenes?.map((s) => [s.start, s.end])).toEqual([
+      [0, 5.76],
+      [5.76, 10],
+    ]);
+    expect(scenes?.[1]?.narration).toBe("corrected 1");
+    expect(parseStoryboard(input, 10)?.scenes[1]?.start).toBe(4);
+  });
+
+  it("rejects missing, duplicate, reversed and out-of-range references", () => {
+    for (const ids of [[1], [0, undefined], [0, 0], [0, 2, 1], [0, 3], [0, 1.5]])
+      expect(parseStoryboard(raw(ids), 10, segments)).toBeNull();
+  });
 });

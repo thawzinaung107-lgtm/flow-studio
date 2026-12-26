@@ -6,6 +6,8 @@
 // machine or files. At most MAX_CONCURRENT_SANDBOXES jobs run at once
 // (Docker's default account quota is 10; we keep headroom); extra jobs wait
 // in the database as 'queued' and start as slots free up.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { pat, Sandboxes } from "@docker/sandboxes";
 import {
   changeProject,
@@ -71,9 +73,11 @@ async function transcribeInSandbox(audioUrl: string): Promise<{
   const fork = await snapshot.restore({ displayName: "flow-editor-job" });
   try {
     const sandbox = await fork.waitUntilRunning({ timeoutMs: 300_000 });
+    const worker = readFileSync(join(process.cwd(), "editor-worker", "transcribe.py"), "utf8");
+    await sandbox.files.write("/tmp/transcribe.py", worker);
     const result = await sandbox.processes.run(
       {
-        args: ["python3", "/opt/editor/transcribe.py", audioUrl, "/tmp/transcript.json", "my"],
+        args: ["python3", "/tmp/transcribe.py", audioUrl, "/tmp/transcript.json", "my"],
       },
       { timeoutMs: TRANSCRIBE_TIMEOUT_MS },
     );
@@ -138,7 +142,7 @@ async function storyboardWithAstra(input: {
     choices?: Array<{ message?: { content?: string } }>;
   };
   const content = data.choices?.[0]?.message?.content ?? "";
-  const board = parseStoryboard(content, input.duration);
+  const board = parseStoryboard(content, input.duration, input.segments);
   if (!board) throw new Error("Storyboard AI returned an unusable storyboard");
   return board;
 }

@@ -290,7 +290,8 @@ export async function feedScenes(userId: string, projectId: string) {
           : "One clear cinematic frame.",
         "Center the subject for a " +
           project.aspect_ratio +
-          " crop. No text, watermark or subtitles.",
+          " crop. Show the subject in its setting. No lettering, numerals, dates, labels, " +
+          "watermarks, subtitles, title cards or empty text panels. Titles are added later.",
       ].join("\n");
       const result = await submitJobs(
         userId,
