@@ -71,7 +71,15 @@ async function pricing(userId: string) {
 
 type Offer = Awaited<ReturnType<typeof pricing>>["image"];
 function quote(offer: Offer, count: number) {
-  return offer ? { count, credits: Math.max(0, count - offer.free) * offer.perScene } : null;
+  return offer
+    ? {
+        count,
+        credits: Math.max(0, count - offer.free) * offer.perScene,
+        perScene: offer.perScene,
+        free: Math.min(count, offer.free),
+        singleCredits: Math.max(0, 1 - offer.free) * offer.perScene,
+      }
+    : null;
 }
 
 export async function sceneQuote(project: Project, progress: SceneProgress | null) {
@@ -84,7 +92,18 @@ export async function sceneQuote(project: Project, progress: SceneProgress | nul
   };
 }
 
-async function sceneRows(project: Project) {
+export interface SceneJobRow {
+  id: string;
+  status: string;
+  result_path: string | null;
+  kind: string;
+  model_key: string;
+  provider: string;
+  error_code: string | null;
+  credits: number;
+}
+
+export async function sceneRows(project: Project): Promise<SceneJobRow[]> {
   const ids = sceneSlots(project).filter((id): id is string => !!id);
   if (!ids.length) return [];
   const { data, error } = await supabaseAdmin
@@ -93,7 +112,7 @@ async function sceneRows(project: Project) {
     .eq("user_id", project.user_id)
     .in("id", ids);
   if (error) throw new Error("Cannot read scene status");
-  return data;
+  return (data ?? []) as SceneJobRow[];
 }
 
 export function summarizeScenes(
@@ -173,6 +192,65 @@ export async function generateScenes(
   return { ok: true, total, count };
 }
 
+/**
+ * Clears one scene slot while retaining every other slot. The subsequent feed
+ * uses the same server-side reservation path as a full generation run.
+ */
+export async function regenerateScene(
+  userId: string,
+  projectId: string,
+  sceneIndex: number,
+  revision: string,
+  expected: number,
+): Promise<
+  | { ok: true; total: number; count: number }
+  | { ok: false; code: string; needed?: number; balance?: number }
+> {
+  const project = await loadProject(userId, projectId);
+  if (!project?.storyboard?.scenes.length) return { ok: false, code: "no_storyboard" };
+  if (
+    !Number.isInteger(sceneIndex) ||
+    sceneIndex < 0 ||
+    sceneIndex >= project.storyboard.scenes.length
+  )
+    return { ok: false, code: "bad_scene" };
+  if (project.updated_at !== revision || !["storyboard", "done", "failed"].includes(project.status))
+    return { ok: false, code: "project_changed" };
+
+  const rows = await sceneRows(project);
+  const slots = sceneSlots(project);
+  const progress = summarizeScenes(slots, rows);
+  if (progress.active || progress.review) return { ok: false, code: "busy" };
+
+  const mode = project.scene_mode;
+  if (mode !== "image" && mode !== "video") return { ok: false, code: "unknown_model" };
+  const offers = await pricing(userId);
+  const offer = offers[mode];
+  if (!offer) return { ok: false, code: "unknown_model" };
+
+  const total = quote(offer, 1)!.credits;
+  if (total !== expected) return { ok: false, code: "quote_changed" };
+  if (offers.balance < total)
+    return { ok: false, code: "insufficient_credits", needed: total, balance: offers.balance };
+
+  const next = project.storyboard.scenes.map((_, index) => slots[index] ?? null);
+  next[sceneIndex] = null;
+  const claimed = await changeProject(project, {
+    status: "generating",
+    scene_mode: mode,
+    error_message: null,
+    scene_jobs: {
+      ...offer,
+      slots: next,
+      runId: crypto.randomUUID(),
+      onlyIndex: sceneIndex,
+    } as SceneRun & { onlyIndex: number },
+  });
+  if (!claimed) return { ok: false, code: "project_changed" };
+  void feedScenes(userId, projectId);
+  return { ok: true, total, count: 1 };
+}
+
 // The RPC rechecks owner, run, error, refund and price under a row lock.
 // Only a committed replacement changes the slot. No provider call occurs here.
 async function recoverOverloads(project: Project, rows: Awaited<ReturnType<typeof sceneRows>>) {
@@ -230,8 +308,13 @@ export async function feedScenes(userId: string, projectId: string) {
       const slots = sceneSlots(project);
       const rows = await sceneRows(project);
       const progress = summarizeScenes(slots, rows);
-      const index = slots.findIndex((id) => !id);
-      if (progress.failed && !progress.review && progress.active < 4) {
+      const run = project.scene_jobs;
+      const onlyIndex = !Array.isArray(run)
+        ? (run as (SceneRun & { onlyIndex?: number }) | null)?.onlyIndex
+        : undefined;
+      const index =
+        onlyIndex === undefined ? slots.findIndex((id) => !id) : slots[onlyIndex] ? -1 : onlyIndex;
+      if (onlyIndex === undefined && progress.failed && !progress.review && progress.active < 4) {
         const recovery = await recoverOverloads(project, rows);
         if (recovery !== "skip") {
           await wait(recovery === "wait" ? 15000 : 1000);
@@ -243,24 +326,32 @@ export async function feedScenes(userId: string, projectId: string) {
           await wait(10000);
           continue;
         }
-        await changeProject(
-          project,
-          progress.ready
-            ? { status: "storyboard", error_message: null }
+        const nextRun =
+          run && !Array.isArray(run)
+            ? (() => {
+                const { onlyIndex: _onlyIndex, ...rest } = run as SceneRun & {
+                  onlyIndex?: number;
+                };
+                return rest;
+              })()
+            : run;
+        await changeProject(project, {
+          ...(progress.ready
+            ? { status: "storyboard" as const, error_message: null }
             : {
-                status: "failed",
+                status: "failed" as const,
                 error_message: progress.review
                   ? "A scene needs review. Check Queue before continuing."
                   : "Some scenes failed. Retry to generate only missing scenes in the same mode.",
-              },
-        );
+              }),
+          ...(run && !Array.isArray(run) && "onlyIndex" in run ? { scene_jobs: nextRun } : {}),
+        });
         return;
       }
       if (progress.active >= 4) {
         await wait(10000);
         continue;
       }
-      const run = project.scene_jobs;
       if (!run || Array.isArray(run)) {
         // Migrate an interrupted legacy queue before reserving more work.
         const offer = (await pricing(userId))[mode];

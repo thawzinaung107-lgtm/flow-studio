@@ -13,7 +13,7 @@ import {
   saveEditorStoryboard,
   startEditorAnalysis,
 } from "./server/editor-analyze.server";
-import { generateScenes, startRender } from "./server/editor-generate.server";
+import { generateScenes, regenerateScene, startRender } from "./server/editor-generate.server";
 
 const uploadFile = z.object({
   name: z.string().min(1).max(200),
@@ -106,6 +106,22 @@ export const generateEditorScenesFn = createServerFn({ method: "POST" })
   )
   .handler(async ({ data, context }) =>
     generateScenes(context.userId, data.projectId, data.mode, data.revision, data.expected),
+  );
+
+export const regenerateEditorSceneFn = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((d) =>
+    z
+      .object({
+        projectId: z.string().uuid(),
+        sceneIndex: z.number().int().min(0).max(59),
+        revision: z.string(),
+        expected: z.number().int().nonnegative(),
+      })
+      .parse(d),
+  )
+  .handler(async ({ data, context }) =>
+    regenerateScene(context.userId, data.projectId, data.sceneIndex, data.revision, data.expected),
   );
 
 export const renderEditorProjectFn = createServerFn({ method: "POST" })

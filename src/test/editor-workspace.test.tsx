@@ -9,6 +9,7 @@ const api = vi.hoisted(() => ({
   getEditorProjectFn: vi.fn(),
   saveEditorStoryboardFn: vi.fn(),
   generateEditorScenesFn: vi.fn(),
+  regenerateEditorSceneFn: vi.fn(),
   renderEditorProjectFn: vi.fn(),
   analyzeEditorProjectFn: vi.fn(),
   confirmEditorUploadsFn: vi.fn(),
@@ -40,7 +41,17 @@ async function mount() {
     ...projects[Number(projectId)],
     revision: "rev1",
     storyboard: projectId === "4" ? null : board,
-    quote: { image: { credits: 1, count: 1 }, video: null },
+    quote: { image: { credits: 1, count: 1, singleCredits: 1 }, video: null },
+    sceneItems: [
+      {
+        index: 0,
+        jobId: "job-0",
+        status: "succeeded",
+        kind: "image",
+        previewUrl: "https://example.org/scene.png",
+        previewType: "image",
+      },
+    ],
     downloadUrl: projectId === "3" ? "https://example.org/video" : null,
   }));
   const Page = Route.options.component as ComponentType;
@@ -104,4 +115,58 @@ it("shows progress without allowing edits or new reservations during generation"
   fireEvent.click(screen.getAllByText("View progress")[0]!);
   expect(await screen.findByDisplayValue("Hello")).toBeDisabled();
   expect(screen.getByText("Generate scenes")).toBeDisabled();
+});
+
+it("uses Radix Select controls and shows a scene preview with its regeneration quote", async () => {
+  await mount();
+  fireEvent.click(screen.getAllByText("Storyboard").at(-1)!);
+  expect(await screen.findByRole("combobox", { name: "Scene type" })).toBeInTheDocument();
+  expect(screen.getByAltText("Scene 1 preview")).toHaveAttribute(
+    "src",
+    "https://example.org/scene.png",
+  );
+  expect(screen.getByRole("button", { name: "Regenerate scene · 1 credits" })).toBeEnabled();
+  expect(screen.getByLabelText("Editor progress")).toBeInTheDocument();
+});
+
+it("keeps a video fallback preview inside a video element", async () => {
+  api.getEditorProjectFn.mockImplementation(async () => ({
+    ...projects[0],
+    revision: "rev1",
+    storyboard: board,
+    quote: { image: { credits: 1, count: 1, singleCredits: 1 }, video: null },
+    sceneItems: [
+      {
+        index: 0,
+        jobId: "job-0",
+        status: "succeeded",
+        kind: "video",
+        previewUrl: "https://example.org/scene.mp4",
+        previewType: "video",
+      },
+    ],
+  }));
+  api.listEditorProjectsFn.mockResolvedValue({ projects, analysisConfigured: true });
+  const Page = Route.options.component as ComponentType;
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+  render(
+    <QueryClientProvider client={client}>
+      <Page />
+    </QueryClientProvider>,
+  );
+  fireEvent.click(screen.getByText("Projects"));
+  fireEvent.click(await screen.findByText("Open project"));
+  expect(await screen.findByLabelText("Scene 1 preview")).toHaveProperty("tagName", "VIDEO");
+});
+
+it("requires an AlertDialog confirmation before switching away from dirty storyboard edits", async () => {
+  await mount();
+  fireEvent.click(screen.getAllByText("Storyboard").at(-1)!);
+  fireEvent.change(await screen.findByDisplayValue("Hello"), { target: { value: "Edited" } });
+  fireEvent.click(screen.getByText("Projects"));
+  fireEvent.click(screen.getByText("Open project"));
+  expect(await screen.findByRole("alertdialog")).toBeInTheDocument();
+  expect(screen.getByText("Discard unsaved edits?")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(screen.queryByRole("alertdialog")).toBeNull();
 });
