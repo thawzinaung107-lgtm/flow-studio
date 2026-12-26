@@ -24,7 +24,7 @@ import {
   r2Env,
 } from "./env.server";
 import { presignGet } from "./r2.server";
-import { sceneProgress, sceneQuote, type SceneProgress } from "./editor-generate.server";
+import { feedScenes, sceneProgress, sceneQuote, type SceneProgress } from "./editor-generate.server";
 
 type Row = Record<string, unknown>;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -247,6 +247,7 @@ export async function getEditorProject(
     .maybeSingle();
   if (error) throw new Error("The project could not be loaded");
   if (!data) return null;
+  if ((data as Row).status === "generating") void feedScenes(userId, projectId);
   const row = data as Row;
   return {
     id: String(row.id),

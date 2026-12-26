@@ -68,34 +68,113 @@ export async function generateScenes(
   const model = await cheapestModel(mode);
   if (!model) return { ok: false, code: "unknown_model" };
 
-  const styleLabel = editorStyleLabel(String(project.style));
-  const items = storyboard.scenes.map((scene) => ({
-    modelKey: model.modelKey,
-    prompt:
-      `${scene.visualPrompt}\nStyle: ${styleLabel}. ` +
-      (mode === "video"
-        ? "Cinematic motion matching the scene, no text, no watermark, no subtitles."
-        : "One clear cinematic frame, no text, no watermark, no subtitles."),
-    aspectRatio: String(project.aspect_ratio),
-    ...(mode === "video" ? { seconds: 8 } : {}),
-  }));
-  const batchKey = `editor-${projectId}-${mode}-${Date.now()}`;
-  const result = await submitJobs(userId, batchKey, items, 1);
-  if (!result.ok)
-    return { ok: false, code: result.code, needed: result.needed, balance: result.balance };
-
+  const jobSlots: (string | null)[] = storyboard.scenes.map(() => null);
   await db
     .from("editor_projects")
     .update({
       status: "generating",
       scene_mode: mode,
-      scene_jobs: result.jobIds,
+      scene_jobs: jobSlots,
       result_path: null,
       error_message: null,
       updated_at: new Date().toISOString(),
     })
     .eq("id", projectId);
-  return { ok: true, total: result.total, balance: result.balance };
+  void feedScenes(userId, projectId);
+  return { ok: true, total: model.credits * storyboard.scenes.length, balance: -1 };
+}
+
+const feeding = new Set<string>();
+
+/**
+ * Submits scene jobs a few at a time, respecting the app-wide limits
+ * (max_batch_size / max_active_jobs_per_user / max_jobs_per_minute),
+ * refilling as earlier scenes finish.
+ */
+export async function feedScenes(userId: string, projectId: string): Promise<void> {
+  if (feeding.has(projectId)) return;
+  feeding.add(projectId);
+  try {
+    for (;;) {
+      const project = await loadProject(userId, projectId);
+      if (!project || project.status !== "generating") return;
+      const storyboard = project.storyboard as Storyboard | null;
+      const slots = (project.scene_jobs as (string | null)[] | null) ?? [];
+      if (!storyboard?.scenes?.length || !slots.length) return;
+      const pending = slots.map((v, i) => (v ? -1 : i)).filter((i) => i >= 0);
+      if (!pending.length) return;
+
+      const submitted = slots.filter(Boolean) as string[];
+      let active = 0;
+      if (submitted.length) {
+        const { data } = await supabaseAdmin
+          .from("jobs")
+          .select("id, status")
+          .in("id", submitted);
+        active = (data ?? []).filter((j) =>
+          ["queued", "running"].includes(String(j.status)),
+        ).length;
+      }
+      const room = Math.max(0, 4 - active);
+      if (room === 0) {
+        await new Promise((r) => setTimeout(r, 20_000));
+        continue;
+      }
+      const mode = (project.scene_mode as SceneMode) ?? "image";
+      const model = await cheapestModel(mode);
+      if (!model) throw new Error("No active model for scene generation");
+      const styleLabel = editorStyleLabel(String(project.style));
+      const batch = pending.slice(0, Math.min(room, 10));
+      const items = batch.map((i) => ({
+        modelKey: model.modelKey,
+        prompt:
+          `${storyboard.scenes[i].visualPrompt}\nStyle: ${styleLabel}. ` +
+          (mode === "video"
+            ? "Cinematic motion matching the scene, no text, no watermark, no subtitles."
+            : "One clear cinematic frame, no text, no watermark, no subtitles."),
+        aspectRatio: String(project.aspect_ratio),
+        ...(mode === "video" ? { seconds: 8 } : {}),
+      }));
+      const result = await submitJobs(
+        userId,
+        `editor-${projectId}-${mode}-${Date.now()}`,
+        items,
+        1,
+      );
+      if (!result.ok) {
+        if (result.code === "rate_limited" || result.code === "active_limit" || result.code === "batch_size") {
+          await new Promise((r) => setTimeout(r, 30_000));
+          continue;
+        }
+        throw new Error(
+          result.code === "insufficient_credits" || result.needed
+            ? `Not enough credits: need ${result.needed}, balance ${result.balance}.`
+            : `Scene generation stopped (${result.code}).`,
+        );
+      }
+      batch.forEach((sceneIndex, j) => {
+        slots[sceneIndex] = result.jobIds[j] ?? null;
+      });
+      await db
+        .from("editor_projects")
+        .update({ scene_jobs: slots, updated_at: new Date().toISOString() })
+        .eq("id", projectId);
+      await new Promise((r) => setTimeout(r, 5_000));
+    }
+  } catch (err) {
+    console.error("[editor] scene feeder failed", projectId, err);
+    await db
+      .from("editor_projects")
+      .update({
+        status: "failed",
+        error_message: err instanceof Error ? err.message.slice(0, 500) : "Scene generation failed",
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", projectId)
+      .catch(() => undefined);
+  } finally {
+    feeding.delete(projectId);
+  }
 }
 
 export interface SceneProgress {
@@ -106,18 +185,19 @@ export interface SceneProgress {
 }
 
 export async function sceneProgress(project: Row): Promise<SceneProgress | null> {
-  const jobIds = project.scene_jobs as string[] | null;
-  if (!jobIds?.length) return null;
+  const slots = project.scene_jobs as (string | null)[] | null;
+  if (!slots?.length) return null;
+  const jobIds = slots.filter(Boolean) as string[];
   const { data } = await supabaseAdmin
     .from("jobs")
     .select("id, status, result_path")
     .in("id", jobIds);
   const rows = data ?? [];
-  const done = rows.filter((r) => r.status === "done" && r.result_path).length;
+  const done = rows.filter((r) => r.status === "succeeded" && r.result_path).length;
   const failed = rows.filter((r) =>
-    ["failed", "cancelled", "needs_review"].includes(String(r.status)),
+    ["failed", "needs_review"].includes(String(r.status)),
   ).length;
-  return { total: jobIds.length, done, failed, ready: done === jobIds.length };
+  return { total: slots.length, done, failed, ready: done === slots.length };
 }
 
 export async function startRender(
@@ -142,7 +222,7 @@ export async function startRender(
     let fork: Awaited<ReturnType<Sandboxes["create"]>> | null = null;
     try {
       const storyboard = project.storyboard as Storyboard;
-      const jobIds = project.scene_jobs as string[];
+      const jobIds = project.scene_jobs as (string | null)[];
       const { data: jobs } = await supabaseAdmin
         .from("jobs")
         .select("id, result_path, kind")
@@ -156,7 +236,7 @@ export async function startRender(
         height: size.height,
         brandColor: String(project.brand_color ?? "#7c3aed"),
         scenes: storyboard.scenes.map((scene, i) => {
-          const job = byId.get(jobIds[i]);
+          const job = byId.get(jobIds[i] as string);
           return {
             start: scene.start,
             end: scene.end,
