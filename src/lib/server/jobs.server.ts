@@ -36,6 +36,8 @@ export async function submitJobs(userId: string, batchKey: string, items: Submit
   const keys = [...new Set(items.map((i) => i.modelKey))];
   const { data: models, error } = await supabaseAdmin.from("model_prices").select("model_key, kind, provider").in("model_key", keys).eq("active", true);
   if (error) throw new Error("Could not read the model list");
+  // Recovery jobs are only reserved by the owner-checked Editor transaction.
+  if (models.some(m => m.provider === "jcsdo")) return { ok: false, code: "unknown_model" };
   if (models.length !== keys.length) return { ok: false, code: "unknown_model" };
 
   // Fail closed before reserving anything when the provider behind a job isn't connected.

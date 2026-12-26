@@ -29,6 +29,7 @@ export function customerText(text: string) {
 // Only the display name changes. Model keys and billing routes stay untouched.
 export function customerModelLabel(label: string, provider?: Provider) {
   const cleaned = customerText(label);
+  if (cleaned.endsWith(" · JPI")) return cleaned;
   const prefix = /^(TPI|FPI)\s*·\s*/.exec(cleaned);
   const code = provider
     ? PROVIDER_CODE[provider]

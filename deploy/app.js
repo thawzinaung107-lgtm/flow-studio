@@ -15,6 +15,9 @@ process.env.PORT = process.env.PORT || "34570";
 process.env.HOST = process.env.HOST || "127.0.0.1";
 // Run the queue in this long-lived Node process unless an external scheduler is selected.
 process.env.FLOW_STUDIO_WORKER ??= "internal";
+// cPanel rollout. Explicit .env overrides (including the kill switch) win.
+process.env.EDITOR_JENCA_FAILOVER ??= "true";
+process.env.JENCA_IMAGE_MAX_CREDITS ??= "1696";
 process.chdir(__dirname);
 // Nitro drains HTTP requests for five seconds. Do not let a pending background
 // connection hold the old cPanel process open indefinitely after that drain.
@@ -23,5 +26,9 @@ function finishShutdown() {
 }
 process.once("SIGTERM", finishShutdown);
 process.once("SIGINT", finishShutdown);
-import("./.output/server/index.mjs")
-  .catch((err) => { console.error("Failed to start:", err); process.exit(1); });
+if (process.argv[2] === "--check-editor-images") {
+  require("./.output/tools/check-editor-images.cjs");
+} else {
+  import("./.output/server/index.mjs")
+    .catch((err) => { console.error("Failed to start:", err); process.exit(1); });
+}

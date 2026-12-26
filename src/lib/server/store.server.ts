@@ -2,6 +2,7 @@
 // server handlers after they have verified who is calling.
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { flowMediaHosts, flowSandboxEnv, flowTimeoutMs, topApiMediaHosts } from "./env.server";
+import { createJcsdo, jcsdoConfig, JPI_HOST } from "./jcsdo.server";
 import { createFlowClient } from "./flow2api.server";
 import { inlineInputs, dispatchLinks, purgeAbandonedInputs } from "./inputs.server";
 import { decodeBase64, downloadMedia, extensionFor, validateBytes, type MediaBytes, type MediaKind } from "./media.server";
@@ -210,7 +211,7 @@ const media: MediaSink = {
   async saveFromUrl(job, url, extraHosts) {
     const kind = job.kind as MediaKind;
     // The allowlist follows the provider that made the job, never the kind alone.
-    const allowedHosts = [...(job.provider === "topapi" ? topApiMediaHosts() : flowMediaHosts()), ...extraHosts];
+    const allowedHosts = job.provider === "jcsdo" ? [JPI_HOST] : [...(job.provider === "topapi" ? topApiMediaHosts() : flowMediaHosts()), ...extraHosts];
     return upload(job, await downloadMedia(url, { allowedHosts, kind }));
   },
   async saveInline(job, base64) {
@@ -247,7 +248,9 @@ export async function runWorkerOnce(): Promise<TickReport & { heartbeats: number
   const heartbeats = await heartbeatSandboxes(60);
   // Dashboard keys are on hold for Vault; keep the original environment credential path.
   const key = await currentTopApiKey();
+  const recovery = jcsdoConfig();
   const deps: WorkerDeps = {
+    jcsdo: recovery ? createJcsdo(recovery) : null,
     store,
     inputs,
     topapi: key ? createTopApi({ apiKey: key }) : null,

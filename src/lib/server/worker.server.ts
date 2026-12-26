@@ -2,6 +2,7 @@
 // internal tick endpoint (scheduler) or an admin action. All state lives in the database, so a
 // crashed tick loses nothing and a job is sent to a provider at most once.
 import type { FlowClient, FlowPicture, FlowOptions } from "./flow2api.server";
+import { JPI_MODEL, JPI_QUALITY, type JcsdoImageClient } from "./jcsdo.server";
 import type { TopApi } from "./topapi.server";
 import { checkImageSupport, checkVideoSupport } from "./topapi.server";
 import { imagePlan } from "../video-inputs";
@@ -90,6 +91,7 @@ export interface WorkerDeps {
   inputs: InputSigner;
   /** null when TOPAPI_API_KEY is not set: TopAPI image and video jobs then wait, nothing is called. */
   topapi: TopApi | null;
+  jcsdo?: JcsdoImageClient | null;
   /** null when the sandbox's server env is missing. */
   flowFor(envKey: string): { client: FlowClient; host: string } | null;
   media: MediaSink;
@@ -170,7 +172,7 @@ async function processJob(
   }
 
   const switchOn =
-    (route === "topapi_image" || route === "flow_image")
+    (route === "topapi_image" || route === "flow_image" || route === "jcsdo_image")
       ? settings.image_generation_enabled
       : route === "flow_video"
         ? settings.video_generation_enabled
@@ -180,18 +182,47 @@ async function processJob(
     await deps.store.reschedule(job.id, later(deps.now(), 120), { note: "Waiting: generation is switched off" });
     return "held_disabled";
   }
+  if (route === "jcsdo_image") return dispatchJcsdo(deps, job);
   if (route === "topapi_image") return dispatchImage(deps, job, getCatalog);
   if (route === "topapi_video") return dispatchTopapiVideo(deps, job, getCatalog);
   return dispatchVideo(deps, job);
 }
 
-type Route = "flow_image" | "topapi_image" | "topapi_video" | "flow_video";
+type Route = "jcsdo_image" | "flow_image" | "topapi_image" | "topapi_video" | "flow_video";
 export function routeOf(job: Pick<JobRow, "kind" | "provider">): Route | null {
+  if (job.provider === "jcsdo" && job.kind === "image") return "jcsdo_image";
   if (job.provider === "topapi" && job.kind === "image") return "topapi_image";
   if (job.provider === "topapi" && job.kind === "video") return "topapi_video";
   if (job.provider === "flow2api" && job.kind === "image") return "flow_image";
   if (job.provider === "flow2api" && job.kind === "video") return "flow_video";
   return null;
+}
+
+async function dispatchJcsdo(deps: WorkerDeps, job: JobRow): Promise<string> {
+  const { store, jcsdo } = deps;
+  if (!jcsdo || job.provider_model !== JPI_MODEL || job.provider_quality !== JPI_QUALITY || !job.aspect_ratio) {
+    await store.finalize(job.id, "failed", { code: "jpi_disabled", message: "Image recovery is unavailable." });
+    return "failed_refunded";
+  }
+  if (!(await store.markDispatching(job.id, deps.workerId, null))) return "skipped";
+  try {
+    const response = await jcsdo.generate(job.prompt, job.aspect_ratio);
+    if (response.kind === "rejected") {
+      await store.finalize(job.id, "failed", { code: response.code, message: response.message });
+      return "failed_refunded";
+    }
+    if (response.kind === "accepted") {
+      const media = await deps.media.saveFromUrl(job, response.value, []);
+      if (media.ok) {
+        await store.finalize(job.id, "succeeded", { path: media.path, mime: media.mime, bytes: media.bytes });
+        return "succeeded";
+      }
+    }
+  } catch {
+    // A lost response or failed media save may still have spent provider credits.
+  }
+  await store.holdForReview(job.id, "jpi_unconfirmed", "Check the provider result before any retry.", true);
+  return "needs_review";
 }
 
 /** Seconds to wait before the next status check: the provider's hint when given, within sane bounds. */
