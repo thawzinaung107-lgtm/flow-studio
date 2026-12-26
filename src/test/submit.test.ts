@@ -9,6 +9,7 @@ const state = vi.hoisted(() => ({
   inputLookups: 0,
 }));
 const MODELS = [
+  { model_key: "image.jpi.nano-banana-2", kind: "image", provider: "jcsdo" },
   { model_key: "image.grok.medium", kind: "image", provider: "topapi" },
   { model_key: "video.omni-1.2-flash", kind: "video", provider: "flow2api" },
   { model_key: "video.topapi.omni-flash-10s", kind: "video", provider: "topapi" },
@@ -178,4 +179,11 @@ describe("submitting jobs", () => {
     expect(await submitJobs("u1", KEY, [{ modelKey: "image.grok.medium", prompt: "a", aspectRatio: "1:1", imageMode: "reference", imageIds: [A] }])).toEqual({ ok: false, code: "bad_images" });
     expect(state.rpc).toHaveLength(0);
   });
+});
+
+it("rejects the recovery-only model through ordinary Studio submission", async () => {
+  const before = state.rpc.length;
+  expect(await submitJobs("u1", KEY, [{ modelKey: "image.jpi.nano-banana-2", prompt: "one" }]))
+    .toEqual({ ok: false, code: "unknown_model" });
+  expect(state.rpc).toHaveLength(before);
 });

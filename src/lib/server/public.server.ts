@@ -57,7 +57,7 @@ async function fetchCatalog() {
   if (models.error || plans.error || settings.error) throw new Error("Catalog unavailable");
   const s = settings.data;
   return {
-    models: models.data.filter(m => m.provider !== "flow2api" ||
+    models: models.data.filter(m => m.provider !== "jcsdo").filter(m => m.provider !== "flow2api" ||
       ready.flowModels?.includes(m.model_key.replace(/^(image\.fpi|video)\./, ""))).map((m) => ({
       ...m,
       label: customerModelLabel(m.label, m.provider === "flow2api" ? "flow2api" : "topapi"),

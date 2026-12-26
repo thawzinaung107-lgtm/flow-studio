@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   submit: vi.fn(),
   catalog: vi.fn(),
   jobs: vi.fn(),
+  rpc: vi.fn(),
   wallet: vi.fn(),
 }));
 vi.mock("@/lib/server/editor-project.server", () => ({
@@ -25,6 +26,7 @@ vi.mock("@/lib/server/jobs.server", () => ({ submitJobs: mocks.submit }));
 vi.mock("@/lib/server/public.server", () => ({ loadCatalog: mocks.catalog }));
 vi.mock("@/integrations/supabase/client.server", () => ({
   supabaseAdmin: {
+    rpc: mocks.rpc,
     from: () => ({ select: () => ({ eq: () => ({ in: mocks.jobs, maybeSingle: mocks.wallet }) }) }),
   },
 }));
@@ -52,6 +54,7 @@ const project = {
 };
 afterEach(() => {
   vi.resetAllMocks();
+  vi.unstubAllEnvs();
   vi.useRealTimers();
 });
 describe("Editor scene queue", () => {
@@ -173,3 +176,53 @@ describe("Editor scene queue", () => {
     );
   });
 });
+
+it.each([
+  ["image", "topapi", "PROVIDER_OVERLOADED", true],
+  ["image", "flow2api", "PROVIDER_OVERLOADED", true],
+  ["image", "jcsdo", "PROVIDER_OVERLOADED", false],
+  ["image", "topapi", "unknown", false],
+  ["video", "topapi", "PROVIDER_OVERLOADED", false],
+])(
+  "restricts automatic recovery to primary Editor image overloads (%s %s %s)",
+  async (kind, provider, error_code, allowed) => {
+    vi.useFakeTimers();
+    vi.stubEnv("EDITOR_JENCA_FAILOVER", "true")
+      .stubEnv("JENCA_API_KEY", "test")
+      .stubEnv("JENCA_IMAGE_MAX_CREDITS", "50");
+    mocks.load
+      .mockResolvedValueOnce({
+        ...project,
+        scene_mode: kind,
+        scene_jobs: { ...project.scene_jobs, slots: ["source"] },
+      })
+      .mockResolvedValue(null);
+    mocks.jobs.mockResolvedValue({
+      data: [
+        {
+          id: "source",
+          status: "failed",
+          kind,
+          provider,
+          error_code,
+          credits: 1,
+          result_path: null,
+        },
+      ],
+    });
+    mocks.rpc.mockResolvedValue({ data: "reserved", error: null });
+    const task = feedScenes("owner", "project");
+    await vi.advanceTimersByTimeAsync(2000);
+    await task;
+    if (allowed) {
+      expect(mocks.rpc).toHaveBeenCalledWith("reserve_editor_image_failover", {
+        _user: "owner",
+        _project: "project",
+        _source: "source",
+        _revision: "rev1",
+      });
+      expect(mocks.change).not.toHaveBeenCalled();
+    } else expect(mocks.rpc).not.toHaveBeenCalled();
+    expect(mocks.submit).not.toHaveBeenCalled();
+  },
+);

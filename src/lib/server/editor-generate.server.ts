@@ -8,6 +8,7 @@ import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { editorStyleLabel } from "../editor";
 import type { Storyboard } from "../editor-storyboard";
 import { dockerSandboxCreds, editorWorkerSnapshot, r2Env } from "./env.server";
+import { jcsdoConfig } from "./jcsdo.server";
 import { submitJobs } from "./jobs.server";
 import { presignGet, presignPut } from "./r2.server";
 
@@ -88,7 +89,7 @@ async function sceneRows(project: Project) {
   if (!ids.length) return [];
   const { data, error } = await supabaseAdmin
     .from("jobs")
-    .select("id, status, result_path, kind, model_key")
+    .select("id, status, result_path, kind, model_key, provider, error_code, credits")
     .eq("user_id", project.user_id)
     .in("id", ids);
   if (error) throw new Error("Cannot read scene status");
@@ -172,6 +173,46 @@ export async function generateScenes(
   return { ok: true, total, count };
 }
 
+// The RPC rechecks owner, run, error, refund and price under a row lock.
+// Only a committed replacement changes the slot. No provider call occurs here.
+async function recoverOverloads(project: Project, rows: Awaited<ReturnType<typeof sceneRows>>) {
+  if (project.scene_mode !== "image" || !jcsdoConfig() || Array.isArray(project.scene_jobs))
+    return "skip";
+  const candidates = rows
+    .filter(
+      (row) =>
+        row.kind === "image" &&
+        row.status === "failed" &&
+        row.error_code === "PROVIDER_OVERLOADED" &&
+        ["topapi", "flow2api"].includes(row.provider),
+    )
+    .sort((a, b) => a.credits - b.credits);
+  for (const row of candidates) {
+    // Generated Supabase types predate the Editor operations.
+    const client = supabaseAdmin as unknown as {
+      rpc(
+        name: "reserve_editor_image_failover",
+        args: {
+          _user: string;
+          _project: string;
+          _source: string;
+          _revision: string;
+        },
+      ): PromiseLike<{ data: string | null; error: unknown }>;
+    };
+    const { data, error } = await client.rpc("reserve_editor_image_failover", {
+      _user: project.user_id,
+      _project: project.id,
+      _source: row.id,
+      _revision: project.updated_at,
+    });
+    if (error || !data) throw new Error("Recovery reservation could not be confirmed");
+    if (data === "reserved" || data === "stale" || data === "wait") return data;
+    if (data === "disabled") break;
+  }
+  return "skip";
+}
+
 const feeding = new Set<string>();
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -190,6 +231,13 @@ export async function feedScenes(userId: string, projectId: string) {
       const rows = await sceneRows(project);
       const progress = summarizeScenes(slots, rows);
       const index = slots.findIndex((id) => !id);
+      if (progress.failed && !progress.review && progress.active < 4) {
+        const recovery = await recoverOverloads(project, rows);
+        if (recovery !== "skip") {
+          await wait(recovery === "wait" ? 15000 : 1000);
+          continue;
+        }
+      }
       if (index < 0 || progress.review) {
         if (progress.active) {
           await wait(10000);
