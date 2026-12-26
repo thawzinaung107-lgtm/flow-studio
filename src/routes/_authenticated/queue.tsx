@@ -63,9 +63,9 @@ function Queue() {
           role="note"
           className="mb-3 rounded-lg border border-border bg-card px-3 py-2 text-xs leading-relaxed text-muted-foreground"
         >
-          TPI images and clips move forward while Scene Flow is open and you're signed in. If you
-          close it, they pause safely and pick up when you come back — nothing is sent or charged
-          twice. FPI clips are run by the operator's background worker.
+          Some images and videos progress while Scene Flow is open and you're signed in, and pause
+          safely if you close the tab — nothing is sent or charged twice. Other video jobs continue
+          automatically in the background.
         </p>
       ) : null}
       {jobs.isPending ? (
@@ -146,7 +146,9 @@ function Queue() {
                   ) : null}
                   {job.status === "succeeded" ? (
                     <Button asChild size="sm" variant="outline">
-                      <Link to="/library">View in library</Link>
+                      <Link to="/library" search={{ job: job.id }}>
+                        View in library
+                      </Link>
                     </Button>
                   ) : null}
                 </div>
