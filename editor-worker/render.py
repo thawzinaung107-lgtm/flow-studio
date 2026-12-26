@@ -16,7 +16,8 @@ import unicodedata
 import urllib.request
 
 FONT_URL = "https://github.com/googlefonts/noto-fonts/raw/main/hinted/ttf/NotoSansMyanmar/NotoSansMyanmar-Regular.ttf"
-FONT_PATH = "/tmp/NotoSansMyanmar-Regular.ttf"
+FONT_DIR = "/tmp/editor-fonts"
+FONT_PATH = os.path.join(FONT_DIR, "NotoSansMyanmar-Regular.ttf")
 
 
 def run(cmd):
@@ -150,6 +151,12 @@ def write_captions(manifest, ass):
                 f.write(f"Dialogue: 0,{ass_time(a)},{ass_time(b)},Default,{page}\n")
 
 
+def caption_filter(path):
+    # The generic subtitles filter can use simple shaping even with HarfBuzz
+    # installed. Myanmar requires reordering before drawing vowels and medials.
+    return f"ass=filename={path}:shaping=complex:fontsdir={FONT_DIR}"
+
+
 def main():
     manifest = json.load(open(sys.argv[1]))
     output = sys.argv[2]
@@ -157,6 +164,7 @@ def main():
     work = "/tmp/render"
     os.makedirs(work, exist_ok=True)
 
+    os.makedirs(FONT_DIR, exist_ok=True)
     if not os.path.exists(FONT_PATH) and not os.path.exists("/usr/share/fonts/truetype/noto/NotoSansMyanmar-Regular.ttf"):
         try:
             download(FONT_URL, FONT_PATH)
@@ -215,7 +223,7 @@ def main():
     write_captions(manifest, ass)
 
     inputs = ["-i", joined, "-i", audio]
-    filters = [f"[0:v]subtitles={ass}:fontsdir=/tmp,tpad=stop_mode=clone:stop_duration=1[v0]"]
+    filters = [f"[0:v]{caption_filter(ass)},tpad=stop_mode=clone:stop_duration=1[v0]"]
     last = "[v0]"
     if logo:
         inputs += ["-i", logo]

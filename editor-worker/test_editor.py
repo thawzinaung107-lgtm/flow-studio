@@ -1,13 +1,36 @@
+import shutil
+import subprocess
 import tempfile
 import unittest
 import unicodedata
 from pathlib import Path
 
-from render import ass_text, caption_pages, ink_for, write_captions
+from render import ass_text, caption_filter, caption_pages, ink_for, write_captions
 from transcribe import piece_boundaries
 
 
 class EditorTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("ffmpeg"), "requires the editor worker's ffmpeg")
+    def test_burmese_shaping_in_rendered_pixels(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "test.ass"
+            write_captions({
+                "width": 540, "height": 960,
+                "scenes": [{"start": 0, "end": 2, "narration": "မြန်မာနိုင်ငံကို ကြည့်ပါ။",
+                            "onScreenText": "မြေပုံ"}],
+            }, path)
+
+            def frame(effect):
+                return subprocess.check_output([
+                    "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=s=540x960",
+                    "-vf", effect, "-frames:v", "1", "-pix_fmt", "gray", "-f", "rawvideo", "-",
+                ])
+
+            # Catch missing font support as well as a silent fallback to simple shaping.
+            actual = frame(caption_filter(path))
+            self.assertEqual(actual, frame(f"ass={path}:shaping=complex"))
+            self.assertNotEqual(actual, frame(f"ass={path}:shaping=simple"))
+
     def test_pauses_before_limit_and_continuous_speech(self):
         self.assertEqual(piece_boundaries(38, [2, 14, 17, 28, 32]), [0, 14, 28, 38])
         for duration in [5, 15, 15.05, 29, 60.1, 100]:
