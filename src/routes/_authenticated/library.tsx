@@ -25,10 +25,6 @@ async function loadProviderTests(): Promise<ProviderTestItem[]> {
   return items;
 }
 
-function gridPath(path: string, kind: string) {
-  return kind === "video" ? thumbnailPath(path) : path;
-}
-
 function usePrivateLinks(owner: string, paths: string[]) {
   return useQuery({
     queryKey: ["private-media", owner, paths],
@@ -61,7 +57,7 @@ function Tile({ url, video, label }: { url: string | undefined; video: boolean; 
   );
 }
 
-// Only mounted for the selected item. A missing poster never triggers a video request.
+// Only mounted for the selected item. Missing thumbnails never trigger original requests.
 function Preview({ owner, path, video, alt }: { owner: string; path: string; video: boolean; alt: string }) {
   const link = usePrivateLinks(owner, [path]);
   const url = link.data?.[path];
@@ -88,8 +84,8 @@ function Library() {
   const testItems = showTests ? tests.data ?? [] : [];
   const [openTestPath, setOpenTestPath] = useState<string | null>(null);
   const openTest = testItems.find((t) => t.path === openTestPath);
-  const links = usePrivateLinks(owner, (items.data ?? []).flatMap((j) => j.result_path ? [gridPath(j.result_path, j.kind)] : []));
-  const testLinks = usePrivateLinks(owner, testItems.map((t) => gridPath(t.path, t.kind)));
+  const links = usePrivateLinks(owner, (items.data ?? []).flatMap((j) => j.result_path ? [thumbnailPath(j.result_path)] : []));
+  const testLinks = usePrivateLinks(owner, testItems.map((t) => thumbnailPath(t.path)));
   const [openId, setOpenId] = useState<string | null>(null);
   const open = items.data?.find((j) => j.id === openId);
 
@@ -126,7 +122,7 @@ function Library() {
       ) : (
         <ul className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-4">
           {items.data.map((job) => {
-            const url = job.result_path ? links.data?.[gridPath(job.result_path, job.kind)] : undefined;
+            const url = job.result_path ? links.data?.[thumbnailPath(job.result_path)] : undefined;
             return (
               <li key={job.id}>
                 <button
@@ -165,7 +161,7 @@ function Library() {
           </p>
           <ul className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-4">
             {testItems.map((item) => {
-              const url = testLinks.data?.[gridPath(item.path, item.kind)];
+              const url = testLinks.data?.[thumbnailPath(item.path)];
               return (
                 <li key={item.path}>
                   <button

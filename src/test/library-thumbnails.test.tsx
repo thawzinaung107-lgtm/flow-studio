@@ -21,7 +21,7 @@ vi.mock("@/lib/queries", () => ({
   libraryQuery: { queryFn: async () => [
     { id: "job", prompt: "Mountain", model_label: "Model", kind: "video", result_path: "owner/a.mp4", created_at: new Date().toISOString(), credits: 0 },
     { id: "job2", prompt: "River", kind: "video", result_path: "owner/b.mp4" },
-    { id: "job3", prompt: "Photo", kind: "image", result_path: "owner/photo.png" },
+    { id: "job3", prompt: "Photo", model_label: "Model", created_at: new Date().toISOString(), credits: 0, kind: "image", result_path: "owner/photo.png" },
   ] },
 }));
 vi.mock("@/lib/studio.functions", () => ({
@@ -35,11 +35,11 @@ function mount() {
 }
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
-it("only signs posters and images before a click, even for a broken poster", async () => {
+it("only signs thumbnails before a click, even for a broken poster", async () => {
   mount();
   const tile = await screen.findByRole("button", { name: /Open result: Mountain/ });
   await waitFor(() => expect(tile.querySelector("img")?.getAttribute("loading")).toBe("lazy"));
-  expect(mocks.sign.mock.calls.map(([v]) => v.data.paths)).toEqual([["owner/thumbs/a.mp4.jpg", "owner/thumbs/b.mp4.jpg", "owner/photo.png"]]);
+  expect(mocks.sign.mock.calls.map(([v]) => v.data.paths)).toEqual([["owner/thumbs/a.mp4.jpg", "owner/thumbs/b.mp4.jpg", "owner/thumbs/photo.png.jpg"]]);
   expect(mocks.tests).not.toHaveBeenCalled();
   fireEvent.error(tile.querySelector("img")!);
   expect(document.querySelector("video")).toBeNull();
@@ -49,6 +49,18 @@ it("only signs posters and images before a click, even for a broken poster", asy
   expect(mocks.sign).toHaveBeenLastCalledWith({ data: { paths: ["owner/a.mp4"] } });
   fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
   await waitFor(() => expect(document.querySelector("video")).toBeNull());
+});
+
+it("waits for a click before requesting a full image even when its thumbnail fails", async () => {
+  mount();
+  const tile = await screen.findByRole("button", { name: /Open result: Photo/ });
+  await waitFor(() => expect(tile.querySelector("img")?.src).toBe("https://assets.example/owner/thumbs/photo.png.jpg"));
+  fireEvent.error(tile.querySelector("img")!);
+  expect(tile.querySelector("img")).toBeNull();
+  expect(mocks.sign).toHaveBeenCalledTimes(1);
+  fireEvent.click(tile);
+  await waitFor(() => expect(screen.getByRole("dialog").querySelector("img")?.src).toBe("https://assets.example/owner/photo.png"));
+  expect(mocks.sign).toHaveBeenLastCalledWith({ data: { paths: ["owner/photo.png"] } });
 });
 
 it("defers provider files and only requests the selected test video", async () => {

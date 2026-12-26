@@ -3,6 +3,8 @@ import { savePoster } from "@/lib/server/thumbnail.server";
 import { thumbnailPath } from "@/lib/thumbnails";
 
 it("keeps thumbnails private and distinct from provider test listings", () => {
+  expect(thumbnailPath("first/job.png")).toBe("first/thumbs/job.png.jpg");
+  expect(thumbnailPath("first/job.jpg")).toBe("first/thumbs/job.jpg.jpg");
   expect(thumbnailPath("first/job.mp4")).toBe("first/thumbs/job.mp4.jpg");
   expect(thumbnailPath("second/smoke-tests/run/a.webm")).toBe("second/thumbs/t/run/a.webm.jpg");
 });

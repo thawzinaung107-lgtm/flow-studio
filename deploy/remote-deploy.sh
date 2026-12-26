@@ -1,6 +1,20 @@
 #!/bin/bash
 set -e
 cd ~/flow-studio
+# Prepare the private thumbnails while the previous release is still serving traffic.
+# An incomplete migration leaves the current Library available and can safely be retried.
+if [ ! -f .library-thumbnails-v2.done ]; then
+  (
+    stage="$(mktemp -d "$PWD/.thumb-stage.XXXXXXXX")"
+    trap 'rm -rf -- "$stage"' EXIT
+    tar -xzf bundle.tar.gz -C "$stage" ./.output/tools
+    node_bin="$(ls -d /opt/alt/alt-nodejs*/root/usr/bin/node 2>/dev/null | sort -V | tail -1)"
+    env_file="$PWD/.env"
+    cd "$stage"
+    timeout 300 "${node_bin:-node}" --env-file="$env_file" .output/tools/backfill.cjs
+  )
+  touch .library-thumbnails-v2.done
+fi
 # Backup current build (keep newest 3)
 if [ -d .output ]; then
   tar -czf "backup-$(date +%Y%m%d%H%M%S).tar.gz" .output app.js package.json 2>/dev/null || true
@@ -43,15 +57,6 @@ for attempt in 1 2 3; do
       node_bin="$(ls -d /opt/alt/alt-nodejs*/root/usr/bin/node 2>/dev/null | sort -V | tail -1)"
       if ! timeout 60 "${node_bin:-node}" app.js --check-editor-images 2>/dev/null; then
         echo "Editor image recovery: readiness not confirmed"
-      fi
-      # Run once after the app is healthy. An optional poster must not take the site offline.
-      if [ ! -f .library-thumbnails-v1.done ] && [ -f .output/tools/backfill.cjs ]; then
-        node_bin="$(ls -d /opt/alt/alt-nodejs*/root/usr/bin/node 2>/dev/null | sort -V | tail -1)"
-        if timeout 300 "${node_bin:-node}" --env-file=.env .output/tools/backfill.cjs 2>/dev/null; then
-          touch .library-thumbnails-v1.done
-        else
-          echo "Library thumbnails: incomplete, retry on next deploy"
-        fi
       fi
       exit 0
     fi
