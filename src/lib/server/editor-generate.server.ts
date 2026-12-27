@@ -342,8 +342,8 @@ export async function feedScenes(userId: string, projectId: string) {
             : {
                 status: "failed" as const,
                 error_message: progress.review
-                  ? "A scene needs review. Check Queue before continuing."
-                  : "Some scenes failed. Retry to generate only missing scenes in the same mode.",
+                  ? "Could not complete. Please try again."
+                  : "Refunded. Tap Retry to try again.",
               }),
           ...(run && !Array.isArray(run) && "onlyIndex" in run ? { scene_jobs: nextRun } : {}),
         });
@@ -414,7 +414,7 @@ export async function feedScenes(userId: string, projectId: string) {
           error_message:
             result.code === "insufficient_credits"
               ? "Insufficient credits. Top up and retry missing scenes."
-              : "Generation stopped (" + result.code + "). Review the project before retrying.",
+              : "Could not complete. Please try again.",
         });
         return;
       }

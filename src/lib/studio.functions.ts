@@ -127,7 +127,8 @@ function customerJob<
       job.model_label,
       (job.kind === "image" && !model_key.startsWith("image.fpi.")) || model_key.startsWith("video.topapi.") ? "topapi" : "flow2api",
     ),
-    error_message: job.error_message ? customerText(job.error_message) : null,
+    error_message: null,
+    error_code: null,
   };
 }
 

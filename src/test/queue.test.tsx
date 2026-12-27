@@ -23,6 +23,10 @@ const jobs = [
     credits: 1,
     created_at: new Date().toISOString(),
   },
+  ...["failed", "needs_review", "canceled", "cancelled"].map((status) => ({
+    id: status, status, kind: "image", prompt: `Job ${status}`, model_label: "Image model", credits: 1,
+    error_message: "TopAPI SECRET_ERROR raw error", error_code: "SECRET_ERROR", created_at: new Date().toISOString(),
+  })),
 ];
 
 vi.mock("@tanstack/react-start", () => ({ useServerFn: () => vi.fn() }));
@@ -55,11 +59,13 @@ it("keeps queue notices customer-facing and deep-links succeeded jobs", async ()
     </QueryClientProvider>,
   );
 
-  const note = await screen.findByRole("note");
-  expect(note).not.toHaveTextContent("TPI");
-  expect(note).not.toHaveTextContent("FPI");
-  expect(note).not.toHaveTextContent("operator's background worker");
-  expect(note).toHaveTextContent("continue automatically in the background");
+  expect(await screen.findAllByText("Loading")).toHaveLength(2);
+  expect(screen.getByText("Done")).toBeInTheDocument();
+  expect(screen.getByText("Refunded")).toBeInTheDocument();
+  expect(screen.getAllByText("Canceled")).toHaveLength(2);
+  expect(screen.queryByRole("note")).not.toBeInTheDocument();
+  expect(document.body).not.toHaveTextContent("SECRET_ERROR");
+  expect(document.body).not.toHaveTextContent("TopAPI");
   expect(screen.getByRole("link", { name: "View in library" })).toHaveAttribute(
     "href",
     "/library?job=succeeded-job",

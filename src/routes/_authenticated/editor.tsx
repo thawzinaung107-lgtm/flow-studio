@@ -1,3 +1,4 @@
+import { JOB_STATUS_LABEL } from "@/lib/catalog";
 import { createFileRoute } from "@tanstack/react-router";
 import {
   AudioLines,
@@ -94,6 +95,10 @@ function formatDuration(seconds: number | null) {
   const s = Math.round(seconds) % 60;
   return `${m}:${String(s).padStart(2, "0")}`;
 }
+
+const projectStatusLabel = (status: string) =>
+  status === "done" ? "Done" : status === "failed" ? "Could not complete" :
+  ["uploaded", "storyboard"].includes(status) ? "Ready" : "Loading";
 
 const working = (status?: string) =>
   ["queued", "analyzing", "generating", "rendering"].includes(status ?? "");
@@ -892,7 +897,7 @@ function Editor() {
                       {editorStyleLabel(project.style)} · {project.aspectRatio}
                       {project.audioSeconds
                         ? ` · ${formatDuration(project.audioSeconds)}`
-                        : ""} · {project.status}
+                        : ""} · {projectStatusLabel(project.status)}
                     </p>
                     <div className="mt-2 flex flex-wrap gap-2">
                       {project.status === "uploaded" && projects.data.analysisConfigured ? (
@@ -958,7 +963,7 @@ function Editor() {
                     {detail.data.title}
                   </h2>
                   <span role="status" className="text-xs text-muted-foreground">
-                    {dirty ? "Unsaved edits" : detail.data.status}
+                    {dirty ? "Unsaved edits" : projectStatusLabel(detail.data.status)}
                   </span>
                   {boardDraft && (
                     <Button
@@ -1075,7 +1080,7 @@ function Editor() {
                         Scenes {detail.data.scenes.done}/{detail.data.scenes.total} ready
                         {detail.data.scenes.failed ? ` · ${detail.data.scenes.failed} failed` : ""}
                         {detail.data.scenes.review
-                          ? ` · ${detail.data.scenes.review} need review`
+                          ? ` · ${detail.data.scenes.review} loading`
                           : ""}
                       </span>
                     )}
@@ -1150,13 +1155,14 @@ function Editor() {
                 )}
                 {detail.data.status === "queued" || detail.data.status === "analyzing" ? (
                   <p className="mt-2 text-sm text-muted-foreground">
-                    Transcribing with Whisper, then GPT-6.3 Astra builds the storyboard. This page
-                    updates automatically.
+                    Loading…
                   </p>
                 ) : null}
                 {detail.data.status === "failed" ? (
                   <p className="mt-2 text-sm text-destructive">
-                    {detail.data.errorMessage ?? "Analysis failed."}
+                    {detail.data.errorMessage === "Insufficient credits. Top up and retry missing scenes."
+                      ? detail.data.errorMessage
+                      : "Could not complete. Please try again."}
                   </p>
                 ) : null}
                 {boardDraft ? (
@@ -1212,7 +1218,7 @@ function Editor() {
                                         : "bg-muted text-muted-foreground",
                                 )}
                               >
-                                {status}
+                                {item?.status ? (JOB_STATUS_LABEL[item.status] ?? "Loading") : "Not generated"}
                               </span>
                             );
                           })()}

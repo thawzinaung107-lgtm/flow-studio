@@ -195,10 +195,10 @@ it("handles explicit rejection without exposing upstream text", async () => {
   });
 });
 
-it("keeps the recovery label intact in queue and ledger", () => {
+it("hides the recovery routing code in queue and ledger", () => {
   const label = "Editor image recovery · JPI";
-  expect(customerModelLabel(label, "topapi")).toBe(label);
-  expect(customerLedgerNote("Returned for " + label)).toBe("Returned for " + label);
+  expect(customerModelLabel(label, "topapi")).toBe("Editor image recovery");
+  expect(customerLedgerNote("Returned for " + label)).toBe("Returned for Editor image recovery");
 });
 
 it("verifies the live integration without requesting generation or logging wallet data", async () => {

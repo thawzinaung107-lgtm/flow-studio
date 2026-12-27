@@ -28,7 +28,7 @@ export const Route = createFileRoute("/_authenticated/queue")({
   component: Queue,
 });
 
-const ACTIVE = ["queued", "dispatching", "running"];
+const ACTIVE = ["queued", "dispatching", "running", "needs_review"];
 
 function Queue() {
   const queryClient = useQueryClient();
@@ -58,16 +58,6 @@ function Queue() {
           jobs.data ? `${active} in progress · ${list.length} shown` : "Your jobs and their history"
         }
       />
-      {active > 0 ? (
-        <p
-          role="note"
-          className="mb-3 rounded-lg border border-border bg-card px-3 py-2 text-xs leading-relaxed text-muted-foreground"
-        >
-          Some images and videos progress while Scene Flow is open and you're signed in, and pause
-          safely if you close the tab — nothing is sent or charged twice. Other video jobs continue
-          automatically in the background.
-        </p>
-      ) : null}
       {jobs.isPending ? (
         <LoadingRows label="Loading your jobs" />
       ) : jobs.isError ? (
@@ -108,7 +98,7 @@ function Queue() {
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                   <StatusPill
                     status={job.status}
-                    label={JOB_STATUS_LABEL[job.status] ?? job.status}
+                    label={JOB_STATUS_LABEL[job.status] ?? "Loading"}
                   />
                   <span className="text-xs text-muted-foreground">
                     {job.model_label}
@@ -126,13 +116,6 @@ function Queue() {
                 <p dir="auto" className="leading-loose mt-1.5 line-clamp-2 break-words text-sm">
                   {job.prompt}
                 </p>
-                {job.error_message && job.status !== "succeeded" ? (
-                  <p className="mt-1.5 text-xs text-muted-foreground">
-                    {job.status === "needs_review"
-                      ? "We couldn't confirm what happened to this job, so it wasn't sent again. An operator will review it; your credits or free output stay reserved until then."
-                      : job.error_message}
-                  </p>
-                ) : null}
                 <div className="mt-2 flex gap-2">
                   {job.status === "queued" ? (
                     <Button

@@ -120,14 +120,14 @@ describe("Library provider tests and deep links", () => {
     mount();
     await screen.findByRole("button", { name: /All 3/ });
 
-    expect(screen.queryByRole("button", { name: /Show provider tests/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Show test files/ })).not.toBeInTheDocument();
     expect(mocks.tests).not.toHaveBeenCalled();
   });
 
   it("shows provider test controls for admins", async () => {
     mocks.isAdmin = true;
     mount();
-    expect(await screen.findByRole("button", { name: /Show provider tests/ })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /Show test files/ })).toBeInTheDocument();
   });
 
   it("opens the matching preview from the job search parameter and clears it on close", async () => {

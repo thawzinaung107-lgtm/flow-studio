@@ -60,7 +60,7 @@ const SHAPE_META: Record<string, { name: string; icon: typeof Square }> = {
 };
 
 /** A fact about the clip that can't be changed here, said plainly instead of offered as a fake control. */
-function FactRow({ label, value, badge }: { label: string; value: string; badge: "Fixed" | "Set by provider" }) {
+function FactRow({ label, value, badge }: { label: string; value: string; badge: "Fixed" | "Auto" }) {
   return (
     <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-3 py-2.5">
       <div className="min-w-0">
@@ -141,7 +141,7 @@ export function SettingsPanel({ seconds,sourceId,sourceNote,onSource,sources,dra
             );
           })}
         </div>
-        {video ? <p className="mt-2 text-[11px] text-muted-foreground">A clip always goes to the provider you pick here. It is never moved to the other one.</p> : null}
+        {video ? <p className="mt-2 text-[11px] text-muted-foreground">Choose the model that fits your clip.</p> : null}
       </section>
 
       {cap.extend ? (
@@ -174,14 +174,14 @@ export function SettingsPanel({ seconds,sourceId,sourceNote,onSource,sources,dra
         <section aria-labelledby="set-framing">
           <SectionTitle id="set-framing" note="Prompt direction only">Framing</SectionTitle>
           <div role="radiogroup" aria-labelledby="set-framing" onKeyDown={radioKeys} className="grid grid-cols-3 gap-1.5">
-            {([["auto", "Provider decides", Wand2], ["landscape", "Ask for landscape", RectangleHorizontal], ["portrait", "Ask for vertical", RectangleVertical]] as const).map(([value, name, Icon]) => (
+            {([["auto", "Auto", Wand2], ["landscape", "Ask for landscape", RectangleHorizontal], ["portrait", "Ask for vertical", RectangleVertical]] as const).map(([value, name, Icon]) => (
               <button key={value} type="button" role="radio" aria-checked={draft.composition === value} tabIndex={draft.composition === value ? 0 : -1} onClick={() => onChange({ composition: value as Composition })} className={TILE}>
                 <Icon className="size-5" aria-hidden />
                 <span className="text-[11px] leading-tight">{name}</span>
               </button>
             ))}
           </div>
-          <p className="mt-2 text-[11px] text-muted-foreground">This provider takes a model and text, nothing else. Your choice is added to the prompt as a request; the real shape is the provider's decision.</p>
+          <p className="mt-2 text-[11px] text-muted-foreground">Your shape choice is added to the prompt as guidance.</p>
         </section>
       )}
 
@@ -203,13 +203,13 @@ export function SettingsPanel({ seconds,sourceId,sourceNote,onSource,sources,dra
             </div>
           ) : (
           <dl className="divide-y divide-border rounded-xl border border-input bg-background">
-            {cap.length.type === "fixed" ? <FactRow label="Clip length" value={`${cap.length.seconds} seconds`} badge="Fixed" /> : <FactRow label="Clip length" value="Not selectable for this model" badge="Set by provider" />}
-            <FactRow label="Resolution" value={cap.shape.type === "native" ? "Provider's native size for the shape" : "Not selectable for this model"} badge="Set by provider" />
-            {cap.audio === "always_on" ? <FactRow label="Audio" value="Sound always on, can't be muted" badge="Fixed" /> : <FactRow label="Audio" value="Not selectable for this model" badge="Set by provider" />}
+            {cap.length.type === "fixed" ? <FactRow label="Clip length" value={`${cap.length.seconds} seconds`} badge="Fixed" /> : <FactRow label="Clip length" value="Not selectable for this model" badge="Auto" />}
+            <FactRow label="Resolution" value={cap.shape.type === "native" ? "Model default" : "Not selectable for this model"} badge="Auto" />
+            {cap.audio === "always_on" ? <FactRow label="Audio" value="Sound always on, can't be muted" badge="Fixed" /> : <FactRow label="Audio" value="Not selectable for this model" badge="Auto" />}
           </dl>)}
           <p className="mt-2 text-[11px] text-muted-foreground">
             {cap.durations ? (cap.extend ? "Describe how the action continues." : cap.imageModes.includes("startFrame") ? "Use Add images for frames or references. Available durations follow your input mode." : "Use Add images for up to three references. Clips over 10 seconds require Plus.") : (
-            cap.audio === "always_on" ? "Choose a voice with the microphone button." : "The provider chooses length, resolution and sound.")}
+            cap.audio === "always_on" ? "Choose a voice with the microphone button." : "Length, resolution and sound are automatic for this model.")}
           </p>
         </section>
       ) : null}
@@ -289,7 +289,7 @@ export function DirectionPanel({ draft, onChange, preview, promptCount }: Direct
   return (
     <div className="space-y-4">
       <p className="rounded-xl bg-secondary px-3 py-2 text-xs text-muted-foreground">
-        Prompt guidance: your picks are added after your own words as plain text, once per prompt. They aren't provider settings, so a model may follow them loosely.
+        Prompt guidance: your picks are added after your own words as plain text, once per prompt. The model may follow them loosely.
       </p>
       {fields.map((field) => (
         <section key={field} aria-labelledby={`dir-${field}`}>
@@ -362,7 +362,7 @@ export function AttachPanel({ modes,referenceLimit,supported, switchLabel, onSwi
   if (!supported) {
     return (
       <div className="space-y-3 text-sm">
-        <p className="text-muted-foreground">This model cannot take image attachments. Choose Omni Flash for references, or Veo Lite or Omni Flash · TPI for exact frames.</p>
+        <p className="text-muted-foreground">This model cannot take image attachments. Choose Omni Flash for references, or Veo Lite or Omni Flash for exact frames.</p>
         {switchLabel ? <Button size="sm" onClick={onSwitch}>Use {switchLabel}</Button> : <p className="text-muted-foreground">That model isn't available right now.</p>}
       </div>
     );
@@ -439,7 +439,7 @@ export function AttachPanel({ modes,referenceLimit,supported, switchLabel, onSwi
           <p className="mt-2 text-[11px] text-muted-foreground">
             JPEG, PNG or WebP, up to 8 MB each.{" "}
             {signedIn
-              ? "Kept privately in your account; the provider gets a link that stops working after a few minutes."
+              ? "Kept privately in your account."
               : "Preview only: these stay on this device. Sign in to upload them privately and generate."}
           </p>
         </section>
@@ -490,7 +490,7 @@ export function VoiceTray({ supported, unsupportedText, switchLabel, onSwitch, d
               label="Speaker"
               value={draft.voice}
               onChange={(voice) => onChange({ voice })}
-              options={[{ value: "", label: "Provider default" }, ...TOPAPI_VOICES.map((v) => ({ value: v, label: VOICE_NAME[v] ?? v }))]}
+              options={[{ value: "", label: "Auto" }, ...TOPAPI_VOICES.map((v) => ({ value: v, label: VOICE_NAME[v] ?? v }))]}
             />
             <label className="inline-flex items-center gap-2 text-xs text-muted-foreground">
               <Switch checked={draft.keepVoice} onCheckedChange={(keepVoice) => onChange({ keepVoice })} aria-label="Keep voice for next clip" />

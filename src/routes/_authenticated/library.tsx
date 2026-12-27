@@ -305,13 +305,13 @@ function Library() {
             aria-expanded={showTests}
             onClick={() => setShowTests(!showTests)}
           >
-            <FlaskConical aria-hidden /> {showTests ? "Hide provider tests" : "Show provider tests"}
+            <FlaskConical aria-hidden /> {showTests ? "Hide test files" : "Show test files"}
           </Button>
           {!showTests ? null : tests.isPending ? (
-            <LoadingRows label="Loading provider tests" rows={1} />
+            <LoadingRows label="Loading test files" rows={1} />
           ) : tests.isError ? (
             <p role="alert" className="mt-8 rounded-xl border border-destructive/30 p-4 text-sm">
-              Provider test files couldn't be loaded.{" "}
+              Test files couldn't be loaded.{" "}
               <button
                 className="focus-ring rounded underline underline-offset-4"
                 onClick={() => void tests.refetch()}
@@ -326,14 +326,14 @@ function Library() {
                   id="provider-tests-heading"
                   className="flex items-center gap-2 text-base font-semibold tracking-tight"
                 >
-                  <FlaskConical className="size-4 text-primary" aria-hidden /> Provider tests
+                  <FlaskConical className="size-4 text-primary" aria-hidden /> Test files
                 </h2>
                 <span className="rounded-full border border-border px-2 py-0.5 text-[11px] text-muted-foreground">
                   Not jobs · no credits used
                 </span>
               </div>
               <p className="mb-3 text-sm text-muted-foreground">
-                Files from direct provider checks, stored privately in your account. They aren't
+                Test files stored privately in your account. They aren't
                 part of your queue or wallet.
               </p>
               <ul className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-4">
@@ -344,7 +344,7 @@ function Library() {
                       <button
                         type="button"
                         onClick={() => setOpenTestPath(item.path)}
-                        aria-label={`Open provider test: ${item.name}`}
+                        aria-label={`Open test file: ${item.name}`}
                         className="focus-ring group relative block aspect-square w-full overflow-hidden rounded-xl border border-border bg-card"
                       >
                         <Tile url={url} video={item.kind === "video"} label={item.name} />
@@ -359,7 +359,7 @@ function Library() {
               </ul>
             </section>
           ) : (
-            <p className="mt-3 text-sm text-muted-foreground">No provider tests yet.</p>
+            <p className="mt-3 text-sm text-muted-foreground">No test files yet.</p>
           )}
 
           <Dialog open={!!openTest} onOpenChange={(o) => !o && setOpenTestPath(null)}>
@@ -367,7 +367,7 @@ function Library() {
               {openTest ? (
                 <>
                   <DialogHeader>
-                    <DialogTitle className="break-all">Provider test · {openTest.name}</DialogTitle>
+                    <DialogTitle className="break-all">Test file · {openTest.name}</DialogTitle>
                     <DialogDescription>
                       {[
                         openTest.run,
@@ -385,7 +385,7 @@ function Library() {
                       owner={owner}
                       path={openTest.path}
                       video={openTest.kind === "video"}
-                      alt={`Provider test ${openTest.name}`}
+                      alt={`Test file ${openTest.name}`}
                     />
                   </div>
                   <div className="flex flex-wrap gap-2">

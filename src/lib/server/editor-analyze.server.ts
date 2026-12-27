@@ -299,7 +299,9 @@ export async function getEditorProject(
     referenceUrls: r2 ? projectReferences(row).map((path) => presignGet(r2, path, 3600)) : [],
     title: row.title,
     status: row.status,
-    errorMessage: row.error_message,
+    errorMessage: row.error_message === "Insufficient credits. Top up and retry missing scenes."
+      ? row.error_message
+      : row.error_message ? "Could not complete. Please try again." : null,
     transcript: row.transcript,
     storyboard: row.storyboard,
     sceneMode: row.scene_mode,

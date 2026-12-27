@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { customerModelLabel, customerText, customerLedgerNote, outputCost, walletAllowance, STARTER, modelReady, promptLength, providerConnected, quote, readiness, splitBatchPrompts, type ModelOption } from "@/lib/catalog";
+import { customerModelLabel, customerText, customerLedgerNote, JOB_STATUS_LABEL, submitErrorMessage, outputCost, walletAllowance, STARTER, modelReady, promptLength, providerConnected, quote, readiness, splitBatchPrompts, type ModelOption } from "@/lib/catalog";
 
 const model: ModelOption = { model_key: "image.grok.medium", kind: "image", provider: "topapi", label: "Grok", blurb: "", credits: 6 };
 
@@ -63,11 +63,19 @@ describe("provider readiness", () => {
   });
 });
 
-it("shows routing codes after model names and masks historical messages", () => {
-  expect(customerModelLabel("ChatGPT Image · Medium", "topapi")).toBe("ChatGPT Image · Medium · TPI");
-  expect(customerModelLabel("TopAPI · Omni Flash · 10s", "topapi")).toBe("Omni Flash · 10s · TPI");
-  expect(customerModelLabel("Flow2API · Veo 3.1 · Lite", "flow2api")).toBe("Veo 3.1 · Lite · FPI");
-  expect(customerLedgerNote("Free video used for Flow2API · Omni 1.2 · Flash")).toBe("Free video used for Omni 1.2 · Flash · FPI");
-  expect(customerLedgerNote("Reserved for Grok Image · Plus")).toBe("Reserved for Grok Image · Plus · TPI");
-  expect(customerText("TopAPI error, flow2api unavailable")).toBe("TPI error, FPI unavailable");
+it("hides routing details in customer labels and messages", () => {
+  expect(customerModelLabel("ChatGPT Image · Medium", "topapi")).toBe("ChatGPT Image · Medium");
+  expect(customerModelLabel("TopAPI · Omni Flash · 10s", "topapi")).toBe("Omni Flash · 10s");
+  expect(customerModelLabel("Flow2API · Veo 3.1 · Lite", "flow2api")).toBe("Veo 3.1 · Lite");
+  expect(customerModelLabel("Model · JPI")).toBe("Model");
+  expect(customerLedgerNote("Free video used for Flow2API · Omni 1.2 · Flash")).toBe("Free video used for Omni 1.2 · Flash");
+  expect(customerText("TopAPI error, flow2api unavailable")).toBe("service error, service unavailable");
+  expect(submitErrorMessage("generation_disabled")).toBe("Temporarily unavailable.");
+  expect(submitErrorMessage("provider_unconfigured")).toBe("This model is temporarily unavailable.");
+  expect(submitErrorMessage("bad_source")).toBe("Choose a compatible completed clip with the same shape.");
+  expect(submitErrorMessage("SECRET_CODE")).not.toContain("SECRET_CODE");
+});
+
+it("uses simple job status labels", () => {
+  expect(JOB_STATUS_LABEL).toEqual({ queued: "Loading", dispatching: "Loading", running: "Loading", needs_review: "Loading", succeeded: "Done", failed: "Refunded", canceled: "Canceled", cancelled: "Canceled" });
 });

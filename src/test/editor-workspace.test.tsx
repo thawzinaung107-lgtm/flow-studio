@@ -40,6 +40,7 @@ async function mount() {
   api.getEditorProjectFn.mockImplementation(async ({ data: { projectId } }) => ({
     ...projects[Number(projectId)],
     revision: "rev1",
+    errorMessage: projectId === "4" ? "TopAPI SECRET_ERROR" : null,
     storyboard: projectId === "4" ? null : board,
     quote: { image: { credits: 1, count: 1, singleCredits: 1 }, video: null },
     sceneItems: [
@@ -79,6 +80,8 @@ it("reopens completed downloads and does not leak the board into a failed analys
   fireEvent.click(screen.getByText("Projects"));
   fireEvent.click(screen.getByText("Open project"));
   await screen.findByText("Retry analysis");
+  expect(screen.getAllByText("Could not complete. Please try again.")).toHaveLength(1);
+  expect(document.body).not.toHaveTextContent("SECRET_ERROR");
   expect(screen.queryByDisplayValue("Hello")).toBeNull();
   expect(screen.queryByText("Save storyboard")).toBeNull();
 });
@@ -121,6 +124,7 @@ it("uses Radix Select controls and shows a scene preview with its regeneration q
   await mount();
   fireEvent.click(screen.getAllByText("Storyboard").at(-1)!);
   expect(await screen.findByRole("combobox", { name: "Scene type" })).toBeInTheDocument();
+  expect(screen.getByText("Done")).toBeInTheDocument();
   expect(screen.getByAltText("Scene 1 preview")).toHaveAttribute(
     "src",
     "https://example.org/scene.png",

@@ -119,8 +119,8 @@ it("waits for a click before requesting a full image even when its thumbnail fai
 it("defers provider files and only requests the selected test video", async () => {
   mount();
   await screen.findByRole("button", { name: /Open result: River/ });
-  fireEvent.click(screen.getByRole("button", { name: /Show provider tests/ }));
-  const tile = await screen.findByRole("button", { name: /Open provider test/ });
+  fireEvent.click(screen.getByRole("button", { name: /Show test files/ }));
+  const tile = await screen.findByRole("button", { name: /Open test file/ });
   await waitFor(() =>
     expect(tile.querySelector("img")?.src).toContain("/owner/thumbs/t/run/demo.webm.jpg"),
   );

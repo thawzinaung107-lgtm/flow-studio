@@ -17,24 +17,15 @@ export const VIDEO_MODEL_ALLOWLIST = [
 export const MAX_PROMPT_CHARS = 4000;
 
 export type Provider = "topapi" | "flow2api";
-const PROVIDER_CODE = { topapi: "TPI", flow2api: "FPI" } as const;
-
 export function customerText(text: string) {
-  return text
-    .replace(/topapi/gi, PROVIDER_CODE.topapi)
-    .replace(/flow2api/gi, PROVIDER_CODE.flow2api);
+  return text.replace(/\b(?:topapi|flow2api|jcsdo|tpi|fpi|jpi)\b/gi, "service");
 }
 
-// Jobs and ledger entries keep their original labels, including older provider prefixes.
-// Only the display name changes. Model keys and billing routes stay untouched.
-export function customerModelLabel(label: string, provider?: Provider) {
-  const cleaned = customerText(label);
-  if (cleaned.endsWith(" · JPI")) return cleaned;
-  const prefix = /^(TPI|FPI)\s*·\s*/.exec(cleaned);
-  const code = provider
-    ? PROVIDER_CODE[provider]
-    : (prefix?.[1] ?? / · (TPI|FPI)$/.exec(cleaned)?.[1] ?? "TPI");
-  return cleaned.slice(prefix?.[0].length ?? 0).replace(/ · (TPI|FPI)$/, "") + " · " + code;
+// Stored labels may contain historical routing prefixes or suffixes.
+export function customerModelLabel(label: string, _provider?: Provider) {
+  return customerText(label
+    .replace(/^(?:topapi|flow2api|jcsdo|tpi|fpi|jpi)\s*·\s*/i, "")
+    .replace(/\s*·\s*(?:topapi|flow2api|jcsdo|tpi|fpi|jpi)$/i, ""));
 }
 
 export function customerLedgerNote(note: string) {
@@ -167,9 +158,8 @@ export function creditLabel(n: number) {
 }
 
 const SUBMIT_MESSAGES: Record<string, string> = {
-  generation_disabled: "Generation isn't switched on yet. An operator has to finish setup first.",
-  provider_unconfigured:
-    "The provider behind this model isn't connected yet. Nothing was sent or charged.",
+  generation_disabled: "Temporarily unavailable.",
+  provider_unconfigured: "This model is temporarily unavailable.",
   quote_changed: "Your free allowance or price changed. Review the updated cost before submitting.",
   insufficient_credits: "You don't have enough credits for this.",
   concurrency_limit:
@@ -182,7 +172,7 @@ const SUBMIT_MESSAGES: Record<string, string> = {
   bad_prompt: "Each prompt needs between 1 and 4000 characters.",
   bad_aspect_ratio: "Pick one of the listed shapes for this model.",
   bad_voice: "Pick a listed voice and keep its description under 600 characters.",
-  bad_source: "Choose your own completed FPI Omni clip with the same shape.",
+  bad_source: "Choose a compatible completed clip with the same shape.",
   bad_controls: "Check the duration, resolution and input mode for this model.",
   bad_images: "The attached images don't fit this mode or are no longer available. Add them again.",
   bad_request: "That request wasn't valid.",
@@ -192,11 +182,12 @@ export function submitErrorMessage(code: string): string {
 }
 
 export const JOB_STATUS_LABEL: Record<string, string> = {
-  queued: "Queued",
-  dispatching: "Starting",
-  running: "Generating",
-  needs_review: "Held for review",
+  queued: "Loading",
+  dispatching: "Loading",
+  running: "Loading",
+  needs_review: "Loading",
   succeeded: "Done",
-  failed: "Failed · credits returned",
-  canceled: "Canceled · credits returned",
+  failed: "Refunded",
+  canceled: "Canceled",
+  cancelled: "Canceled",
 };

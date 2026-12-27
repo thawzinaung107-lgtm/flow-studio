@@ -77,8 +77,8 @@ const VOICE_NAME: Record<string, string> = { aria: "Aria", helio: "Helio" };
 type PanelName = "settings" | "direction" | "attach";
 
 function shortName(model: ModelOption): string {
-  // The duration already appears in the summary. Keep the model code visible.
-  return model.label.replace(/ · \d+s(?= · (TPI|FPI)$)/, "");
+  // The duration already appears in the summary.
+  return model.label.replace(/ · \d+s$/, "");
 }
 
 /** How far the on-screen keyboard covers the page, so the dock can sit above it. */
@@ -429,7 +429,7 @@ export function Composer({ starterEnabled, draft, onChange, models, ready, maxBa
   if (draft.outputs > 1) summaryParts.push(`×${draft.outputs}`);
   const summary = summaryParts.join(" · ");
   const clipLine = topVideo
-    ? [draft.videoRatio, "10s", "sound on", `voice: ${draft.voice ? (VOICE_NAME[draft.voice] ?? draft.voice) : "provider default"}`, imageMode === "text" ? "text only" : `${IMAGE_MODE_LABEL[imageMode].toLowerCase()} (${slots.length})`].join(" · ")
+    ? [draft.videoRatio, "10s", "sound on", `voice: ${draft.voice ? (VOICE_NAME[draft.voice] ?? draft.voice) : "Auto"}`, imageMode === "text" ? "text only" : `${IMAGE_MODE_LABEL[imageMode].toLowerCase()} (${slots.length})`].join(" · ")
     : cap.durations ? [ratio, seconds+"s", size, source ? "Extend · "+source.prompt : IMAGE_MODE_LABEL[imageMode], ...(slots.length ? [slots.length+" attached"] : [])].join(" · ") : null;
   const costLine = !model ? "" : !jobs
     ? remaining?.[model.kind] ? `${remaining[model.kind]} free left · then ${creditLabel(model.credits)} each` : `${creditLabel(model.credits)} each`
@@ -463,7 +463,7 @@ export function Composer({ starterEnabled, draft, onChange, models, ready, maxBa
             <Suspense fallback={<PanelLoading />}>
               <VoiceTray
                 supported={cap.voice}
-                unsupportedText={draft.kind === "image" ? "Voice is for video clips. Images have no sound." : "This model chooses the voice automatically. To pick a voice, use Omni Flash · TPI."}
+                unsupportedText={draft.kind === "image" ? "Voice is for video clips. Images have no sound." : "This model chooses the voice automatically. To pick a voice, use Omni Flash."}
                 switchLabel={topModel ? topModel.label : null}
                 onSwitch={useTopModel}
                 draft={draft}
@@ -626,7 +626,7 @@ export function Composer({ starterEnabled, draft, onChange, models, ready, maxBa
       <ResponsivePanel open={panel === "settings"} onOpenChange={(open) => setPanel(open ? "settings" : null)} title="Model and settings" description="Only options the selected model really accepts." anchorRef={dockRef} align="end">
         <SettingsPanel
           seconds={seconds} sources={sources.data ?? []} sourceId={source?.id ?? ""} onSource={setSourceId}
-          sourceNote={!user ? "Sign in to choose a source clip." : sources.isPending ? "Loading clips…" : sources.isError ? "Unable to load clips." : "Choose one of your recent FPI Omni clips."}
+          sourceNote={!user ? "Sign in to choose a source clip." : sources.isPending ? "Loading clips…" : sources.isError ? "Unable to load clips." : "Choose one of your recent compatible clips."}
           draft={draft}
           onChange={onChange}
           models={models}

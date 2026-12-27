@@ -22,7 +22,7 @@ function DataUse() {
       </section>
       <section>
         <h2>When you create an image or video</h2>
-        <p>Enhance builds its preview in your browser. If you attach images while signed in, Studio uploads them before submission. When a job runs, the selected provider receives your prompt, supported settings and any reference images that job needs. Scene Flow keeps the job status, credit cost and results for your queue and library.</p>
+        <p>Enhance builds its preview in your browser. If you attach images while signed in, Studio uploads them before submission. When a job runs, the service processing your job receives your prompt, supported settings and any reference images that job needs. Scene Flow keeps the job status, credit cost and results for your queue and library.</p>
       </section>
       <section>
         <h2>When you submit payment proof</h2>

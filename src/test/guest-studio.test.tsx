@@ -50,9 +50,9 @@ vi.mock("@/lib/studio.functions", async (orig) => ({
   getAccount: async () => ({ balance: 0, isAdmin: false }),
   getCatalog: async () => ({
     models: [
-      { model_key: "image.medium", kind: "image", label: "Medium · TPI", provider: "topapi", credits: 1 },
-      { model_key: "video.veo-3.1-lite", kind: "video", label: "Veo Lite · FPI", provider: "flow2api", credits: 10 },
-      { model_key: "video.topapi.omni-flash-10s", kind: "video", label: "Omni Flash · 10s · TPI", provider: "topapi", credits: 30 },
+      { model_key: "image.medium", kind: "image", label: "Medium", provider: "topapi", credits: 1 },
+      { model_key: "video.veo-3.1-lite", kind: "video", label: "Veo Lite", provider: "flow2api", credits: 10 },
+      { model_key: "video.topapi.omni-flash-10s", kind: "video", label: "Omni Flash · 10s", provider: "topapi", credits: 30 },
     ],
     starterEnabled: true, ready: { image: true, flowVideo: false, topapiVideo: true }, maxActiveJobs: 3, maxBatchSize: 4,
     payments: { mode: "live", chatPurchase: { enabled: true, telegram: "https://t.me/aitoolsandnewsbydavid", messenger: "https://m.me/1142186085646810" }, methods: [
@@ -101,8 +101,8 @@ it.each([
   if (path === "/credits") {
     expect(screen.getByRole("link", { name: "Telegram" })).toHaveAttribute("href", "https://t.me/aitoolsandnewsbydavid");
     expect(screen.getByRole("link", { name: "Messenger" })).toHaveAttribute("href", "https://m.me/1142186085646810");
-    expect(screen.getByText("Veo Lite · FPI")).toBeInTheDocument();
-    expect(screen.getByText("Omni Flash · 10s · TPI")).toBeInTheDocument();
+    expect(screen.getByText("Veo Lite")).toBeInTheDocument();
+    expect(screen.getByText("Omni Flash · 10s")).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/TopAPI|Flow2API/i);
     expect(screen.getByText("20,000 MMK")).toBeInTheDocument();
     expect(screen.queryByText("30-day subscriptions")).toBeNull();
@@ -130,7 +130,7 @@ it("returns from sign-in with the edited example and settings, without submittin
   await waitFor(() => expect(screen.getByRole("textbox", { name: "Prompt" })).toHaveValue(edited));
   expect(router.state.location.pathname).toBe("/");
   expect(screen.getByRole("radio", { name: "Advanced" })).toHaveAttribute("aria-checked", "true");
-  expect(screen.getByTestId("settings-summary")).toHaveTextContent("Medium · TPI · 9:16");
+  expect(screen.getByTestId("settings-summary")).toHaveTextContent("Medium · 9:16");
   const generate = screen.getByRole("button", { name: "Generate" });
   await waitFor(() => expect(generate).toBeEnabled());
   fireEvent.click(generate);
@@ -151,7 +151,7 @@ it("restores video settings but never transfers account-specific image IDs", () 
 it("defaults video examples to a ready provider and shows its actual rate", async () => {
   visit("/");
   fireEvent.click(await screen.findByRole("button", { name: /Use example prompt: Bagan/ }));
-  expect(screen.getByTestId("settings-summary")).toHaveTextContent("Omni Flash · TPI · 10s");
+  expect(screen.getByTestId("settings-summary")).toHaveTextContent("Omni Flash · 10s");
   expect(screen.getByText("1 × 30 = 30 credits")).toBeInTheDocument();
 });
 
