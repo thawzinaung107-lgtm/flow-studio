@@ -11,6 +11,7 @@ import { dockerSandboxCreds, editorWorkerSnapshot, r2Env } from "./env.server";
 import { jcsdoConfig } from "./jcsdo.server";
 import { submitJobs } from "./jobs.server";
 import { presignGet, presignPut } from "./r2.server";
+import { acquireSandboxSlot, releaseSandboxSlot } from "./editor-sandbox.server";
 
 import { modelReady, STARTER, walletAllowance } from "../catalog";
 import { capabilityOf } from "../studio-options";
@@ -460,6 +461,7 @@ export async function startRender(
 
   void (async () => {
     let fork: Awaited<ReturnType<Sandboxes["create"]>> | null = null;
+    await acquireSandboxSlot();
     try {
       const storyboard = project.storyboard as Storyboard;
       const jobIds = sceneSlots(project);
@@ -513,6 +515,7 @@ export async function startRender(
       }).catch(() => undefined);
     } finally {
       await fork?.delete().catch(() => undefined);
+      releaseSandboxSlot();
     }
   })();
   return { ok: true };

@@ -35,6 +35,12 @@ import { presignGet } from "./r2.server";
 import { r2Head } from "./r2.server";
 import { thumbnailPath } from "../thumbnails";
 import {
+  acquireSandboxSlot,
+  releaseSandboxSlot,
+  sandboxSlotsBusy,
+  MAX_CONCURRENT_SANDBOXES,
+} from "./editor-sandbox.server";
+import {
   feedScenes,
   sceneRows,
   sceneSlots,
@@ -43,26 +49,9 @@ import {
   type SceneProgress,
 } from "./editor-generate.server";
 
-export const MAX_CONCURRENT_SANDBOXES = 8;
+export { MAX_CONCURRENT_SANDBOXES } from "./editor-sandbox.server";
 const AUDIO_LINK_SECONDS = 3600;
 const TRANSCRIBE_TIMEOUT_MS = 25 * 60 * 1000;
-
-let running = 0;
-const waiting: Array<() => void> = [];
-
-function acquireSlot(): Promise<void> {
-  if (running < MAX_CONCURRENT_SANDBOXES) {
-    running += 1;
-    return Promise.resolve();
-  }
-  return new Promise((resolve) => waiting.push(resolve));
-}
-
-function releaseSlot(): void {
-  const next = waiting.shift();
-  if (next) next();
-  else running = Math.max(0, running - 1);
-}
 
 async function transcribeInSandbox(audioUrl: string): Promise<{
   duration: number;
@@ -189,14 +178,14 @@ export async function startEditorAnalysis(
   if (status === "queued" || status === "analyzing") return { ok: true, status };
   if (project.storyboard || !["uploaded", "failed"].includes(status))
     return { ok: false, code: "not_uploaded" };
-  const willWait = running >= MAX_CONCURRENT_SANDBOXES;
+  const willWait = sandboxSlotsBusy();
   const claim = await changeProject(project, {
     status: willWait ? "queued" : "analyzing",
     error_message: null,
   });
   if (!claim) return { ok: false, code: "project_changed" };
   void (async () => {
-    await acquireSlot();
+    await acquireSandboxSlot();
     let current = claim;
     try {
       if (willWait) {
@@ -216,7 +205,7 @@ export async function startEditorAnalysis(
       console.error("[editor] analysis failed", projectId, error_message);
       await changeProject(current, { status: "failed", error_message }).catch(() => undefined);
     } finally {
-      releaseSlot();
+      releaseSandboxSlot();
     }
   })();
   return { ok: true, status: willWait ? "queued" : "analyzing" };

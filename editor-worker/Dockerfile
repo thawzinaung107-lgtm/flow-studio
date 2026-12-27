@@ -19,6 +19,12 @@ RUN pip install --no-cache-dir "ctranslate2==4.9.5" "transformers>=5" \
 FROM python:3.12-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg fonts-noto-core \
  && rm -rf /var/lib/apt/lists/* \
+ && mkdir -p /opt/editor/fonts \
+ && font="$(find /usr/share/fonts -type f -name NotoSansMyanmar-Regular.ttf -print -quit)" \
+ && if [ -n "$font" ]; then cp "$font" /opt/editor/fonts/NotoSansMyanmar-Regular.ttf; \
+    else python3 -c "import urllib.request; urllib.request.urlretrieve('https://github.com/googlefonts/noto-fonts/raw/main/hinted/ttf/NotoSansMyanmar/NotoSansMyanmar-Regular.ttf', '/opt/editor/fonts/NotoSansMyanmar-Regular.ttf')"; \
+    fi \
+ && test -s /opt/editor/fonts/NotoSansMyanmar-Regular.ttf \
  && pip install --no-cache-dir "faster-whisper==1.2.1" "av==13.1.0"
 COPY --from=model /opt/whisper-model /opt/whisper-model
 COPY transcribe.py /opt/editor/transcribe.py

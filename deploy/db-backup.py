@@ -15,23 +15,57 @@ URL = env["SUPABASE_URL"].rstrip("/")
 KEY = env["SUPABASE_SERVICE_ROLE_KEY"]
 TABLES = ["app_settings","model_prices","plans","payment_methods","payment_orders",
   "wallets","credit_ledger","jobs","saved_prompts","subscriptions","user_roles",
-  "sandboxes","sandbox_leases","video_inputs","admin_audit_log"]
+  "sandboxes","sandbox_leases","video_inputs","admin_audit_log","editor_projects",
+  "user_profiles","redeem_codes","redeem_code_redemptions","redeem_attempts"]
 
-def get(path):
-    req = urllib.request.Request(URL + path, headers={"apikey": KEY, "Accept": "application/json"})
+def get(path, extra_headers=None):
+    headers = {"apikey": KEY, "Accept": "application/json"}
+    headers.update(extra_headers or {})
+    req = urllib.request.Request(URL + path, headers=headers)
     if not KEY.startswith("sb_"):
         req.add_header("Authorization", "Bearer " + KEY)
     with urllib.request.urlopen(req, timeout=60) as r:
         return json.load(r)
 
+def get_table(table):
+    rows = []
+    start = 0
+    while True:
+        try:
+            page = get(
+                f"/rest/v1/{table}?select=*",
+                {"Range": f"{start}-{start + 999}", "Range-Unit": "items"},
+            )
+        except urllib.error.HTTPError as e:
+            if e.code == 416:
+                break
+            raise
+        if not isinstance(page, list):
+            raise ValueError("PostgREST returned a non-list page")
+        rows.extend(page)
+        if len(page) < 1000:
+            break
+        start += 1000
+    return rows
+
 data = {"taken_at": datetime.now().isoformat(), "tables": {}}
 for t in TABLES:
     try:
-        data["tables"][t] = get(f"/rest/v1/{t}?select=*&limit=10000")
+        data["tables"][t] = get_table(t)
     except Exception as e:
         data["tables"][t] = {"error": str(e)[:200]}
 try:
-    users = get("/auth/v1/admin/users?per_page=1000").get("users", [])
+    users = []
+    page_number = 1
+    while True:
+        page = get(f"/auth/v1/admin/users?page={page_number}&per_page=1000")
+        page_users = page.get("users", [])
+        if not isinstance(page_users, list):
+            raise ValueError("Auth admin returned a non-list user page")
+        users.extend(page_users)
+        if len(page_users) < 1000:
+            break
+        page_number += 1
     # Keep identity fields only, never password hashes or tokens.
     data["auth_users"] = [{k: u.get(k) for k in
         ("id","email","email_confirmed_at","created_at","last_sign_in_at","user_metadata")} for u in users]

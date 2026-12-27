@@ -16,8 +16,11 @@ import unicodedata
 import urllib.request
 
 FONT_URL = "https://github.com/googlefonts/noto-fonts/raw/main/hinted/ttf/NotoSansMyanmar/NotoSansMyanmar-Regular.ttf"
-FONT_DIR = "/tmp/editor-fonts"
-FONT_PATH = os.path.join(FONT_DIR, "NotoSansMyanmar-Regular.ttf")
+BAKED_FONT_PATH = "/opt/editor/fonts/NotoSansMyanmar-Regular.ttf"
+SYSTEM_FONT_PATH = "/usr/share/fonts/truetype/noto/NotoSansMyanmar-Regular.ttf"
+RUNTIME_FONT_DIR = "/tmp/editor-fonts"
+FONT_DIR = next((os.path.dirname(path) for path in (BAKED_FONT_PATH, SYSTEM_FONT_PATH)
+                 if os.path.isfile(path)), RUNTIME_FONT_DIR)
 
 
 def run(cmd):
@@ -33,6 +36,17 @@ def download(url, path):
             if not chunk:
                 break
             f.write(chunk)
+
+
+def ensure_font():
+    for path in (BAKED_FONT_PATH, SYSTEM_FONT_PATH):
+        if os.path.isfile(path):
+            return os.path.dirname(path)
+    os.makedirs(RUNTIME_FONT_DIR, exist_ok=True)
+    runtime_path = os.path.join(RUNTIME_FONT_DIR, "NotoSansMyanmar-Regular.ttf")
+    if not os.path.isfile(runtime_path):
+        download(FONT_URL, runtime_path)
+    return RUNTIME_FONT_DIR
 
 
 def ass_time(sec):
@@ -151,10 +165,10 @@ def write_captions(manifest, ass):
                 f.write(f"Dialogue: 0,{ass_time(a)},{ass_time(b)},Default,{page}\n")
 
 
-def caption_filter(path):
+def caption_filter(path, fonts_dir=FONT_DIR):
     # The generic subtitles filter can use simple shaping even with HarfBuzz
     # installed. Myanmar requires reordering before drawing vowels and medials.
-    return f"ass=filename={path}:shaping=complex:fontsdir={FONT_DIR}"
+    return f"ass=filename={path}:shaping=complex:fontsdir={fonts_dir}"
 
 
 def main():
@@ -164,12 +178,11 @@ def main():
     work = "/tmp/render"
     os.makedirs(work, exist_ok=True)
 
-    os.makedirs(FONT_DIR, exist_ok=True)
-    if not os.path.exists(FONT_PATH) and not os.path.exists("/usr/share/fonts/truetype/noto/NotoSansMyanmar-Regular.ttf"):
-        try:
-            download(FONT_URL, FONT_PATH)
-        except Exception as e:  # subtitles fall back to a system font
-            print("font download failed", e)
+    try:
+        font_dir = ensure_font()
+    except Exception as e:  # subtitles fall back to a system font
+        font_dir = FONT_DIR
+        print("font download failed", e)
 
     audio = f"{work}/audio"
     download(manifest["audioUrl"], audio)
@@ -223,7 +236,7 @@ def main():
     write_captions(manifest, ass)
 
     inputs = ["-i", joined, "-i", audio]
-    filters = [f"[0:v]{caption_filter(ass)},tpad=stop_mode=clone:stop_duration=1[v0]"]
+    filters = [f"[0:v]{caption_filter(ass, font_dir)},tpad=stop_mode=clone:stop_duration=1[v0]"]
     last = "[v0]"
     if logo:
         inputs += ["-i", logo]

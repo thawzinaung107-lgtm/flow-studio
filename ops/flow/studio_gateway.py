@@ -3,7 +3,9 @@ import asyncio
 import base64
 import hmac
 import json
+import os
 import re
+import tempfile
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from fastapi import Request
@@ -113,7 +115,8 @@ async def clip(routes, variant, text, images, ratio, job, source):
     output = ""
     async for chunk in routes._ensure_generation_handler().handle_generation(
             model=variant, prompt=text, images=images or None, stream=True,
-            video_media_id=media_id, base_url_override="https://flow2.uiuiufs.site"):
+            video_media_id=media_id,
+            base_url_override=os.environ.get("STUDIO_GATEWAY_BASE_URL", "https://flow2.uiuiufs.site")):
         raw = chunk.removeprefix("data:").strip()
         if raw in ("", "[DONE]"):
             continue
@@ -129,8 +132,23 @@ async def clip(routes, variant, text, images, ratio, job, source):
     found = re.search(r"""data-media-id=['"]([^'"]+)""", output)
     if job and variant.startswith(OMNI) and found and found[1] in _VIDEO_MEDIA_ORIGINS:
         SOURCES.mkdir(mode=0o700, parents=True, exist_ok=True)
-        with (SOURCES/job).open("x") as f:
-            json.dump({"id":found[1], "origin":_VIDEO_MEDIA_ORIGINS[found[1]], "ratio":ratio}, f)
+        tmp_path = None
+        try:
+            fd, tmp_name = tempfile.mkstemp(dir=SOURCES, prefix=f".{job}.", suffix=".tmp")
+            tmp_path = Path(tmp_name)
+            os.fchmod(fd, 0o600)
+            with os.fdopen(fd, "w") as f:
+                json.dump({"id":found[1], "origin":_VIDEO_MEDIA_ORIGINS[found[1]], "ratio":ratio}, f)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp_path, SOURCES / job)
+            tmp_path = None
+        finally:
+            if tmp_path is not None:
+                try:
+                    tmp_path.unlink()
+                except FileNotFoundError:
+                    pass
     return JSONResponse({"candidates":[{"content":{"parts":routes._build_video_parts_from_uri(links[0])}}]},
                         headers=HEADERS)
 
