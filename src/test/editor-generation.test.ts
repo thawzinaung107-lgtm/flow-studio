@@ -114,7 +114,7 @@ describe("Editor scene queue", () => {
       expect(mocks.submit).toHaveBeenCalledWith(
         "owner",
         "editor-same-run-0",
-        [expect.objectContaining({ aspectRatio: "1:1" })],
+         [expect.objectContaining({ aspectRatio: "1:1" })],
         1,
         1,
       );

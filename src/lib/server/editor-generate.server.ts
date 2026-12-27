@@ -13,7 +13,7 @@ import { submitJobs } from "./jobs.server";
 import { presignGet, presignPut } from "./r2.server";
 import { acquireSandboxSlot, releaseSandboxSlot } from "./editor-sandbox.server";
 
-import { modelReady, STARTER, walletAllowance } from "../catalog";
+import { modelReady, STARTER, unitCost, walletAllowance } from "../catalog";
 import { capabilityOf } from "../studio-options";
 import { loadCatalog } from "./public.server";
 import {
@@ -62,9 +62,17 @@ async function pricing(userId: string) {
           !cap.extend && (kind === "image" || m.provider === "topapi" || cap.durations?.includes(8))
         );
       })
-      .sort((a, b) => a.credits - b.credits)[0];
+      .sort(
+        (a, b) =>
+          unitCost(a, { seconds: 8, resolution: "720p" }) -
+          unitCost(b, { seconds: 8, resolution: "720p" }),
+      )[0];
     return model
-      ? { modelKey: model.model_key, perScene: model.credits, free: free?.[kind] ?? 0 }
+      ? {
+          modelKey: model.model_key,
+          perScene: unitCost(model, { seconds: 8, resolution: "720p" }),
+          free: free?.[kind] ?? 0,
+        }
       : null;
   }
   return { image: offer("image"), video: offer("video"), balance: wallet.data?.balance ?? 0 };
@@ -393,7 +401,7 @@ export async function feedScenes(userId: string, projectId: string) {
             modelKey: run.modelKey,
             prompt,
             aspectRatio: sourceRatio(mode, project.aspect_ratio),
-            ...(mode === "video" ? { seconds: 8 } : {}),
+            ...(mode === "video" ? { seconds: 8, size: "720p" as const } : {}),
           },
         ],
         1,

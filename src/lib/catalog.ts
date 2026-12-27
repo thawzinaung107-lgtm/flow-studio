@@ -101,6 +101,29 @@ export interface ModelOption {
   credits: number;
 }
 
+export function isPerSecondVideoModel(
+  model: Pick<ModelOption, "model_key"> | null | undefined,
+): boolean {
+  return model?.model_key === "video.omni-1.2-flash" || model?.model_key === "video.omni-1.2-flash-extend";
+}
+
+export function unitCost(
+  model: Pick<ModelOption, "model_key" | "credits"> | null | undefined,
+  options?: { seconds?: number; resolution?: string },
+): number {
+  if (!model) return 0;
+  if (!isPerSecondVideoModel(model)) return model.credits;
+  const seconds = options?.seconds ?? 8;
+  const resolution = options?.resolution ?? "720p";
+  const rate = resolution === "360p" ? 1 : 3;
+  const extraRate = resolution === "360p" ? 2 : 6;
+  return Math.min(seconds, 10) * rate + Math.max(seconds - 10, 0) * extraRate;
+}
+
+export function modelRateLabel(model: Pick<ModelOption, "model_key" | "credits">): string {
+  return isPerSecondVideoModel(model) ? "1–3 cr/s" : creditLabel(model.credits);
+}
+
 export interface QuoteLine {
   prompt: string;
   credits: number;
@@ -147,10 +170,12 @@ export function outputCost(
   model: ModelOption | undefined,
   jobs: number,
   remaining?: Allowance | null,
+  options?: { seconds?: number; resolution?: string },
 ) {
   const free = model ? Math.min(jobs, remaining?.[model.kind] ?? 0) : 0;
   const paid = jobs - free;
-  return { free, paid, total: paid * (model?.credits ?? 0) };
+  const unit = unitCost(model, options);
+  return { free, paid, unit, total: paid * unit };
 }
 
 export function creditLabel(n: number) {

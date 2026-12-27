@@ -164,7 +164,7 @@ export function Composer({ starterEnabled, draft, onChange, models, ready, maxBa
   const finalPrompts = rawPrompts.map((p) => composePrompt(p, suffix));
   const jobs = finalPrompts.length * draft.outputs;
   const remaining = user && account.data ? account.data.remaining ?? (starterEnabled ? STARTER : null) : null;
-  const { free, paid, total } = outputCost(model, jobs, remaining);
+  const { free, paid, unit, total } = outputCost(model, jobs, remaining, { seconds, resolution: size });
   const maxJobs = Math.min(maxBatchSize, maxActiveJobs);
   const directionCount = guidanceCount(draft.guidance, draft.kind);
 
@@ -432,9 +432,9 @@ export function Composer({ starterEnabled, draft, onChange, models, ready, maxBa
     ? [draft.videoRatio, "10s", "sound on", `voice: ${draft.voice ? (VOICE_NAME[draft.voice] ?? draft.voice) : "Auto"}`, imageMode === "text" ? "text only" : `${IMAGE_MODE_LABEL[imageMode].toLowerCase()} (${slots.length})`].join(" · ")
     : cap.durations ? [ratio, seconds+"s", size, source ? "Extend · "+source.prompt : IMAGE_MODE_LABEL[imageMode], ...(slots.length ? [slots.length+" attached"] : [])].join(" · ") : null;
   const costLine = !model ? "" : !jobs
-    ? remaining?.[model.kind] ? `${remaining[model.kind]} free left · then ${creditLabel(model.credits)} each` : `${creditLabel(model.credits)} each`
-    : free ? `${free} free${paid ? ` + ${paid} × ${model.credits}` : ""} = ${creditLabel(total)}`
-    : `${jobs} × ${model.credits} = ${creditLabel(total)}`;
+    ? remaining?.[model.kind] ? `${remaining[model.kind]} free left · then ${creditLabel(unit)} each` : `${creditLabel(unit)} each`
+    : free ? `${free} free${paid ? ` + ${paid} × ${unit}` : ""} = ${creditLabel(total)}`
+    : `${jobs} × ${unit} = ${creditLabel(total)}`;
   const notice = blocker
     ? { tone: "text-destructive", text: blocker, alert: true }
     : !kindReady
@@ -634,6 +634,7 @@ export function Composer({ starterEnabled, draft, onChange, models, ready, maxBa
           cap={cap}
           ready={ready}
           jobs={jobs}
+          unit={unit}
           maxJobs={maxJobs}
           presets={settingsPresets}
           presetScope={scopeName}

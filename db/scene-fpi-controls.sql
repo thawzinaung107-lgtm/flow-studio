@@ -11,6 +11,18 @@ language sql immutable set search_path='' as $$
     || case when item ? 'source_job' then jsonb_build_object('source_job',item->'source_job') else '{}'::jsonb end
 $$;
 
+create or replace function public.scene_flow_credit_cost(model_key text, base_credits integer, options jsonb)
+returns integer language plpgsql immutable set search_path='' as $$
+declare
+  sec integer := coalesce((options->>'duration')::integer, 8);
+  res text := coalesce(options->>'resolution', '720p');
+begin
+  if model_key not in ('video.omni-1.2-flash','video.omni-1.2-flash-extend') then return base_credits; end if;
+  if res = '360p' then return least(sec, 10) * 1 + greatest(sec - 10, 0) * 2; end if;
+  return least(sec, 10) * 3 + greatest(sec - 10, 0) * 6;
+end
+$$;
+
 create or replace function public.scene_flow_valid(model text, i jsonb) returns boolean
 language plpgsql immutable set search_path='' as $$
 declare
@@ -38,8 +50,8 @@ begin
   end if;
   return false;
 end $$;
-revoke execute on function public.scene_flow_valid(text,jsonb), public.scene_flow_options(jsonb) from public, anon, authenticated;
-grant execute on function public.scene_flow_valid(text,jsonb), public.scene_flow_options(jsonb) to service_role;
+revoke execute on function public.scene_flow_valid(text,jsonb), public.scene_flow_options(jsonb), public.scene_flow_credit_cost(text,integer,jsonb) from public, anon, authenticated;
+grant execute on function public.scene_flow_valid(text,jsonb), public.scene_flow_options(jsonb), public.scene_flow_credit_cost(text,integer,jsonb) to service_role;
 
 alter table public.model_prices drop constraint model_prices_image_provider,
   add constraint model_prices_image_provider check (kind='video' or provider='topapi' or
@@ -114,7 +126,7 @@ begin
         if owned <> cnt then return jsonb_build_object('ok', false, 'code', 'bad_images'); end if;
       end if;
     elsif m <> 'text' or cnt <> 0 then return jsonb_build_object('ok', false, 'code', 'bad_images'); end if;
-    cost := mp.credits; free_kind := null; free_revision := null;
+    cost := public.scene_flow_credit_cost(mp.model_key, mp.credits, vi); free_kind := null; free_revision := null;
     if s.starter_enabled and mp.kind = 'image' and w.free_images > 0 then w.free_images := w.free_images - 1; cost := 0; free_kind := 'image'; free_revision := w.free_images_revision;
     elsif s.starter_enabled and mp.kind = 'video' and w.free_videos > 0 then w.free_videos := w.free_videos - 1; cost := 0; free_kind := 'video'; free_revision := w.free_videos_revision;
     end if;

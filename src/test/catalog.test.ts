@@ -1,17 +1,42 @@
 import { describe, expect, it } from "vitest";
-import { customerModelLabel, customerText, customerLedgerNote, JOB_STATUS_LABEL, submitErrorMessage, outputCost, walletAllowance, STARTER, modelReady, promptLength, providerConnected, quote, readiness, splitBatchPrompts, type ModelOption } from "@/lib/catalog";
+import { customerModelLabel, customerText, customerLedgerNote, JOB_STATUS_LABEL, submitErrorMessage, outputCost, walletAllowance, STARTER, modelReady, modelRateLabel, promptLength, providerConnected, quote, readiness, splitBatchPrompts, type ModelOption, unitCost } from "@/lib/catalog";
 
 const model: ModelOption = { model_key: "image.grok.medium", kind: "image", provider: "topapi", label: "Grok", blurb: "", credits: 6 };
 
 describe("credit quote", () => {
   it("counts free outputs per kind across models and prices only the remainder", () => {
-    expect(outputCost({ ...model, credits: 1 }, 4, STARTER)).toEqual({ free: 3, paid: 1, total: 1 });
+    expect(outputCost({ ...model, credits: 1 }, 4, STARTER)).toEqual({ free: 3, paid: 1, unit: 1, total: 1 });
     const video = { ...model, kind: "video" as const, credits: 30 };
     expect(outputCost(video, 2, STARTER).total).toBe(0);
     expect(outputCost(video, 3, STARTER).total).toBe(30);
     expect(outputCost(video, 2, walletAllowance({ free_videos: 0, free_images: 3 })).total).toBe(60);
     expect(outputCost(video, 1, walletAllowance({ balance: 100 })).total).toBe(30);
     expect(walletAllowance(null)).toBeNull();
+  });
+  it("applies Omni Flash 1.2 pricing by duration and resolution", () => {
+    const omni = { ...model, kind: "video" as const, model_key: "video.omni-1.2-flash", credits: 30 };
+    const extend = { ...omni, model_key: "video.omni-1.2-flash-extend" };
+    const cases = [[3, 3], [8, 8], [10, 10], [12, 14], [15, 20]] as const;
+    for (const [seconds, expected] of cases) expect(unitCost(omni, { seconds, resolution: "360p" })).toBe(expected);
+    for (const [seconds, expected] of [[3, 9], [8, 24], [10, 30], [12, 42], [15, 60]] as const) {
+      expect(unitCost(omni, { seconds, resolution: "720p" })).toBe(expected);
+    }
+    for (const seconds of [3, 8, 10] as const) {
+      expect(unitCost(extend, { seconds, resolution: "720p" })).toBe(seconds * 3);
+    }
+    expect(unitCost(extend, { seconds: 8, resolution: "360p" })).toBe(8);
+    expect(unitCost(omni)).toBe(24);
+    expect(modelRateLabel(omni)).toBe("1–3 cr/s");
+  });
+  it("keeps Veo and image models flat", () => {
+    const veo = { ...model, kind: "video" as const, model_key: "video.veo-3.1-lite", credits: 10 };
+    for (const seconds of [4, 6, 8] as const) expect(unitCost(veo, { seconds, resolution: "720p" })).toBe(10);
+    expect(unitCost(model, { seconds: 15, resolution: "360p" })).toBe(6);
+  });
+  it("combines starter free outputs with dynamic paid pricing", () => {
+    const omni = { ...model, kind: "video" as const, model_key: "video.omni-1.2-flash", credits: 30 };
+    expect(outputCost(omni, 3, { video: 2, image: 0 }, { seconds: 12, resolution: "720p" })).toEqual({ free: 2, paid: 1, unit: 42, total: 42 });
+    expect(outputCost(omni, 2, STARTER, { seconds: 15, resolution: "360p" })).toEqual({ free: 2, paid: 0, unit: 20, total: 0 });
   });
   it("charges the model's whole-credit price once per prompt", () => {
     const q = quote(model, ["a", "b", "c"]);
