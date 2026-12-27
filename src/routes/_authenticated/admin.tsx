@@ -52,6 +52,7 @@ import {
   updateSettingsFn,
   updateChatPurchaseSettingsFn,
 } from "@/lib/admin.functions";
+import { DEFAULT_VIDEO_RATES, isPerSecondVideoModel, type VideoRates } from "@/lib/catalog";
 import { formatMmk, isPaymentMethod, METHOD_LABEL, type PaymentMethodKey } from "@/lib/payments";
 import { accountQuery, dashboardQuery } from "@/lib/queries";
 
@@ -261,13 +262,17 @@ function Admin() {
       ),
   });
   const model = useMutation({
-    mutationFn: (v: { modelKey: string; credits: number; active: boolean }) =>
-      updateModel({ data: v }),
+    mutationFn: (v: {
+      modelKey: string;
+      active: boolean;
+      credits?: number;
+      videoRates?: VideoRates;
+    }) => updateModel({ data: v }),
     onSuccess: () => {
       toast.success("Price saved");
       refresh();
     },
-    onError: fail,
+    onError: () => toast.error("Price not saved. Check your connection and try again."),
   });
   const plan = useMutation({
     mutationFn: (v: {
@@ -703,22 +708,49 @@ function Admin() {
 
         <TabsContent value="pricing" className="space-y-4">
           <Card
-            title="Model prices (credits per job)"
-            aside={<span className="text-xs text-muted-foreground">Paid rate per output</span>}
+            title="Model prices"
+            aside={
+              <span className="text-xs text-muted-foreground">
+                Credits per output unless marked per second
+              </span>
+            }
           >
             <ul className="divide-y divide-border">
-              {data.models.map((m) => (
-                <PriceRow
-                  key={m.model_key}
-                  label={m.label}
-                  a={m.credits}
-                  active={m.active}
-                  busy={model.isPending}
-                  onSave={(credits, _b, active) =>
-                    model.mutate({ modelKey: m.model_key, credits, active })
-                  }
-                />
-              ))}
+              {data.models.map((m) =>
+                isPerSecondVideoModel(m) ? (
+                  <AdminPricingRateFields
+                    key={`${m.model_key}:${m.active}:${JSON.stringify(m.video_rates)}`}
+                    label={m.label}
+                    rates={m.video_rates ?? DEFAULT_VIDEO_RATES}
+                    extend={m.model_key === "video.omni-1.2-flash-extend"}
+                    active={m.active}
+                    busy={model.isPending}
+                    saving={model.isPending && model.variables?.modelKey === m.model_key}
+                    saved={
+                      !model.isPending &&
+                      model.isSuccess &&
+                      model.variables?.modelKey === m.model_key
+                    }
+                    failed={
+                      !model.isPending && model.isError && model.variables?.modelKey === m.model_key
+                    }
+                    onSave={(videoRates, active) =>
+                      model.mutate({ modelKey: m.model_key, videoRates, active })
+                    }
+                  />
+                ) : (
+                  <PriceRow
+                    key={`${m.model_key}:${m.active}:${m.credits}`}
+                    label={m.label}
+                    a={m.credits}
+                    active={m.active}
+                    busy={model.isPending}
+                    onSave={(credits, _b, active) =>
+                      model.mutate({ modelKey: m.model_key, credits, active })
+                    }
+                  />
+                ),
+              )}
             </ul>
           </Card>
         </TabsContent>
@@ -1034,8 +1066,8 @@ function ReviewOrder({
             onCheckedChange={(v) => setChecked(v === true)}
           />
           <span>
-            I checked the amount, time and receipt reference against our {method} statement
-            and confirmed this transfer has not already been credited.
+            I checked the amount, time and receipt reference against our {method} statement and
+            confirmed this transfer has not already been credited.
           </span>
         </Label>
       ) : (
@@ -1092,7 +1124,11 @@ function ChatPurchaseCard({
   return (
     <Card
       title="Chat purchase links (Messenger / Telegram)"
-      aside={<span className="text-xs text-muted-foreground">Shown under Buy a redeem code on Credits</span>}
+      aside={
+        <span className="text-xs text-muted-foreground">
+          Shown under Buy a redeem code on Credits
+        </span>
+      }
     >
       <div className="grid gap-3 sm:grid-cols-2">
         <div className="space-y-1.5">
@@ -1298,6 +1334,115 @@ function PlanRow({
   );
 }
 
+export function AdminPricingRateFields({
+  label,
+  rates,
+  extend,
+  active,
+  busy,
+  saving,
+  saved,
+  failed,
+  onSave,
+}: {
+  label: string;
+  rates: VideoRates;
+  extend: boolean;
+  active: boolean;
+  busy: boolean;
+  saving: boolean;
+  saved: boolean;
+  failed: boolean;
+  onSave: (rates: VideoRates, active: boolean) => void;
+}) {
+  const [on, setOn] = useState(active);
+  const [draft, setDraft] = useState(() => ({
+    low: String(rates.low),
+    high: String(rates.high),
+    lowExtra: String(rates.lowExtra),
+    highExtra: String(rates.highExtra),
+  }));
+  const fields: [keyof VideoRates, string][] = [
+    ["low", "360p · first 10s"],
+    ["high", "720p · first 10s"],
+  ];
+  if (!extend) fields.push(["lowExtra", "360p · after 10s"], ["highExtra", "720p · after 10s"]);
+  const next = { ...rates };
+  for (const [key] of fields) next[key] = Number(draft[key]);
+  const dirty = on !== active || fields.some(([key]) => next[key] !== rates[key]);
+  const invalid = (key: keyof VideoRates) =>
+    !Number.isInteger(next[key]) || next[key] < 1 || next[key] > 10000;
+  const valid = fields.every(([key]) => !invalid(key));
+  return (
+    <li className="space-y-3 py-4">
+      <div className="flex items-center gap-2">
+        <div className="mr-auto text-sm">
+          <p>{label}</p>
+          <p className="text-xs text-muted-foreground">
+            Credits per second{extend ? " · 10s maximum" : ""}
+          </p>
+        </div>
+        <Switch
+          aria-label={`${label}: available`}
+          checked={on}
+          disabled={busy}
+          onCheckedChange={setOn}
+        />
+        <Button
+          size="sm"
+          variant="outline"
+          className="min-h-11 sm:min-h-9"
+          disabled={!dirty || !valid || busy}
+          onClick={() => onSave(next, on)}
+        >
+          {saving ? "Saving…" : "Save"}
+        </Button>
+      </div>
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        {fields.map(([key, caption]) => (
+          <label key={key} className="space-y-1 text-xs text-muted-foreground">
+            <span>{caption}</span>
+            <Input
+              aria-label={`${label}: ${caption}, credits per second`}
+              id={`rate-${label.replace(/[^a-z0-9]+/gi, "-")}-${key}`}
+              type="number"
+              min={1}
+              max={10000}
+              step={1}
+              required
+              disabled={busy}
+              value={draft[key]}
+              aria-invalid={invalid(key)}
+              aria-describedby={
+                invalid(key) ? `rate-error-${label.replace(/[^a-z0-9]+/gi, "-")}-${key}` : undefined
+              }
+              className={invalid(key) ? "border-destructive text-foreground" : "text-foreground"}
+              onChange={(e) => setDraft({ ...draft, [key]: e.target.value })}
+            />
+            {invalid(key) && (
+              <span
+                id={`rate-error-${label.replace(/[^a-z0-9]+/gi, "-")}-${key}`}
+                className="block text-destructive"
+              >
+                Enter a whole number from 1 to 10,000 credits per second.
+              </span>
+            )}
+          </label>
+        ))}
+      </div>
+      <p aria-live="polite" className="min-h-5 text-xs">
+        {saving ? <span className="text-muted-foreground">Saving rates…</span> : null}
+        {!saving && saved ? <span className="text-success">Rates saved.</span> : null}
+        {!saving && failed ? (
+          <span role="alert" className="text-destructive">
+            Couldn’t save these rates. Your previous rates are unchanged; try again.
+          </span>
+        ) : null}
+      </p>
+    </li>
+  );
+}
+
 function PriceRow({
   label,
   a,
@@ -1323,6 +1468,7 @@ function PriceRow({
   const valid =
     Number.isInteger(Number(va)) &&
     Number(va) > 0 &&
+    (active === undefined || Number(va) <= 10000) &&
     (b === undefined || (Number.isInteger(Number(vb)) && Number(vb) >= 0));
   return (
     <li className="grid items-center gap-2 py-2.5 sm:grid-cols-[minmax(0,1fr)_auto] sm:gap-3">
@@ -1333,6 +1479,7 @@ function PriceRow({
           type="number"
           min={1}
           className="h-9 w-20"
+          max={active === undefined ? undefined : 10000}
           value={va}
           onChange={(e) => setVa(e.target.value)}
         />

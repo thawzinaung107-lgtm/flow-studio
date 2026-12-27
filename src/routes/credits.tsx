@@ -20,7 +20,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { useAuth } from "@/hooks/use-auth";
-import { STARTER, STARTER_PACK, modelRateLabel, modelReady } from "@/lib/catalog";
+import { STARTER, STARTER_PACK, modelPricingLabel, modelReady } from "@/lib/catalog";
 import {
   formatMmk,
   isPaymentMethod,
@@ -232,7 +232,7 @@ function Credits() {
                     </span>
                   )}
                 </span>
-                <span className="shrink-0 font-mono tabular-nums">{modelRateLabel(m)}</span>
+                <span className="max-w-[55%] whitespace-normal text-right font-mono tabular-nums">{modelPricingLabel(m)}</span>
               </li>
             ))}
           </ul>

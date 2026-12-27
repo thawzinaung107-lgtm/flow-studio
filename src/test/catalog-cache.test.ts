@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { cachePublicCatalog } from "@/lib/server/catalog-cache.server";
+import { cachePublicCatalog, invalidatePublicCatalog } from "@/lib/server/catalog-cache.server";
 
 afterEach(() => { vi.useRealTimers(); });
 
@@ -24,4 +24,19 @@ it("never serves an expired catalog on failure or caches a rejected request", as
   vi.advanceTimersByTime(10_001);
   await expect(load()).rejects.toThrow("offline");
   expect(await load()).toBe("fresh");
+});
+
+it("does not let a pre-save read replace the new price", async () => {
+  let resolve!: (value: number) => void;
+  const old = new Promise<number>((done) => { resolve = done; });
+  const read = vi.fn().mockReturnValueOnce(old).mockResolvedValueOnce(42).mockResolvedValueOnce(55);
+  const load = cachePublicCatalog(read);
+  const first = load();
+  invalidatePublicCatalog();
+  expect(await load()).toBe(42);
+  resolve(24);
+  await first;
+  expect(await load()).toBe(42);
+  invalidatePublicCatalog();
+  expect(await load()).toBe(55);
 });

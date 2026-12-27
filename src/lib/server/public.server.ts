@@ -1,3 +1,4 @@
+import { pricingClient } from "./pricing.server";
 import { createClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
@@ -48,7 +49,7 @@ async function fetchCatalog() {
   // A Supabase builder executes once per await. Share its actual promise.
   const settingsRequest = Promise.resolve(db.from("app_settings").select("*").single());
   const [models, plans, settings, ready, payments] = await Promise.all([
-    db.from("model_prices").select("model_key, kind, provider, label, blurb, credits").eq("active", true).order("sort"),
+    pricingClient(db).from("model_prices").select("model_key, kind, provider, label, blurb, credits, video_rates").eq("active", true).order("sort"),
     db.from("plans").select("id, key, name, kind, credits, price_mmk, price_mmk_confirmed, period_days, blurb").eq("active", true).order("sort"),
     settingsRequest,
     providerReadiness(),

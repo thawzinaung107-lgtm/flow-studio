@@ -1,3 +1,4 @@
+import { modelPriceInput } from "./model-pricing";
 import { createServerFn } from "@tanstack/react-start";
 import { setResponseHeader } from "@tanstack/react-start/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -125,17 +126,9 @@ export const updateSettingsFn = createServerFn({ method: "POST" })
 
 export const updateModelFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((d) =>
-    z
-      .object({
-        modelKey: z.string().max(64),
-        credits: z.number().int().min(1).max(100000),
-        active: z.boolean(),
-      })
-      .parse(d),
-  )
+  .inputValidator((d) => modelPriceInput.parse(d))
   .handler(async ({ data, context }) => {
-    await updateModel(await requireAdmin(context), data.modelKey, data.credits, data.active);
+    await updateModel(await requireAdmin(context), data);
     return { ok: true };
   });
 

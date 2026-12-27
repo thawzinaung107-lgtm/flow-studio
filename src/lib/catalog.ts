@@ -92,7 +92,11 @@ export function isTopapiVideo(model: Routed | undefined): boolean {
   return model?.kind === "video" && model.provider === "topapi";
 }
 
+export type VideoRates = { low: number; high: number; lowExtra: number; highExtra: number };
+export const DEFAULT_VIDEO_RATES: VideoRates = { low: 1, high: 3, lowExtra: 2, highExtra: 6 };
+
 export interface ModelOption {
+  video_rates?: VideoRates | null;
   model_key: string;
   kind: JobKind;
   provider: Provider;
@@ -108,20 +112,30 @@ export function isPerSecondVideoModel(
 }
 
 export function unitCost(
-  model: Pick<ModelOption, "model_key" | "credits"> | null | undefined,
+  model: Pick<ModelOption, "model_key" | "credits" | "video_rates"> | null | undefined,
   options?: { seconds?: number; resolution?: string },
 ): number {
   if (!model) return 0;
   if (!isPerSecondVideoModel(model)) return model.credits;
   const seconds = options?.seconds ?? 8;
   const resolution = options?.resolution ?? "720p";
-  const rate = resolution === "360p" ? 1 : 3;
-  const extraRate = resolution === "360p" ? 2 : 6;
+  const rates = model.video_rates ?? DEFAULT_VIDEO_RATES;
+  const rate = resolution === "360p" ? rates.low : rates.high;
+  const extraRate = resolution === "360p" ? rates.lowExtra : rates.highExtra;
   return Math.min(seconds, 10) * rate + Math.max(seconds - 10, 0) * extraRate;
 }
 
-export function modelRateLabel(model: Pick<ModelOption, "model_key" | "credits">): string {
-  return isPerSecondVideoModel(model) ? "1–3 cr/s" : creditLabel(model.credits);
+export function modelRateLabel(model: Pick<ModelOption, "model_key" | "credits" | "video_rates">): string {
+  if (!isPerSecondVideoModel(model)) return creditLabel(model.credits);
+  const { low, high } = model.video_rates ?? DEFAULT_VIDEO_RATES;
+  return low === high ? `${low} cr/s` : `${Math.min(low, high)}–${Math.max(low, high)} cr/s`;
+}
+
+export function modelPricingLabel(model: Pick<ModelOption, "model_key" | "credits" | "video_rates">) {
+  if (!isPerSecondVideoModel(model)) return modelRateLabel(model);
+  const { low, high, lowExtra, highExtra } = model.video_rates ?? DEFAULT_VIDEO_RATES;
+  const base = `360p: ${low} · 720p: ${high} cr/s`;
+  return model.model_key.endsWith("-extend") ? base : `${base} · After 10s: ${lowExtra} / ${highExtra} cr/s`;
 }
 
 export interface QuoteLine {
@@ -148,7 +162,7 @@ export function promptLength(text: string): number {
 /** Whole-credit estimate for display. The server charges from its own price table. */
 export function quote(model: ModelOption | undefined, prompts: string[]): Quote {
   if (!model) return { lines: [], total: 0 };
-  const lines = prompts.map((prompt) => ({ prompt, credits: model.credits }));
+  const lines = prompts.map((prompt) => ({ prompt, credits: unitCost(model) }));
   return { lines, total: lines.reduce((sum, line) => sum + line.credits, 0) };
 }
 

@@ -11,7 +11,7 @@ import { Textarea } from "@/components/ui/textarea";
 import {
   ASPECT_RATIOS,
   creditLabel,
-  modelRateLabel,
+  modelPricingLabel,
   MAX_PROMPT_CHARS,
   MAX_VOICE_DESCRIPTION,
   modelReady,
@@ -129,7 +129,7 @@ export function SettingsPanel({ seconds,sourceId,sourceNote,onSource,sources,dra
                 <span className="min-w-0">
                   <span className="block truncate text-sm font-medium">{m.label}</span>
                   <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
-                    <span className="font-mono tabular-nums text-foreground">{modelRateLabel(m)}</span>
+                    <span className="whitespace-normal font-mono tabular-nums text-foreground">{modelPricingLabel(m)}</span>
                     <span className="inline-flex items-center gap-1">
                       <span aria-hidden className={`size-1.5 rounded-full ${on ? "bg-success" : "bg-muted-foreground/50"}`} />
                       {on ? "Ready" : "Currently unavailable"}

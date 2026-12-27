@@ -1,3 +1,7 @@
+import { invalidatePublicCatalog } from "./catalog-cache.server";
+import type { z } from "zod";
+import type { modelPriceInput } from "../model-pricing";
+import { pricingClient } from "./pricing.server";
 // Operations logic. Every caller has already proven the admin role with the signed-in user's
 // own client before reaching these helpers.
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -72,9 +76,9 @@ export async function loadDashboard() {
       .select("sandbox_id")
       .is("released_at", null)
       .gt("expires_at", new Date().toISOString()),
-    db
+    pricingClient(db)
       .from("model_prices")
-      .select("model_key, kind, provider, label, credits, active")
+      .select("model_key, kind, provider, label, credits, active, video_rates")
       .order("sort"),
     db
       .from("plans")
@@ -256,16 +260,14 @@ export async function updateSettings(adminId: string, patch: Record<string, bool
   await audit(adminId, "settings.update", "app_settings", patch);
 }
 
-export async function updateModel(
-  adminId: string,
-  modelKey: string,
-  credits: number,
-  active: boolean,
-) {
-  ok(
-    await supabaseAdmin.from("model_prices").update({ credits, active }).eq("model_key", modelKey),
-  );
-  await audit(adminId, "model.update", modelKey, { credits, active });
+export async function updateModel(adminId: string, input: z.infer<typeof modelPriceInput>) {
+  const { modelKey, active, credits, videoRates } = input;
+  if (!videoRates && credits === undefined) throw new Error("Missing model price");
+  const patch = credits !== undefined ? { credits, active } : { video_rates: videoRates!, active };
+  ok(await pricingClient(supabaseAdmin).from("model_prices").update(patch)
+    .eq("model_key", modelKey).select("model_key").single());
+  invalidatePublicCatalog();
+  await audit(adminId, "model.update", modelKey, videoRates ? { ...videoRates, active } : { credits: credits!, active });
 }
 
 const LIVE_GUARD = "Live payments are on and need this. Switch payments back to test mode first.";
