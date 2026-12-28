@@ -1,8 +1,21 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, createFileRoute } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
-import { ArrowUpRight, CheckCircle2, LoaderCircle, Sparkles, Wallet } from "lucide-react";
+import {
+  ArrowUpRight,
+  CheckCircle2,
+  LoaderCircle,
+  Sparkles,
+  Wallet,
+  Settings2,
+  ChevronDown,
+} from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { PremiumLibrary } from "@/components/premium-library";
+import { PremiumSheet } from "@/components/premium-sheet";
+import { PremiumTools } from "@/components/premium-tools";
+import { useIsMobile } from "@/hooks/use-mobile";
+import { finalPrompt, directionFor, type Direction } from "@/lib/premium-composer";
 import { PremiumIcon } from "@/components/generation-icons";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -93,6 +106,12 @@ function PremiumStudio({
     return animate ? { ...initial, mode: "i2v" } : initial;
   });
   const { model, mode, duration, resolution, ratio } = settings;
+  const mobile = useIsMobile();
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
+  const showControls = mobile ? settingsOpen : !collapsed;
+  const [library, setLibrary] = useState<{ frame: number | undefined } | null>(null);
+  const [direction, setDirection] = useState<Direction>({});
   const [historyOpen, setHistoryOpen] = useState(false);
   const history = useQuery({
     queryKey: ["premium-history", owner],
@@ -100,6 +119,8 @@ function PremiumStudio({
     queryFn: () => premiumHistoryFn(),
   });
   const [prompt, setPrompt] = useState("");
+  const preview = finalPrompt(prompt, direction, model.kind);
+  const tooLong = preview.length > MAX_PROMPT_CHARS;
   const [uploads, setUploads] = useState<Reference[]>([]);
   const [motion, setMotion] = useState<{ id: string; name: string }>();
   const [attachSource, setAttachSource] = useState(!!animate);
@@ -144,7 +165,7 @@ function PremiumStudio({
     void removeFn({ data: { id: item.id } }).catch(() => {});
   }
   function clearInputs(submitted = false) {
-    if (!submitted) uploads.forEach(discard);
+    if (!submitted) images.forEach(discard);
     else {
       urls.current.forEach((url) => URL.revokeObjectURL(url));
       urls.current.clear();
@@ -158,10 +179,58 @@ function PremiumStudio({
     if (next.key === model.key) return;
     clearInputs();
     setSettings(defaults(next));
+    setDirection(directionFor(direction, next.kind));
   }
+  function add(item: Reference, frame?: number) {
+    setUploads((prev) => {
+      if (mode !== "startend") return [...prev, item];
+      const slot = frame ?? (prev.some((i) => i.frame === 0) ? 1 : 0);
+      return [...prev, { ...item, frame: slot }].sort((a, b) => a.frame! - b.frame!);
+    });
+  }
+  function move(from: number, to: number) {
+    if (from === to || from < 0 || to < 0 || from >= uploads.length || to >= uploads.length) return;
+    setUploads((prev) => {
+      const next = [...prev];
+      next.splice(to, 0, next.splice(from, 1)[0]!);
+      return mode === "startend" ? next.map((item, frame) => ({ ...item, frame })) : next;
+    });
+  }
+  const copy = useMutation({
+    mutationFn: async ({ ids, frame }: { ids: string[]; frame: number | undefined }) => {
+      if (
+        !limit ||
+        ids.length > limit - images.length ||
+        new Set(ids).size !== ids.length ||
+        ids.some((id) => images.some((i) => i.jobId === id))
+      )
+        throw new Error("Invalid selection");
+      for (const jobId of ids) {
+        const item = await premiumAnimateFn({ data: { jobId } });
+        add({ ...item, jobId, name: "Library image" }, frame);
+      }
+    },
+    onMutate: () => {
+      setError("");
+      setAttachSource(false);
+    },
+    onError: () => setError("Could not add a Library image. Check the selection and try again."),
+    retry: false,
+  });
   const upload = useMutation({
-    mutationFn: async ({ files, isMotion }: { files: File[]; isMotion: boolean }) => {
-      if (!isMotion && files.length > limit - images.length)
+    mutationFn: async ({
+      files,
+      isMotion,
+      frame,
+    }: {
+      files: File[];
+      isMotion: boolean;
+      frame: number | undefined;
+    }) => {
+      if (
+        !isMotion &&
+        (files.length > limit - images.length || (frame !== undefined && files.length !== 1))
+      )
         throw new Error(`Choose up to ${limit - images.length} more images.`);
       for (const file of files) {
         if (
@@ -187,7 +256,7 @@ function PremiumStudio({
             throw new Error("Could not upload the image. Check the file and try again.");
           const url = URL.createObjectURL(file);
           urls.current.add(url);
-          setUploads((prev) => [...prev, { id: result.id, url, name: file.name }]);
+          add({ id: result.id, url, name: file.name }, frame);
         }
       }
     },
@@ -197,7 +266,7 @@ function PremiumStudio({
   });
   const request: PremiumRequest = {
     model: model.key,
-    prompt: prompt.trim(),
+    prompt: preview,
     duration,
     resolution,
     ratio,
@@ -247,7 +316,11 @@ function PremiumStudio({
       ),
   });
   const busy =
-    upload.isPending || quote.isPending || submit.isPending || (attachSource && source.isFetching);
+    copy.isPending ||
+    upload.isPending ||
+    quote.isPending ||
+    submit.isPending ||
+    (attachSource && source.isFetching);
   const unavailable = catalog.data?.available && !catalog.data.available.includes(model.key);
   const canSubmit =
     !!owner &&
@@ -259,6 +332,7 @@ function PremiumStudio({
     cost !== null &&
     balance !== undefined &&
     balance >= cost &&
+    !tooLong &&
     !!request.prompt &&
     validPremium(request);
   const matches =
@@ -288,15 +362,17 @@ function PremiumStudio({
                 ? "This model is currently unavailable. Choose another model."
                 : cost === null
                   ? "This option is not priced yet. Choose another model or resolution."
-                  : !request.prompt
-                    ? "Add a prompt to continue."
-                    : !validPremium(request)
-                      ? mode === "motion"
-                        ? "Add one image and one motion video."
-                        : mode === "startend"
-                          ? "Add both the start and end frames."
-                          : "Add a reference image to continue."
-                      : "";
+                  : tooLong
+                    ? "Shorten your prompt or remove direction to stay within 4,000 characters."
+                    : !request.prompt
+                      ? "Add a prompt to continue."
+                      : !validPremium(request)
+                        ? mode === "motion"
+                          ? "Add one image and one motion video."
+                          : mode === "startend"
+                            ? "Add both the start and end frames."
+                            : "Add a reference image to continue."
+                        : "";
   const output = [
     model.kind === "video" ? `${duration}s` : null,
     resolution === "auto" ? null : resolution,
@@ -304,6 +380,48 @@ function PremiumStudio({
   ]
     .filter(Boolean)
     .join(" · ");
+  function changeMode(next: string) {
+    if (next === mode) return;
+    clearInputs();
+    setSettings({ ...settings, mode: next });
+  }
+  const controls = (
+    <div className="min-w-0 space-y-5">
+      <ModelPicker
+        model={model}
+        choose={changeModel}
+        available={catalog.data?.available}
+        busy={busy}
+      />
+      <div className="grid grid-cols-2 gap-3 border-t border-white/10 pt-5">
+        <Setting label="Creation mode" value={mode} options={model.modes} change={changeMode} />
+        {ratio !== "auto" && (
+          <Setting
+            label="Aspect ratio"
+            value={ratio}
+            options={model.ratios}
+            change={(ratio) => setSettings({ ...settings, ratio })}
+          />
+        )}
+        {model.kind === "video" && (
+          <Setting
+            label="Duration"
+            value={duration}
+            options={model.durations}
+            change={(value) => setSettings({ ...settings, duration: Number(value) })}
+          />
+        )}
+        {resolution !== "auto" && (
+          <Setting
+            label="Resolution"
+            value={resolution}
+            options={model.resolutions}
+            change={(resolution) => setSettings({ ...settings, resolution })}
+          />
+        )}
+      </div>
+    </div>
+  );
   return (
     <div className="mx-auto w-full max-w-6xl px-4 py-6 text-stone-100 sm:px-6 sm:py-10 [--ring:var(--color-amber-200)]">
       <header className="mb-6 flex flex-wrap items-center justify-between gap-4">
@@ -330,47 +448,58 @@ function PremiumStudio({
           aria-label="Premium settings"
           className="min-w-0 space-y-6 rounded-2xl border border-white/10 bg-stone-900 bg-[radial-gradient(ellipse_at_top_left,rgba(246,193,94,.07),transparent_55%)] p-4 sm:p-6"
         >
-          <ModelPicker
-            model={model}
-            choose={changeModel}
-            available={catalog.data?.available}
-            busy={busy}
-          />
-          <div className="grid grid-cols-1 gap-4 border-t border-white/10 pt-5 sm:grid-cols-2">
-            <Setting
-              label="Creation mode"
-              value={mode}
-              options={model.modes}
-              change={(mode) => {
-                clearInputs();
-                setSettings({ ...settings, mode });
-              }}
-            />
-            {ratio !== "auto" && (
-              <Setting
-                label="Aspect ratio"
-                value={ratio}
-                options={model.ratios}
-                change={(ratio) => setSettings({ ...settings, ratio })}
-              />
+          <button
+            type="button"
+            onClick={() => (mobile ? setSettingsOpen(true) : setCollapsed(!collapsed))}
+            aria-expanded={showControls}
+            className="focus-ring flex min-h-12 w-full items-center gap-3 rounded-xl border border-white/10 bg-black/25 px-3 py-2 text-left"
+          >
+            <Settings2 aria-hidden className="size-5 shrink-0 text-amber-200" />
+            <span className="min-w-0 flex-1 text-sm">
+              <span className="block font-semibold">Settings · {model.label}</span>
+              <span className="block text-xs leading-5 text-stone-300">
+                <ModeName value={mode} /> {output && " · " + output}
+              </span>
+            </span>
+            {mobile && cost !== null && (
+              <span className="text-xs font-semibold tabular-nums text-amber-200">
+                {cost} credits
+              </span>
             )}
-            {model.kind === "video" && (
-              <Setting
-                label="Duration"
-                value={duration}
-                options={model.durations}
-                change={(value) => setSettings({ ...settings, duration: Number(value) })}
-              />
-            )}
-            {resolution !== "auto" && (
-              <Setting
-                label="Resolution"
-                value={resolution}
-                options={model.resolutions}
-                change={(resolution) => setSettings({ ...settings, resolution })}
-              />
-            )}
-          </div>
+            <ChevronDown aria-hidden className={showControls ? "size-4 rotate-180" : "size-4"} />
+          </button>
+          {mobile
+            ? settingsOpen && (
+                <PremiumSheet
+                  title="Generation settings"
+                  description="Choose a model and its supported options."
+                  close={() => setSettingsOpen(false)}
+                >
+                  {controls}
+                  <Button
+                    className="sticky bottom-0 h-12 w-full bg-amber-200 text-black hover:bg-amber-100"
+                    onClick={() => setSettingsOpen(false)}
+                  >
+                    Done{cost !== null && ` · ${cost.toLocaleString()} credits`}
+                  </Button>
+                </PremiumSheet>
+              )
+            : !collapsed && controls}
+          {!showControls && model.modes.length > 1 && (
+            <div role="group" aria-label="Quick creation mode" className="flex flex-wrap gap-2">
+              {model.modes.map((option) => (
+                <button
+                  key={option}
+                  type="button"
+                  aria-pressed={option === mode}
+                  onClick={() => changeMode(option)}
+                  className="focus-ring min-h-10 rounded-full border border-white/15 px-3 text-xs text-stone-300 aria-pressed:border-amber-200 aria-pressed:bg-amber-200/10 aria-pressed:text-amber-100"
+                >
+                  <ModeName value={option} />
+                </button>
+              ))}
+            </div>
+          )}
           {attachSource && source.isFetching ? (
             <p role="status">Preparing your Library image…</p>
           ) : (
@@ -390,13 +519,20 @@ function PremiumStudio({
                   limit={limit}
                   mode={mode}
                   motionName={motion?.name}
-                  upload={(files, isMotion) => {
+                  busy={busy}
+                  library={(frame) => setLibrary({ frame })}
+                  move={move}
+                  upload={(files, isMotion, frame) => {
+                    if (!isMotion && images.length >= limit) {
+                      setError("Remove a reference before adding another image.");
+                      return;
+                    }
                     setAttachSource(false);
-                    upload.mutate({ files, isMotion });
+                    upload.mutate({ files, isMotion, frame });
                   }}
                   remove={(item) => {
                     if (attachSource) setAttachSource(false);
-                    else discard(item);
+                    discard(item);
                     setUploads((prev) => prev.filter((i) => i.id !== item.id));
                     setError("");
                   }}
@@ -404,6 +540,23 @@ function PremiumStudio({
                 />
               )}
             </>
+          )}
+          {library && owner && (
+            <PremiumLibrary
+              owner={owner}
+              remaining={library.frame === undefined ? limit - images.length : 1}
+              exclude={images.flatMap((i) => (i.jobId ? [i.jobId] : []))}
+              close={() => setLibrary(null)}
+              choose={(ids) => {
+                setLibrary(null);
+                copy.mutate({ ids, frame: library.frame });
+              }}
+            />
+          )}
+          {copy.isPending && (
+            <p role="status" className="text-sm text-amber-200">
+              Adding Library images…
+            </p>
           )}
           {upload.isPending && (
             <p role="status" className="text-sm text-amber-200">
@@ -416,11 +569,13 @@ function PremiumStudio({
                 Your prompt
               </label>
               <span className="text-xs tabular-nums text-stone-400">
-                {prompt.length}/{MAX_PROMPT_CHARS}
+                {preview.length}/{MAX_PROMPT_CHARS}
               </span>
             </div>
             <Textarea
               id="premium-prompt"
+              dir="auto"
+              aria-invalid={tooLong}
               className="min-h-32 resize-y rounded-xl bg-black/25 p-3"
               placeholder={
                 model.kind === "video"
@@ -431,6 +586,31 @@ function PremiumStudio({
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
             />
+            {owner && (
+              <PremiumTools
+                owner={owner}
+                settings={settings}
+                available={catalog.data?.available}
+                prompt={prompt}
+                preview={preview}
+                direction={direction}
+                setDirection={setDirection}
+                hasMedia={!!images.length || !!motion}
+                replace={(text, dir) => {
+                  setPrompt(text);
+                  setDirection(dir);
+                  setQueued("");
+                  setError("");
+                }}
+                apply={(next, dir) => {
+                  if (next.model.key !== model.key || next.mode !== mode) clearInputs();
+                  setSettings(next);
+                  setDirection(dir);
+                  setQueued("");
+                  setError("");
+                }}
+              />
+            )}
             <button
               type="button"
               aria-expanded={historyOpen}
@@ -455,6 +635,7 @@ function PremiumStudio({
                         className="focus-ring block min-h-11 w-full py-2 text-left text-sm"
                         onClick={() => {
                           setPrompt(row.prompt);
+                          setDirection({});
                           setHistoryOpen(false);
                           setQueued("");
                         }}
@@ -556,7 +737,7 @@ function PremiumStudio({
           if (!open) setConfirmation(null);
         }}
       >
-        <AlertDialogContent className="border-amber-200/25 bg-stone-900">
+        <AlertDialogContent className="max-h-[90dvh] overflow-y-auto border-amber-200/25 bg-stone-900">
           <AlertDialogHeader>
             <AlertDialogTitle>Confirm Premium {model.kind}</AlertDialogTitle>
             <AlertDialogDescription className="text-stone-300">
@@ -565,6 +746,14 @@ function PremiumStudio({
                 : "Price or availability changed. Close and review your settings."}
             </AlertDialogDescription>
           </AlertDialogHeader>
+          {confirmation && (
+            <div className="space-y-1 rounded-lg bg-black/25 p-3 text-sm">
+              <p className="font-medium text-amber-200">Final prompt</p>
+              <p dir="auto" className="max-h-[22dvh] overflow-auto whitespace-pre-wrap break-words">
+                {confirmation.request.prompt}
+              </p>
+            </div>
+          )}
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction

@@ -1,5 +1,9 @@
 import {
   Aperture,
+  ArrowLeft,
+  ArrowRight,
+  ArrowLeftRight,
+  Images,
   Check,
   Clapperboard,
   Film,
@@ -152,7 +156,7 @@ export function Setting({
         value={value}
         onChange={(e) => change(e.target.value)}
         disabled={options.length === 1}
-        className="focus-ring mt-2 h-11 w-full rounded-lg border border-white/15 bg-stone-950 px-3 text-sm disabled:text-stone-300"
+        className="focus-ring mt-2 h-11 w-full min-w-0 rounded-lg border border-white/15 bg-stone-950 px-1.5 text-sm disabled:text-stone-300 sm:px-3"
       >
         {options.map((option) => (
           <option key={option} value={option}>
@@ -166,7 +170,8 @@ export function Setting({
   );
 }
 
-export type Reference = { id: string; name: string; url: string };
+export type Reference = { id: string; name: string; url: string; jobId?: string; frame?: number };
+
 export function PrivateInputs({
   images,
   limit,
@@ -175,80 +180,205 @@ export function PrivateInputs({
   upload,
   remove,
   removeMotion,
+  library,
+  move,
+  busy,
 }: {
   images: Reference[];
   limit: number;
   mode: string;
   motionName: string | undefined;
-  upload: (files: File[], motion: boolean) => void;
+  upload: (files: File[], motion: boolean, frame?: number) => void;
   remove: (item: Reference) => void;
   removeMotion: () => void;
+  library: (frame?: number) => void;
+  move: (from: number, to: number) => void;
+  busy: boolean;
 }) {
   const imageInput = useRef<HTMLInputElement>(null);
   const motionInput = useRef<HTMLInputElement>(null);
+  const target = useRef<number | undefined>(undefined);
+  const dragging = useRef<number | null>(null);
+  const frames = mode === "startend";
+  function buttons(frame?: number) {
+    const label = frame === 0 ? "start" : frame === 1 ? "end" : "";
+    return (
+      <div className="flex flex-wrap justify-center gap-2">
+        <Button
+          type="button"
+          variant="outline"
+          className="min-h-11 max-w-full px-2 text-xs sm:px-3 sm:text-sm"
+          aria-label={label ? `Upload ${label} frame` : "Add image"}
+          onClick={() => {
+            target.current = frame;
+            imageInput.current?.click();
+          }}
+        >
+          <ImagePlus aria-hidden />
+          {frames ? "Upload" : "Add image"}
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          className="min-h-11 max-w-full px-2 text-xs sm:px-3 sm:text-sm"
+          aria-label={label ? `Choose ${label} frame from Library` : "Choose from Library"}
+          onClick={() => library(frame)}
+        >
+          <Images aria-hidden />
+          Library
+        </Button>
+      </div>
+    );
+  }
+  function tile(item: Reference, index: number) {
+    return (
+      <div
+        key={item.id}
+        className="relative min-w-0 overflow-hidden rounded-lg border border-white/10 bg-black/30"
+        draggable={!busy && images.length > 1}
+        onDragStart={(e) => {
+          dragging.current = index;
+          e.dataTransfer.effectAllowed = "move";
+          e.dataTransfer.setData("text/plain", String(index));
+        }}
+        onDragEnd={() => {
+          dragging.current = null;
+        }}
+        onDragOver={(e) => {
+          if (dragging.current !== null) e.preventDefault();
+        }}
+        onDrop={(e) => {
+          if (dragging.current === null || busy) return;
+          e.preventDefault();
+          move(dragging.current, index);
+          dragging.current = null;
+        }}
+      >
+        <img
+          draggable={false}
+          src={item.url}
+          alt={item.name}
+          className={frames ? "h-32 w-full object-contain" : "aspect-square w-full object-cover"}
+        />
+        {!frames && (
+          <span className="absolute top-1 left-1 rounded bg-black/80 px-2 py-1 text-xs">
+            {index + 1}
+          </span>
+        )}
+        <button
+          type="button"
+          className="focus-ring absolute top-1 right-1 grid size-10 cursor-pointer place-items-center rounded-full bg-black/85"
+          aria-label={`Remove ${item.name}`}
+          onClick={() => remove(item)}
+        >
+          <Trash2 aria-hidden className="size-4" />
+        </button>
+        {!frames && images.length > 1 && (
+          <div className="grid grid-cols-2">
+            <button
+              type="button"
+              disabled={!index}
+              aria-label={`Move image ${index + 1} earlier`}
+              onClick={() => move(index, index - 1)}
+              className="focus-ring grid h-10 place-items-center disabled:opacity-30"
+            >
+              <ArrowLeft className="size-4" />
+            </button>
+            <button
+              type="button"
+              disabled={index === images.length - 1}
+              aria-label={`Move image ${index + 1} later`}
+              onClick={() => move(index, index + 1)}
+              className="focus-ring grid h-10 place-items-center disabled:opacity-30"
+            >
+              <ArrowRight className="size-4" />
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  }
   return (
-    <section className="space-y-3 rounded-xl border border-dashed border-white/20 bg-black/20 p-4">
+    <section
+      className="space-y-3 rounded-xl border border-dashed border-white/20 bg-black/20 p-3 sm:p-4"
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes("Files")) e.preventDefault();
+      }}
+      onDrop={(e) => {
+        if (!e.dataTransfer.files.length) return;
+        e.preventDefault();
+        if (!busy) upload(Array.from(e.dataTransfer.files), false);
+      }}
+    >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="flex items-center gap-2 text-sm font-medium">
           <LockKeyhole className="size-4 text-amber-200" aria-hidden />
-          Private uploads
+          {frames ? "Start & end frames" : "Private references"}
         </h3>
         <span className="text-xs text-stone-300">
           {images.length}/{limit} images
         </span>
       </div>
       <p className="text-xs leading-relaxed text-stone-300">
-        {mode === "startend"
-          ? "Add the start frame first, then the end frame."
+        {frames
+          ? "Choose each frame or drop two images in order."
           : limit > 1
-            ? `Choose 1–${limit} reference images.`
-            : "Choose one reference image."}{" "}
+            ? "Drop images here. Drag to reorder or use the arrows."
+            : "Add one image from your device or Library."}{" "}
         JPG, PNG or WebP · up to 8 MB each.
       </p>
-      <div className="flex flex-wrap gap-3">
-        {images.map((item, index) => (
-          <div key={item.id} className="relative overflow-hidden rounded-lg border border-white/10">
-            <img src={item.url} alt={item.name} className="size-28 object-cover" />
-            {mode === "startend" && (
-              <span className="absolute bottom-1 left-1 rounded bg-black/85 px-2 py-1 text-xs">
-                {index ? "End" : "Start"}
-              </span>
-            )}
-            <button
-              type="button"
-              className="focus-ring absolute top-1 right-1 grid size-10 cursor-pointer place-items-center rounded-full bg-black/85"
-              aria-label={`Remove ${item.name}`}
-              onClick={() => remove(item)}
-            >
-              <Trash2 aria-hidden className="size-4" />
-            </button>
+      <input
+        ref={imageInput}
+        type="file"
+        accept={INPUT_ACCEPT}
+        multiple={!frames && limit - images.length > 1}
+        hidden
+        aria-label="Upload reference images"
+        onChange={(e) => {
+          const files = Array.from(e.target.files ?? []);
+          e.target.value = "";
+          if (files.length) upload(files, false, target.current);
+          target.current = undefined;
+        }}
+      />
+      {frames ? (
+        <>
+          <div className="grid grid-cols-2 gap-2">
+            {["Start", "End"].map((label, index) => {
+              const item = images.find((i) => i.frame === index);
+              return (
+                <div key={label} className="min-w-0 space-y-2">
+                  <h4 className="text-sm text-amber-100">{label} frame</h4>
+                  {item ? (
+                    tile(item, images.indexOf(item))
+                  ) : (
+                    <div className="grid min-h-32 place-items-center rounded-lg bg-black/25 p-2">
+                      {buttons(index)}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
-        ))}
-        <input
-          ref={imageInput}
-          type="file"
-          accept={INPUT_ACCEPT}
-          multiple={limit - images.length > 1}
-          hidden
-          aria-label="Upload reference images"
-          onChange={(e) => {
-            const files = Array.from(e.target.files ?? []);
-            e.target.value = "";
-            if (files.length) upload(files, false);
-          }}
-        />
-        {images.length < limit && (
           <Button
             type="button"
             variant="outline"
-            className="h-11 self-center"
-            onClick={() => imageInput.current?.click()}
+            disabled={images.length !== 2}
+            onClick={() => move(0, 1)}
+            className="h-11 w-full"
           >
-            <ImagePlus aria-hidden />
-            Add image
+            <ArrowLeftRight aria-hidden />
+            Swap frames
           </Button>
-        )}
-      </div>
+        </>
+      ) : (
+        <>
+          {images.length > 0 && (
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">{images.map(tile)}</div>
+          )}
+          {images.length < limit && buttons()}
+        </>
+      )}
       {mode === "motion" && (
         <div className="border-t border-white/10 pt-3">
           <input

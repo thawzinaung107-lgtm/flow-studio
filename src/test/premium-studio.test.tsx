@@ -5,6 +5,9 @@ import type { ComponentType, ReactNode } from "react";
 import { MODELS } from "@/lib/premium-models";
 const api = vi.hoisted(() => ({
   premiumCatalogFn: vi.fn(),
+  premiumLibraryFn: vi.fn(),
+  listPrompts: vi.fn(),
+  savePrompt: vi.fn(),
   premiumSubmitFn: vi.fn(),
   premiumQuoteFn: vi.fn(),
   premiumMotionFn: vi.fn(),
@@ -15,6 +18,8 @@ vi.mock("@/lib/premium.functions", () => api);
 const uploadVideoInputFn = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/studio.functions", () => ({
   uploadVideoInputFn,
+  listPrompts: api.listPrompts,
+  savePrompt: api.savePrompt,
   removeVideoInputFn: vi.fn(),
 }));
 vi.mock("@/hooks/use-auth", () => ({ useAuth: () => ({ user: { id: "demo" } }) }));
@@ -30,6 +35,7 @@ vi.mock("@/components/states", () => ({ RouteError: () => null }));
 import { Route } from "@/routes/_authenticated/premium";
 afterEach(() => {
   cleanup();
+  window.localStorage.clear();
   vi.resetAllMocks();
   vi.unstubAllGlobals();
 });
@@ -40,6 +46,7 @@ async function mount(animate?: string) {
     available: MODELS.map((m) => m.key),
     prices: {
       p720: 4,
+      grok_720p: 22,
       kling: 100,
       mini: 110,
       lite_base: 2,
@@ -163,4 +170,165 @@ it("requires a private image and MP4 for motion transfer and quotes their ids", 
       motionId: "motion-id",
     }),
   });
+});
+
+const click = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", { name }));
+it("previews and undoes enhancement without sending duplicate direction", async () => {
+  await mount();
+  click("Direction");
+  click("slow push-in");
+  click("documentary realism");
+  fireEvent.change(screen.getByLabelText("Avoid"), { target: { value: "text, watermark" } });
+  click("Done");
+  click("Enhance");
+  const expected = "A forest Direction: slow push-in, documentary realism. Avoid: text, watermark.";
+  expect(screen.getByLabelText("Enhanced prompt")).toHaveValue(
+    expected + " Natural motion, consistent subject, coherent lighting.",
+  );
+  click("Apply enhancement");
+  click("Undo enhance");
+  expect(screen.getByLabelText("Your prompt")).toHaveValue("A forest");
+  fireEvent.click(generate());
+  await screen.findByRole("alertdialog");
+  expect(api.premiumQuoteFn).toHaveBeenCalledWith({
+    data: expect.objectContaining({ prompt: expected }),
+  });
+  click("Confirm 20 credits");
+  await waitFor(() =>
+    expect(api.premiumSubmitFn).toHaveBeenCalledWith({
+      data: expect.objectContaining({ prompt: expected }),
+    }),
+  );
+});
+it("rejects a final prompt over the limit and removes motion guidance on switching to image", async () => {
+  await mount();
+  fireEvent.change(screen.getByLabelText("Your prompt"), { target: { value: "a".repeat(4000) } });
+  click("Direction");
+  click("slow motion");
+  click("Done");
+  expect(generate()).toBeDisabled();
+  expect(screen.getByText(/Shorten your prompt/)).toBeInTheDocument();
+  fireEvent.mouseDown(screen.getByRole("tab", { name: "Image" }), { button: 0 });
+  expect(generate()).toBeEnabled();
+  click("Direction");
+  expect(screen.queryByText("Camera movement")).toBeNull();
+  expect(screen.queryByText("Motion")).toBeNull();
+});
+it("restores an account-scoped preset without saving the draft or references", async () => {
+  await mount();
+  click("Direction");
+  click("35mm lens");
+  click("Done");
+  fireEvent.change(screen.getByLabelText("Duration"), { target: { value: "12" } });
+  click("Presets");
+  fireEvent.change(screen.getByLabelText("Preset name"), { target: { value: "Cinema" } });
+  click("Save");
+  const value = localStorage.getItem("flow-studio.premium.settings.v1.demo");
+  expect(value).toContain("35mm lens");
+  expect(value).not.toContain("A forest");
+  click("Close");
+  click(/Kling 3.0 Video/);
+  click("Presets");
+  click("Apply");
+  expect(screen.getByLabelText("Duration")).toHaveValue("12");
+  expect(screen.getByLabelText("Your prompt")).toHaveValue("A forest");
+  expect(screen.getByText(/A forest Direction: 35mm lens/)).toBeInTheDocument();
+});
+it("saves and reuses the final prompt through the Studio collection", async () => {
+  api.listPrompts.mockResolvedValue([
+    { id: "a", title: "Blue hour", prompt: "A night sky", kind: "video" },
+  ]);
+  api.savePrompt.mockResolvedValue({ ok: true });
+  await mount();
+  click("Direction");
+  click("fog");
+  click("Done");
+  click("Prompts");
+  fireEvent.change(screen.getByLabelText("Prompt title"), { target: { value: "Morning" } });
+  click("Save prompt");
+  await screen.findByText("Prompt saved.");
+  expect(api.savePrompt).toHaveBeenCalledWith({
+    data: { title: "Morning", kind: "video", prompt: "A forest Direction: fog." },
+  });
+  click(/Blue hour/);
+  expect(screen.getByLabelText("Your prompt")).toHaveValue("A night sky");
+  expect(screen.queryByText("Final prompt")).toBeNull();
+});
+function libraryMocks() {
+  api.premiumLibraryFn.mockResolvedValue({
+    more: false,
+    items: ["A", "B"].map((id) => ({
+      id,
+      label: "Image",
+      prompt: id,
+      url: "https://example.invalid/thumbs/" + id,
+      bytes: 1024,
+    })),
+  });
+  api.premiumAnimateFn.mockImplementation(async ({ data }) => ({
+    id: "copy-" + data.jobId,
+    url: "https://example.invalid/private/" + data.jobId,
+  }));
+  api.premiumQuoteFn.mockResolvedValue({ ok: true, total: 22, code: "quoted" });
+}
+async function chooseImage(slot: string, id: string) {
+  click("Choose " + slot + " frame from Library");
+  fireEvent.click(await screen.findByRole("button", { name: "Select Image — " + id }));
+  click(/Add selected/);
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("button", { name: "Choose " + slot + " frame from Library" }),
+    ).toBeNull(),
+  );
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: /Settings · Grok Imagine 1.5/ })).toBeEnabled(),
+  );
+}
+it("allows end-first library selection and swaps both private frame IDs", async () => {
+  await mount();
+  libraryMocks();
+  click(/Grok Imagine 1.5.*Best value/);
+  fireEvent.change(screen.getByLabelText("Creation mode"), { target: { value: "startend" } });
+  await chooseImage("end", "B");
+  expect(generate()).toBeDisabled();
+  await chooseImage("start", "A");
+  click("Swap frames");
+  fireEvent.click(generate());
+  await screen.findByRole("alertdialog");
+  expect(api.premiumQuoteFn).toHaveBeenCalledWith({
+    data: expect.objectContaining({ mode: "startend", images: ["copy-B", "copy-A"] }),
+  });
+  expect(JSON.stringify(api.premiumQuoteFn.mock.calls)).not.toContain("https:");
+});
+it("selects references in click order and allows touch reordering", async () => {
+  await mount();
+  libraryMocks();
+  click(/Grok Imagine 1.5.*Best value/);
+  fireEvent.change(screen.getByLabelText("Creation mode"), { target: { value: "r2v" } });
+  click("Choose from Library");
+  fireEvent.click(await screen.findByRole("button", { name: "Select Image — B" }));
+  click("Select Image — A");
+  expect(api.premiumAnimateFn).not.toHaveBeenCalled();
+  click(/Add selected/);
+  await screen.findByText("2/5 images");
+  await waitFor(() => expect(generate()).toBeEnabled());
+  click("Move image 2 earlier");
+  fireEvent.click(generate());
+  await screen.findByRole("alertdialog");
+  expect(api.premiumQuoteFn).toHaveBeenCalledWith({
+    data: expect.objectContaining({ images: ["copy-A", "copy-B"] }),
+  });
+});
+it("opens a compact settings sheet on mobile and keeps Seedance text-only", async () => {
+  vi.stubGlobal("innerWidth", 390);
+  await mount();
+  expect(screen.queryByLabelText("Duration")).toBeNull();
+  click(/Settings · Seedance/);
+  expect(screen.getByRole("dialog", { name: "Generation settings" })).toBeInTheDocument();
+  expect(screen.getByLabelText("Creation mode")).toHaveValue("t2v");
+  expect(screen.getByLabelText("Creation mode")).toBeDisabled();
+  fireEvent.change(screen.getByLabelText("Duration"), { target: { value: "6" } });
+  click(/Done · 24 credits/);
+  expect(screen.queryByLabelText("Duration")).toBeNull();
+  expect(screen.getByText(/Text to video · 6s/)).toBeInTheDocument();
 });

@@ -118,3 +118,45 @@ export const premiumHistoryFn = createServerFn({ method: "GET" })
     if (error) throw new Error("Unable to load Premium prompts");
     return data.map((row) => ({ id: row.id, label: row.model_label, prompt: row.prompt }));
   });
+
+// This picker lists only the caller's completed images. Originals are copied only on selection.
+export const premiumLibraryFn = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
+  .validator((d) => z.object({ page: z.number().int().min(0).max(10000) }).parse(d))
+  .handler(async ({ context, data }) => {
+    const { mediaLinks } = await import("./server/media-store.server");
+    const { thumbnailPath } = await import("./thumbnails");
+    const start = data.page * 24;
+    const { data: jobs, error } = await context.supabase
+      .from("jobs")
+      .select("id,model_label,prompt,result_path,result_bytes")
+      .eq("user_id", context.userId)
+      .eq("status", "succeeded")
+      .eq("kind", "image")
+      .not("result_path", "is", null)
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: false })
+      .range(start, start + 24);
+    if (error) throw new Error("Could not load Library images");
+    const page = jobs.slice(0, 24).flatMap((row) => {
+      if (!row.result_path || !row.result_path.startsWith(context.userId + "/")) return [];
+      return [
+        {
+          id: row.id,
+          label: row.model_label,
+          prompt: row.prompt.slice(0, 100),
+          bytes: row.result_bytes,
+          thumb: thumbnailPath(row.result_path),
+        },
+      ];
+    });
+    const links = await mediaLinks(
+      context.userId,
+      page.map((x) => x.thumb),
+    );
+    setResponseHeader("Cache-Control", "private, no-store");
+    return {
+      more: jobs.length > 24,
+      items: page.map(({ thumb, ...row }) => ({ ...row, url: links[thumb] ?? null })),
+    };
+  });
