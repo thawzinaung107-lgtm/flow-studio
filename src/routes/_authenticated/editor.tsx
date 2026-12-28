@@ -1,4 +1,3 @@
-import { JOB_STATUS_LABEL } from "@/lib/catalog";
 import { createFileRoute } from "@tanstack/react-router";
 import {
   AudioLines,
@@ -18,6 +17,11 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { RouteError } from "@/components/states";
+import { WorkbenchHealthBar } from "@/components/editor/workbench-health-bar";
+import { AssetBiblePanel } from "@/components/editor/asset-bible-panel";
+import { ScriptBriefPanel } from "@/components/editor/script-brief-panel";
+import { BeatCard } from "@/components/editor/beat-card";
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -63,8 +67,9 @@ import {
   renderEditorProjectFn,
   regenerateEditorSceneFn,
   saveEditorStoryboardFn,
+  saveEditorAssetsFn,
 } from "@/lib/editor.functions";
-import type { Storyboard } from "@/lib/editor-storyboard";
+import type { EditorAsset, Storyboard } from "@/lib/editor-storyboard";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/_authenticated/editor")({
@@ -97,13 +102,26 @@ function formatDuration(seconds: number | null) {
 }
 
 const projectStatusLabel = (status: string) =>
-  status === "done" ? "Done" : status === "failed" ? "Could not complete" :
-  ["uploaded", "storyboard"].includes(status) ? "Ready" : "Loading";
+  status === "done"
+    ? "Done"
+    : status === "failed"
+      ? "Could not complete"
+      : ["uploaded", "storyboard"].includes(status)
+        ? "Ready"
+        : "Loading";
 
 const working = (status?: string) =>
   ["queued", "analyzing", "generating", "rendering"].includes(status ?? "");
 
 type Panel = "setup" | "projects" | "storyboard";
+
+interface Draft {
+  id: string;
+  revision: string;
+  board?: Storyboard;
+  assets?: EditorAsset[];
+  scriptDraft?: string;
+}
 
 const selectClass =
   "h-9 w-full rounded-md border border-border bg-background px-2 text-sm text-foreground";
@@ -158,10 +176,10 @@ function Editor() {
   const [saving, setSaving] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [openProjectId, setOpenProjectId] = useState<string | null>(null);
-  const [draft, setDraft] = useState<{ id: string; revision: string; board: Storyboard } | null>(
-    null,
-  );
-  const [action, setAction] = useState<"save" | "generate" | "render" | "analyze" | null>(null);
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [action, setAction] = useState<
+    "save" | "generate" | "render" | "analyze" | "reference" | null
+  >(null);
   const [mode, setMode] = useState<"image" | "video" | null>(null);
   const [confirmation, setConfirmation] = useState<
     | { kind: "switch"; projectId: string }
@@ -211,13 +229,17 @@ function Editor() {
   }
   const data = detail.data;
   const dirty = !!draft && draft.id === openProjectId;
-  const boardDraft = dirty ? draft.board : data?.storyboard;
+  const boardDraft = (dirty && draft.board) || data?.storyboard;
+  const assets = (dirty && draft.assets) || data?.assets || [];
+  const scriptDraft = (dirty ? draft.scriptDraft : undefined) ?? data?.scriptDraft ?? "";
+  const capabilities = data?.llm?.capabilities;
   const sceneMode =
     mode ??
     (data?.sceneMode === "video" || (!data?.sceneMode && !data?.quote?.image && data?.quote?.video)
       ? "video"
       : "image");
   const offer = data?.quote?.[sceneMode];
+  const regenerationOffer = data?.quote?.[data.sceneMode ?? sceneMode];
   const locked =
     saving ||
     !!action ||
@@ -233,9 +255,19 @@ function Editor() {
   const canUpload =
     validAudio && (style !== "custom" || !!customStyle.trim()) && !saving && !action;
 
-  function setBoardDraft(board: Storyboard) {
+  function editDraft(changes: Partial<Pick<Draft, "board" | "assets" | "scriptDraft">>) {
     if (!data || locked) return;
-    setDraft({ id: data.id, revision: dirty ? draft.revision : data.revision, board });
+    setDraft({ ...(dirty ? draft : { id: data.id, revision: data.revision }), ...changes });
+  }
+  function editAssets(next: EditorAsset[]) {
+    const removed = assets.find((asset) => !next.some((a) => a.id === asset.id));
+    if (removed && boardDraft?.scenes.some((scene) => scene.assetIds?.includes(removed.id))) {
+      const scenes = boardDraft.scenes.map((scene) => ({
+        ...scene,
+        assetIds: scene.assetIds?.filter((id) => id !== removed.id),
+      }));
+      editDraft({ assets: next, board: { ...boardDraft, scenes } });
+    } else editDraft({ assets: next });
   }
   function commitOpenProject(id: string) {
     setDraft(null);
@@ -407,6 +439,11 @@ function Editor() {
   }
 
   async function analyze(projectId: string) {
+    if (dirty && projectId === openProjectId) {
+      setPanel("storyboard");
+      toast.error("Save your changes before starting analysis.");
+      return;
+    }
     if (!openProject(projectId)) return;
     setAction("analyze");
     try {
@@ -426,11 +463,19 @@ function Editor() {
     }
   }
 
-  async function runAction(kind: "save" | "generate" | "render", confirmed = false) {
-    if (!data || !boardDraft || locked) return;
+  async function runAction(
+    kind: "save" | "generate" | "render" | "regenerate",
+    confirmed = false,
+    index?: number,
+  ) {
+    if (!data || locked || (!boardDraft && kind !== "save")) return;
     const projectId = data.id;
-    if (kind === "generate") {
-      if (!offer) return;
+    if (assets.some((asset) => !asset.name.trim())) {
+      toast.error("Give each asset a name before saving.");
+      return;
+    }
+    if (kind === "generate" || kind === "regenerate") {
+      if (!boardDraft || (kind === "generate" ? !offer : !regenerationOffer)) return;
       if (
         boardDraft.scenes.some((scene) => !scene.visualPrompt.trim() && !scene.narration.trim())
       ) {
@@ -438,36 +483,75 @@ function Editor() {
         return;
       }
       if (
+        kind === "generate" &&
         data.scenes?.done &&
-        offer.count === boardDraft.scenes.length &&
+        offer?.count === boardDraft.scenes.length &&
         !confirmed &&
         (setConfirmation({ kind: "regenerate-all" }), true)
       ) {
         return;
       }
     }
-    setAction(kind);
+    setAction(kind === "regenerate" ? "generate" : kind);
     const key = ["editor-project", projectId];
     try {
       let revision = data.revision;
       if (dirty) {
-        const saved = await saveEditorStoryboardFn({
-          data: { projectId, storyboard: boardDraft, revision: draft.revision },
-        });
+        const saved =
+          draft.assets || draft.scriptDraft !== undefined
+            ? await saveEditorAssetsFn({
+                data: {
+                  projectId,
+                  assets,
+                  scriptDraft: scriptDraft || null,
+                  revision: draft.revision,
+                  ...(draft.board ? { storyboard: draft.board } : {}),
+                },
+              })
+            : await saveEditorStoryboardFn({
+                data: { projectId, storyboard: draft.board!, revision: draft.revision },
+              });
         if (!saved.ok) {
-          toast.error("The project changed. Your edits were kept. Reload before continuing.");
+          toast.error(
+            "code" in saved && saved.code === "bad_images"
+              ? "A reference image is unavailable. Replace or remove it and save again."
+              : "The project changed. Your edits were kept. Reload before continuing.",
+          );
           return;
         }
         revision = saved.revision;
         queryClient.setQueryData(key, {
           ...data,
           storyboard: boardDraft,
+          assets,
+          scriptDraft,
           revision,
-          status: "storyboard",
+          status: draft.board ? "storyboard" : data.status,
         });
         setDraft(null);
       }
-      if (kind === "save") toast.success("Storyboard saved.");
+      if (kind === "save") toast.success("Changes saved.");
+      if (kind === "regenerate" && regenerationOffer && index !== undefined) {
+        const result = await regenerateEditorSceneFn({
+          data: {
+            projectId,
+            sceneIndex: index,
+            revision,
+            expected: regenerationOffer.singleCredits,
+          },
+        });
+        if (!result.ok) {
+          toast.error(
+            result.code === "insufficient_credits"
+              ? `Not enough credits: need ${result.needed}, balance ${result.balance}.`
+              : result.code === "quote_changed"
+                ? "The scene price changed. Review the updated quote."
+                : "This scene could not be regenerated. Review the project status.",
+          );
+          return;
+        }
+        toast.success(`Regenerating scene ${index + 1} · ${result.total} credits.`);
+      }
       if (kind === "generate" && offer) {
         const result = await generateEditorScenesFn({
           data: { projectId, mode: sceneMode, revision, expected: offer.credits },
@@ -502,40 +586,6 @@ function Editor() {
     }
   }
 
-  async function regenerateScene(index: number) {
-    if (!data || !boardDraft || !offer || locked || dirty) return;
-    setAction("generate");
-    try {
-      const result = await regenerateEditorSceneFn({
-        data: {
-          projectId: data.id,
-          sceneIndex: index,
-          revision: data.revision,
-          expected: offer.singleCredits,
-        },
-      });
-      if (!result.ok) {
-        toast.error(
-          result.code === "insufficient_credits"
-            ? `Not enough credits: need ${result.needed}, balance ${result.balance}.`
-            : result.code === "quote_changed"
-              ? "The scene price changed. Refresh the project and try again."
-              : "This scene could not be regenerated. Review the project status.",
-        );
-        return;
-      }
-      toast.success(`Regenerating scene ${index + 1} · ${result.total} credits.`);
-    } catch {
-      toast.error("This scene could not be regenerated. Review the project status.");
-    } finally {
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["editor-project", data?.id] }),
-        queryClient.invalidateQueries({ queryKey: ["editor-projects"] }),
-      ]);
-      setAction(null);
-    }
-  }
-
   function confirmCurrentAction() {
     const pending = confirmation;
     setConfirmation(null);
@@ -566,7 +616,7 @@ function Editor() {
   ];
 
   return (
-    <div className="mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-col md:flex-row">
+    <div className="mx-auto flex min-h-0 w-full max-w-7xl flex-1 flex-col md:flex-row">
       {/* Sidebar: section nav on desktop, compact tab row on mobile */}
       <aside className="shrink-0 border-b border-border px-3 py-2 md:w-52 md:border-b-0 md:border-r md:px-3 md:py-4">
         <h1 className="hidden items-center gap-2 px-2 text-sm font-semibold md:flex">
@@ -954,29 +1004,42 @@ function Editor() {
                 Project unavailable · Retry
               </Button>
             ) : (
-              <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">
-                <div className="flex shrink-0 flex-wrap items-center gap-2">
-                  <h2
-                    className="min-w-0 flex-1 truncate text-sm font-semibold"
-                    title={detail.data.title}
-                  >
-                    {detail.data.title}
-                  </h2>
-                  <span role="status" className="text-xs text-muted-foreground">
+              <div
+                key={detail.data.id}
+                className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto"
+              >
+                <WorkbenchHealthBar
+                  title={detail.data.title}
+                  ready={detail.data.scenes?.done ?? 0}
+                  total={boardDraft?.scenes.length ?? 0}
+                  refunded={
+                    detail.data.sceneItems?.filter((item) => item.status === "failed").length ?? 0
+                  }
+                  canceled={
+                    detail.data.sceneItems?.filter(
+                      (item) => item.status === "canceled" || item.status === "cancelled",
+                    ).length ?? 0
+                  }
+                  loading={(detail.data.scenes?.active ?? 0) + (detail.data.scenes?.review ?? 0)}
+                  locked={locked || dirty}
+                  completed={detail.data.status === "done"}
+                  onRender={() => void runAction("render")}
+                >
+                  <span role="status" className="hidden text-xs text-muted-foreground sm:inline">
                     {dirty ? "Unsaved edits" : projectStatusLabel(detail.data.status)}
                   </span>
-                  {boardDraft && (
+                  {(boardDraft || dirty) && (
                     <Button
                       size="sm"
                       disabled={locked || !dirty}
                       onClick={() => void runAction("save")}
                     >
                       <Check aria-hidden />
-                      {action === "save" ? "Saving…" : "Save storyboard"}
+                      {action === "save" ? "Saving…" : "Save changes"}
                     </Button>
                   )}
-                </div>
-                <div className="rounded-lg border border-border bg-card px-3 py-2">
+                </WorkbenchHealthBar>
+                <div className="shrink-0 rounded-lg border border-border bg-card px-3 py-2">
                   <ol className="grid grid-cols-4 gap-1 sm:gap-2" aria-label="Editor progress">
                     {PIPELINE_STEPS.map((step, index) => {
                       const current = pipelineStep(
@@ -1047,7 +1110,7 @@ function Editor() {
                   (projects.data?.analysisConfigured ? (
                     <Button
                       className="self-start"
-                      disabled={!!action}
+                      disabled={locked || dirty}
                       onClick={() => void analyze(detail.data!.id)}
                     >
                       {action === "analyze"
@@ -1073,267 +1136,206 @@ function Editor() {
                     </Button>
                   </div>
                 )}
-                {boardDraft && (
-                  <div className="flex shrink-0 flex-wrap items-center gap-2 rounded-lg border border-border bg-card px-3 py-2">
-                    {detail.data.scenes && (
-                      <span role="status" className="text-xs text-muted-foreground">
-                        Scenes {detail.data.scenes.done}/{detail.data.scenes.total} ready
-                        {detail.data.scenes.failed ? ` · ${detail.data.scenes.failed} failed` : ""}
-                        {detail.data.scenes.review
-                          ? ` · ${detail.data.scenes.review} loading`
-                          : ""}
-                      </span>
-                    )}
-                    {detail.data.scenes?.ready && (detail.data.status !== "done" || dirty) && (
-                      <Button size="sm" disabled={locked} onClick={() => void runAction("render")}>
-                        {detail.data.status === "rendering" || action === "render"
-                          ? "Rendering…"
-                          : "Render MP4"}
-                      </Button>
-                    )}
-                    {detail.data.downloadUrl && (
-                      <Button size="sm" asChild>
-                        <a href={detail.data.downloadUrl}>
-                          <Download aria-hidden />
-                          {detail.data.status === "done" && !dirty
-                            ? "Download MP4"
-                            : "Previous MP4"}
-                        </a>
-                      </Button>
-                    )}
-                    {detail.data.quote && (
-                      <>
-                        <Select
-                          value={sceneMode}
-                          onValueChange={(value) => setMode(value as "image" | "video")}
-                          disabled={locked}
-                        >
-                          <SelectTrigger aria-label="Scene type" className="h-9 max-w-full">
-                            <SelectValue placeholder="Scene type" />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {(["image", "video"] as const).map((kind) => {
-                              const q = data?.quote?.[kind];
-                              return (
-                                <SelectItem key={kind} value={kind} disabled={!q}>
-                                  {kind === "image" ? "Image + motion" : "AI video clips"} ·{" "}
-                                  {q ? q.credits + " credits" : "Unavailable"}
-                                </SelectItem>
-                              );
-                            })}
-                          </SelectContent>
-                        </Select>
-                        <Button
-                          size="sm"
-                          variant={detail.data.scenes?.ready ? "outline" : "default"}
-                          disabled={!offer || locked}
-                          onClick={() => void runAction("generate")}
-                        >
-                          <Sparkles aria-hidden />
-                          {action === "generate"
-                            ? "Starting…"
-                            : detail.data.scenes?.ready
-                              ? "Regenerate scenes"
-                              : offer && offer.count < boardDraft.scenes.length
-                                ? "Generate missing scenes"
-                                : "Generate scenes"}
-                        </Button>
-                      </>
-                    )}
-                    {!locked && !offer && (
-                      <Button variant="outline" size="sm" onClick={() => void detail.refetch()}>
-                        Refresh scene pricing
-                      </Button>
-                    )}
-                    {detail.data.scenes?.done ? (
-                      <p className="w-full text-xs text-muted-foreground">
-                        Rendering reuses existing visuals. Generate again to apply new visual
-                        prompts.
-                      </p>
-                    ) : null}
-                  </div>
-                )}
-                {detail.data.status === "queued" || detail.data.status === "analyzing" ? (
-                  <p className="mt-2 text-sm text-muted-foreground">
-                    Loading…
-                  </p>
-                ) : null}
-                {detail.data.status === "failed" ? (
-                  <p className="mt-2 text-sm text-destructive">
-                    {detail.data.errorMessage === "Insufficient credits. Top up and retry missing scenes."
+                {detail.data.status === "failed" && (
+                  <p className="text-sm text-destructive">
+                    {detail.data.errorMessage ===
+                    "Insufficient credits. Top up and retry missing scenes."
                       ? detail.data.errorMessage
                       : "Could not complete. Please try again."}
                   </p>
-                ) : null}
-                {boardDraft ? (
-                  <fieldset
-                    disabled={locked}
-                    className="grid min-w-0 shrink-0 grid-cols-1 content-start gap-3 pr-0.5"
-                  >
-                    {detail.data.referenceUrls?.length ? (
-                      <details className="text-sm">
-                        <summary className="cursor-pointer">
-                          Brand references ({detail.data.referenceUrls.length})
-                        </summary>
-                        <div className="mt-2 flex flex-wrap gap-2">
-                          {detail.data.referenceUrls.map((url, i) => (
-                            <a key={i} href={url} target="_blank" rel="noreferrer">
-                              <img
-                                className="size-16 rounded-md object-contain"
-                                src={url}
-                                loading="lazy"
-                                alt={`Reference ${i + 1}`}
-                              />
-                            </a>
-                          ))}
-                        </div>
-                      </details>
-                    ) : null}
-                    {boardDraft.summary ? (
-                      <p dir="auto" className="text-sm leading-loose text-muted-foreground">
-                        {boardDraft.summary}
-                      </p>
-                    ) : null}
-                    {boardDraft.scenes.map((scene, i) => (
-                      <div key={i} className="rounded-lg border border-border px-3 py-3">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <p className="min-w-0 flex-1 text-xs font-medium text-muted-foreground">
-                            Scene {i + 1} · {formatDuration(scene.start)}–
-                            {formatDuration(scene.end)}
-                          </p>
-                          {(() => {
-                            const item = data!.sceneItems?.[i];
-                            const status = item?.status ?? "not generated";
-                            const ready = status === "succeeded" && !!item?.previewUrl;
-                            return (
-                              <span
-                                className={cn(
-                                  "rounded-full px-2 py-0.5 text-[11px]",
-                                  ready
-                                    ? "bg-primary/15 text-primary"
-                                    : ["queued", "dispatching", "running"].includes(status)
-                                      ? "bg-secondary text-muted-foreground"
-                                      : status === "failed"
-                                        ? "bg-destructive/15 text-destructive"
-                                        : "bg-muted text-muted-foreground",
-                                )}
-                              >
-                                {item?.status ? (JOB_STATUS_LABEL[item.status] ?? "Loading") : "Not generated"}
-                              </span>
-                            );
-                          })()}
-                          {(() => {
-                            const item = data!.sceneItems?.[i];
-                            if (!item || !offer) return null;
-                            return (
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="outline"
-                                disabled={locked || dirty || action === "generate"}
-                                onClick={() => void regenerateScene(i)}
-                              >
-                                Regenerate scene · {offer.singleCredits} credits
-                              </Button>
-                            );
-                          })()}
-                        </div>
-                        {(() => {
-                          const item = data!.sceneItems?.[i];
-                          if (!item?.previewUrl) return null;
-                          return item.previewType === "video" ? (
-                            <video
-                              className="mt-3 aspect-video w-full rounded-md bg-black object-contain sm:max-w-sm"
-                              src={item.previewUrl}
-                              controls
-                              preload="metadata"
-                              aria-label={`Scene ${i + 1} preview`}
-                            />
-                          ) : (
-                            <img
-                              className="mt-3 aspect-video w-full rounded-md bg-muted object-cover sm:max-w-sm"
-                              src={item.previewUrl}
-                              loading="lazy"
-                              alt={`Scene ${i + 1} preview`}
-                            />
-                          );
-                        })()}
-                        <Label className="mt-2 block text-xs">Narration</Label>
-                        <textarea
-                          dir="auto"
-                          className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm leading-loose"
-                          rows={2}
-                          aria-label={`Scene ${i + 1} Narration`}
-                          maxLength={2000}
-                          value={scene.narration}
-                          onChange={(e) =>
-                            setBoardDraft({
-                              ...boardDraft,
-                              scenes: boardDraft.scenes.map((sc, j) =>
-                                j === i ? { ...sc, narration: e.target.value } : sc,
-                              ),
-                            })
-                          }
-                        />
-                        <Label className="mt-2 block text-xs">Visual prompt</Label>
-                        <textarea
-                          dir="auto"
-                          className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm leading-loose"
-                          rows={2}
-                          aria-label={`Scene ${i + 1} Visual prompt`}
-                          maxLength={2000}
-                          value={scene.visualPrompt}
-                          onChange={(e) =>
-                            setBoardDraft({
-                              ...boardDraft,
-                              scenes: boardDraft.scenes.map((sc, j) =>
-                                j === i ? { ...sc, visualPrompt: e.target.value } : sc,
-                              ),
-                            })
-                          }
-                        />
-                        <div className="mt-2 grid gap-2 sm:grid-cols-2">
-                          <div>
-                            <Label className="block text-xs">On-screen text</Label>
-                            <Input
-                              dir="auto"
-                              className="leading-loose"
-                              aria-label={`Scene ${i + 1} On-screen text`}
-                              maxLength={200}
-                              value={scene.onScreenText}
-                              onChange={(e) =>
-                                setBoardDraft({
-                                  ...boardDraft,
-                                  scenes: boardDraft.scenes.map((sc, j) =>
-                                    j === i ? { ...sc, onScreenText: e.target.value } : sc,
-                                  ),
-                                })
-                              }
-                            />
-                          </div>
-                          <div>
-                            <Label className="block text-xs">Motion (AI video guidance)</Label>
-                            <Input
-                              dir="auto"
-                              className="leading-loose"
-                              aria-label={`Scene ${i + 1} Motion`}
-                              maxLength={300}
-                              value={scene.motion}
-                              onChange={(e) =>
-                                setBoardDraft({
-                                  ...boardDraft,
-                                  scenes: boardDraft.scenes.map((sc, j) =>
-                                    j === i ? { ...sc, motion: e.target.value } : sc,
-                                  ),
-                                })
-                              }
-                            />
-                          </div>
-                        </div>
-                      </div>
+                )}
+                <Tabs defaultValue="Scenes" className="space-y-3">
+                  <TabsList aria-label="Workbench" className="grid w-full grid-cols-4 lg:hidden">
+                    {(["Scenes", "Assets", "Script", "Render"] as const).map((tab) => (
+                      <TabsTrigger key={tab} value={tab} className="px-1 text-xs">
+                        {tab}
+                      </TabsTrigger>
                     ))}
-                  </fieldset>
-                ) : null}
+                  </TabsList>
+                  <TabsContent
+                    value="Render"
+                    forceMount
+                    className="data-[state=inactive]:hidden lg:data-[state=inactive]:block"
+                  >
+                    {boardDraft ? (
+                      <div className="flex shrink-0 flex-wrap items-center gap-2 rounded-lg border border-border bg-card px-3 py-2">
+                        {detail.data.status !== "done" && (
+                          <Button
+                            className="lg:hidden"
+                            size="sm"
+                            disabled={locked || dirty || !detail.data.scenes?.ready}
+                            onClick={() => void runAction("render")}
+                          >
+                            {detail.data.status === "rendering" || action === "render"
+                              ? "Rendering…"
+                              : "Render MP4"}
+                          </Button>
+                        )}
+                        {detail.data.downloadUrl && (
+                          <Button size="sm" asChild>
+                            <a href={detail.data.downloadUrl}>
+                              <Download aria-hidden />
+                              {detail.data.status === "done" && !dirty
+                                ? "Download MP4"
+                                : "Previous MP4"}
+                            </a>
+                          </Button>
+                        )}
+                        {detail.data.quote && (
+                          <>
+                            <Select
+                              value={sceneMode}
+                              onValueChange={(value) => setMode(value as "image" | "video")}
+                              disabled={locked}
+                            >
+                              <SelectTrigger aria-label="Scene type" className="h-9 max-w-full">
+                                <SelectValue placeholder="Scene type" />
+                              </SelectTrigger>
+                              <SelectContent>
+                                {(["image", "video"] as const).map((kind) => {
+                                  const q = data?.quote?.[kind];
+                                  return (
+                                    <SelectItem key={kind} value={kind} disabled={!q}>
+                                      {kind === "image" ? "Image + motion" : "AI video clips"} ·{" "}
+                                      {q ? q.credits + " credits" : "Unavailable"}
+                                    </SelectItem>
+                                  );
+                                })}
+                              </SelectContent>
+                            </Select>
+                            <Button
+                              size="sm"
+                              variant={detail.data.scenes?.ready ? "outline" : "default"}
+                              disabled={!offer || locked}
+                              onClick={() => void runAction("generate")}
+                            >
+                              <Sparkles aria-hidden />
+                              {action === "generate"
+                                ? "Starting…"
+                                : detail.data.scenes?.ready
+                                  ? "Regenerate scenes"
+                                  : offer && offer.count < boardDraft.scenes.length
+                                    ? "Generate missing scenes"
+                                    : "Generate scenes"}
+                            </Button>
+                          </>
+                        )}
+                        {!locked && !offer && (
+                          <Button variant="outline" size="sm" onClick={() => void detail.refetch()}>
+                            Refresh scene pricing
+                          </Button>
+                        )}
+                        {detail.data.scenes?.done ? (
+                          <p className="w-full text-xs text-muted-foreground">
+                            Rendering reuses existing visuals. Regenerate beats to apply new prompts
+                            or assets.
+                          </p>
+                        ) : null}
+                      </div>
+                    ) : (
+                      <p className="text-sm text-muted-foreground lg:hidden">
+                        Analyze your voice-over before generating scenes.
+                      </p>
+                    )}
+                  </TabsContent>
+                  <div className="grid min-w-0 gap-3 lg:grid-cols-[minmax(16rem,32%)_minmax(0,1fr)] lg:gap-5">
+                    <div className="min-w-0 space-y-3">
+                      <TabsContent
+                        value="Assets"
+                        forceMount
+                        className="m-0 data-[state=inactive]:hidden lg:data-[state=inactive]:block"
+                      >
+                        <AssetBiblePanel
+                          assets={assets}
+                          onChange={editAssets}
+                          locked={locked}
+                          onUploading={(busy) => setAction(busy ? "reference" : null)}
+                          canExtract={!!capabilities?.extractAssets}
+                        />
+                      </TabsContent>
+                      <TabsContent
+                        value="Script"
+                        forceMount
+                        className="m-0 data-[state=inactive]:hidden lg:data-[state=inactive]:block"
+                      >
+                        <ScriptBriefPanel
+                          value={scriptDraft}
+                          locked={locked}
+                          canPlan={!!capabilities?.planFromScript}
+                          onChange={(scriptDraft) => editDraft({ scriptDraft })}
+                        />
+                      </TabsContent>
+                    </div>
+                    <TabsContent
+                      value="Scenes"
+                      forceMount
+                      className="m-0 min-w-0 data-[state=inactive]:hidden lg:data-[state=inactive]:block"
+                    >
+                      {boardDraft ? (
+                        <fieldset
+                          disabled={locked}
+                          className="grid min-w-0 shrink-0 grid-cols-1 content-start gap-3 pr-0.5"
+                        >
+                          {detail.data.referenceUrls?.length ? (
+                            <details className="text-sm">
+                              <summary className="cursor-pointer">
+                                Brand references ({detail.data.referenceUrls.length})
+                              </summary>
+                              <div className="mt-2 flex flex-wrap gap-2">
+                                {detail.data.referenceUrls.map((url, i) => (
+                                  <a key={i} href={url} target="_blank" rel="noreferrer">
+                                    <img
+                                      className="size-16 rounded-md object-contain"
+                                      src={url}
+                                      loading="lazy"
+                                      alt={`Reference ${i + 1}`}
+                                    />
+                                  </a>
+                                ))}
+                              </div>
+                            </details>
+                          ) : null}
+                          {boardDraft.summary ? (
+                            <p dir="auto" className="text-sm leading-loose text-muted-foreground">
+                              {boardDraft.summary}
+                            </p>
+                          ) : null}
+                          {boardDraft.scenes.map((scene, i) => (
+                            <BeatCard
+                              key={i}
+                              index={i}
+                              scene={scene}
+                              item={data?.sceneItems?.[i]}
+                              assets={assets}
+                              locked={locked}
+                              canPolish={!!capabilities?.polishPrompt}
+                              credits={
+                                data?.sceneItems?.[i]?.jobId || data?.sceneMode
+                                  ? regenerationOffer?.singleCredits
+                                  : undefined
+                              }
+                              onRegenerate={() => void runAction("regenerate", false, i)}
+                              onChange={(changed) =>
+                                editDraft({
+                                  board: {
+                                    ...boardDraft,
+                                    scenes: boardDraft.scenes.map((current, j) =>
+                                      i === j ? changed : current,
+                                    ),
+                                  },
+                                })
+                              }
+                            />
+                          ))}
+                        </fieldset>
+                      ) : (
+                        <p className="text-sm text-muted-foreground">
+                          Your beats will appear here after analysis.
+                        </p>
+                      )}
+                    </TabsContent>
+                  </div>
+                </Tabs>
               </div>
             )}
           </div>
@@ -1355,7 +1357,7 @@ function Editor() {
             <AlertDialogDescription>
               {confirmation?.kind === "regenerate-all"
                 ? `This replaces the current scenes and reserves ${offer?.credits ?? 0} credits.`
-                : "Your local storyboard changes will be discarded."}
+                : "Your unsaved beats, assets and script edits will be discarded."}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

@@ -6,19 +6,21 @@ import { join } from "node:path";
 import { pat, Sandboxes } from "@docker/sandboxes";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { editorStyleLabel } from "../editor";
-import type { Storyboard } from "../editor-storyboard";
+import { composeScenePromptWithAssets, sceneAssets, type Storyboard } from "../editor-storyboard";
 import { dockerSandboxCreds, editorWorkerSnapshot, r2Env } from "./env.server";
 import { jcsdoConfig } from "./jcsdo.server";
 import { submitJobs } from "./jobs.server";
 import { presignGet, presignPut } from "./r2.server";
 import { acquireSandboxSlot, releaseSandboxSlot } from "./editor-sandbox.server";
 
-import { modelReady, STARTER, unitCost, walletAllowance } from "../catalog";
+import { MAX_PROMPT_CHARS, modelReady, STARTER, unitCost, walletAllowance } from "../catalog";
+import { IMAGE_MODE_LIMITS } from "../video-inputs";
 import { capabilityOf } from "../studio-options";
 import { loadCatalog } from "./public.server";
 import {
   changeProject,
   loadProject,
+  ownedEditorImages,
   projectFile,
   type Project,
   type SceneRun,
@@ -382,8 +384,7 @@ export async function feedScenes(userId: string, projectId: string) {
       const scene = project.storyboard.scenes[index];
       if (!scene) throw new Error("Scene missing");
       const style = project.custom_style || editorStyleLabel(project.style);
-      const prompt = [
-        scene.visualPrompt || scene.narration,
+      const direction = [
         "Style: " + style,
         mode === "video"
           ? "Camera motion: " + (scene.motion || "cinematic")
@@ -393,6 +394,20 @@ export async function feedScenes(userId: string, projectId: string) {
           " crop. Show the subject in its setting. No lettering, numerals, dates, labels, " +
           "watermarks, subtitles, title cards or empty text panels. Titles are added later.",
       ].join("\n");
+      const base = composeScenePromptWithAssets(scene, project.assets ?? []);
+      const prompt = `${base.slice(0, MAX_PROMPT_CHARS - direction.length - 1)}\n${direction}`;
+      let imageIds: string[] = [];
+      if (mode === "video") {
+        const selected = sceneAssets(scene, project.assets ?? []);
+        if (selected.some((asset) => asset.imageInputId)) {
+          const model = (await loadCatalog()).models.find((m) => m.model_key === run.modelKey);
+          const cap = capabilityOf(model, "reference");
+          if (cap.imageModes.includes("reference")) {
+            const owned = await ownedEditorImages(userId, selected);
+            imageIds = owned.slice(0, cap.referenceLimit ?? IMAGE_MODE_LIMITS.reference.max);
+          }
+        }
+      }
       const result = await submitJobs(
         userId,
         `editor-${run.runId}-${index}`,
@@ -401,6 +416,7 @@ export async function feedScenes(userId: string, projectId: string) {
             modelKey: run.modelKey,
             prompt,
             aspectRatio: sourceRatio(mode, project.aspect_ratio),
+            ...(imageIds.length ? { imageMode: "reference" as const, imageIds } : {}),
             ...(mode === "video" ? { seconds: 8, size: "720p" as const } : {}),
           },
         ],

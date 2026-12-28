@@ -1,4 +1,15 @@
 // Pure storyboard parsing/validation shared by server and tests.
+import { MAX_PROMPT_CHARS } from "./catalog";
+
+export type EditorAssetKind = "character" | "location" | "prop" | "style";
+
+export interface EditorAsset {
+  id: string;
+  kind: EditorAssetKind;
+  name: string;
+  description: string;
+  imageInputId?: string | null | undefined;
+}
 export interface TranscriptSegment {
   start: number;
   end: number;
@@ -12,6 +23,7 @@ export interface StoryboardScene {
   visualPrompt: string;
   onScreenText: string;
   motion: string;
+  assetIds?: string[] | undefined;
 }
 
 export interface Storyboard {
@@ -86,6 +98,13 @@ export function parseStoryboard(
       visualPrompt,
       onScreenText: str(scene["onScreenText"] ?? scene["on_screen_text"], 200),
       motion: str(scene["motion"], 300),
+      ...(Array.isArray(scene["assetIds"])
+        ? {
+            assetIds: scene["assetIds"]
+              .filter((id): id is string => typeof id === "string")
+              .slice(0, 100),
+          }
+        : {}),
     });
   }
   if (!scenes.length) return null;
@@ -102,6 +121,32 @@ export function parseStoryboard(
     summary: str(obj["summary"], 1000),
     scenes,
   };
+}
+
+export function sceneAssets(scene: StoryboardScene, assets: EditorAsset[]) {
+  const selected = new Set(scene.assetIds ?? []);
+  return assets.filter((asset) => asset.kind === "style" || selected.has(asset.id));
+}
+
+/** Adds tagged assets and project-wide style descriptions to a scene prompt. */
+export function composeScenePromptWithAssets(
+  scene: StoryboardScene,
+  assets: EditorAsset[],
+): string {
+  const labels: Record<EditorAssetKind, string> = {
+    character: "Character",
+    location: "Location",
+    prop: "Prop",
+    style: "Style",
+  };
+  return [
+    scene.visualPrompt || scene.narration,
+    ...sceneAssets(scene, assets).map(
+      (asset) => `${labels[asset.kind]}: ${asset.name} — ${asset.description}`,
+    ),
+  ]
+    .join("\n")
+    .slice(0, MAX_PROMPT_CHARS);
 }
 
 export function storyboardPrompt(input: {

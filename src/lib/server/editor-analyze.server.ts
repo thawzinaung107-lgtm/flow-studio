@@ -12,6 +12,7 @@ import { pat, Sandboxes } from "@docker/sandboxes";
 import {
   changeProject,
   loadProject,
+  ownedEditorImages,
   projectFile,
   projectReferences,
   type Project,
@@ -20,6 +21,7 @@ import { editorStyleLabel, MAX_AUDIO_SECONDS } from "../editor";
 import {
   parseStoryboard,
   storyboardPrompt,
+  type EditorAsset,
   type Storyboard,
   type TranscriptSegment,
 } from "../editor-storyboard";
@@ -212,6 +214,8 @@ export async function startEditorAnalysis(
 }
 
 export interface EditorProjectDetail {
+  assets: EditorAsset[];
+  scriptDraft: string | null;
   id: string;
   title: string;
   revision: string;
@@ -221,7 +225,7 @@ export interface EditorProjectDetail {
   errorMessage: string | null;
   transcript: { duration: number; segments: TranscriptSegment[] } | null;
   storyboard: Storyboard | null;
-  sceneMode: string | null;
+  sceneMode: Project["scene_mode"];
   scenes: SceneProgress | null;
   sceneItems: Array<{
     index: number;
@@ -299,10 +303,15 @@ export async function getEditorProject(
     referenceUrls: r2 ? projectReferences(row).map((path) => presignGet(r2, path, 3600)) : [],
     title: row.title,
     status: row.status,
-    errorMessage: row.error_message === "Insufficient credits. Top up and retry missing scenes."
-      ? row.error_message
-      : row.error_message ? "Could not complete. Please try again." : null,
+    errorMessage:
+      row.error_message === "Insufficient credits. Top up and retry missing scenes."
+        ? row.error_message
+        : row.error_message
+          ? "Could not complete. Please try again."
+          : null,
     transcript: row.transcript,
+    assets: row.assets ?? [],
+    scriptDraft: row.script_draft ?? null,
     storyboard: row.storyboard,
     sceneMode: row.scene_mode,
     scenes,
@@ -318,7 +327,54 @@ export async function getEditorProject(
   };
 }
 
-/** Only the text fields are editable. A stale tab must not overwrite a different revision. */
+/** Keep beat timing anchored to the voice-over, including during combined edits. */
+function sameTiming(saved: Storyboard | null, storyboard: Storyboard) {
+  return (
+    saved &&
+    saved.scenes.length === storyboard.scenes.length &&
+    saved.scenes.every(
+      (scene, i) =>
+        scene.start === storyboard.scenes[i]?.start && scene.end === storyboard.scenes[i]?.end,
+    )
+  );
+}
+
+// Save tags and their asset definitions in one revision when both have changed.
+export async function saveEditorAssets(
+  userId: string,
+  input: {
+    projectId: string;
+    revision: string;
+    assets: EditorAsset[];
+    scriptDraft?: string | null | undefined;
+    storyboard?: Storyboard | undefined;
+  },
+) {
+  const project = await loadProject(userId, input.projectId);
+  if (
+    !project ||
+    input.revision !== project.updated_at ||
+    !["uploaded", "storyboard", "failed", "done"].includes(project.status) ||
+    (input.storyboard && !sameTiming(project.storyboard, input.storyboard))
+  )
+    return { ok: false, code: "project_changed" } as const;
+  const progress = await sceneProgress(project);
+  if (progress?.active || progress?.review) return { ok: false, code: "busy" } as const;
+  const owned = new Set(await ownedEditorImages(userId, input.assets));
+  if (input.assets.some((asset) => asset.imageInputId && !owned.has(asset.imageInputId)))
+    return { ok: false, code: "bad_images" } as const;
+  const updated = await changeProject(project, {
+    assets: input.assets,
+    ...(input.scriptDraft !== undefined ? { script_draft: input.scriptDraft } : {}),
+    ...(input.storyboard
+      ? { storyboard: input.storyboard, status: "storyboard", error_message: null }
+      : {}),
+  });
+  return updated
+    ? ({ ok: true, revision: updated.updated_at } as const)
+    : ({ ok: false, code: "project_changed" } as const);
+}
+
 export async function saveEditorStoryboard(
   userId: string,
   projectId: string,
@@ -326,17 +382,11 @@ export async function saveEditorStoryboard(
   revision: string,
 ) {
   const project = await loadProject(userId, projectId);
-  const saved = project?.storyboard;
   if (
     !project ||
-    !saved ||
+    !sameTiming(project.storyboard, storyboard) ||
     revision !== project.updated_at ||
-    !["storyboard", "failed", "done"].includes(project.status) ||
-    saved.scenes.length !== storyboard.scenes.length ||
-    saved.scenes.some(
-      (scene, i) =>
-        scene.start !== storyboard.scenes[i]?.start || scene.end !== storyboard.scenes[i]?.end,
-    )
+    !["storyboard", "failed", "done"].includes(project.status)
   )
     return { ok: false } as const;
   const progress = await sceneProgress(project);

@@ -1,10 +1,6 @@
 <!-- STANDALONE:BEGIN -->
-## Standalone (no longer Lovable-managed)
-
-The standalone Supabase + cPanel migration is complete (see MIGRATION.md).
-Schema changes are owned here: create and apply migrations directly.
-AI gateway, connectors, and secrets are managed in this repo / host env,
-not by Lovable. Do not ask Lovable for schema or secret changes.
+This project runs on standalone cPanel + standalone Supabase (see MIGRATION.md).
+Write idempotent SQL migrations in `db/operations/` and verify them with SQL tests in `db/tests/`.
 <!-- STANDALONE:END -->
 
 ## Project rules

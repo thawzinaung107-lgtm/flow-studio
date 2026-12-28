@@ -8,6 +8,8 @@ const api = vi.hoisted(() => ({
   listEditorProjectsFn: vi.fn(),
   getEditorProjectFn: vi.fn(),
   saveEditorStoryboardFn: vi.fn(),
+  saveEditorAssetsFn: vi.fn(),
+  uploadVideoInputFn: vi.fn(),
   generateEditorScenesFn: vi.fn(),
   regenerateEditorSceneFn: vi.fn(),
   renderEditorProjectFn: vi.fn(),
@@ -16,6 +18,7 @@ const api = vi.hoisted(() => ({
   createEditorProjectFn: vi.fn(),
 }));
 vi.mock("@/lib/editor.functions", () => api);
+vi.mock("@/lib/studio.functions", () => ({ uploadVideoInputFn: api.uploadVideoInputFn }));
 vi.mock("@tanstack/react-router", () => ({
   createFileRoute: () => (options: unknown) => ({ options }),
 }));
@@ -40,6 +43,9 @@ async function mount() {
   api.getEditorProjectFn.mockImplementation(async ({ data: { projectId } }) => ({
     ...projects[Number(projectId)],
     revision: "rev1",
+    assets: [],
+    scriptDraft: null,
+    llm: { capabilities: { extractAssets: false, planFromScript: false, polishPrompt: false } },
     errorMessage: projectId === "4" ? "TopAPI SECRET_ERROR" : null,
     storyboard: projectId === "4" ? null : board,
     quote: { image: { credits: 1, count: 1, singleCredits: 1 }, video: null },
@@ -68,6 +74,98 @@ async function mount() {
 afterEach(() => {
   cleanup();
   vi.resetAllMocks();
+});
+
+it("keeps one workbench across the mobile tabs and desktop columns", async () => {
+  await mount();
+  fireEvent.click(screen.getAllByText("Storyboard").at(-1)!);
+  const tabs = await screen.findByRole("tablist", { name: "Workbench" });
+  expect(tabs).toHaveClass("lg:hidden");
+  expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
+    "Scenes",
+    "Assets",
+    "Script",
+    "Render",
+  ]);
+  expect(
+    screen.getByRole("heading", { name: "Project 0" }).parentElement?.parentElement,
+  ).toHaveClass("sticky", "top-0");
+  const scenes = screen.getByRole("tabpanel", { name: "Scenes" });
+  expect(scenes.parentElement).toHaveClass("lg:grid-cols-[minmax(16rem,32%)_minmax(0,1fr)]");
+  for (const name of ["Assets", "Script", "Render", "Scenes"]) {
+    const tab = screen.getByRole("tab", { name });
+    fireEvent.mouseDown(tab, { button: 0 });
+    expect(tab).toHaveAttribute("aria-selected", "true");
+    const panel = screen.getByRole("tabpanel", { name });
+    expect(panel).toHaveAttribute("data-state", "active");
+    expect(panel).toHaveClass("data-[state=inactive]:hidden", "lg:data-[state=inactive]:block");
+  }
+  expect(screen.getByText("Beat #1")).toBeInTheDocument();
+  expect(screen.getByLabelText("Scene 1 Narration")).toHaveClass("leading-relaxed");
+  for (const name of ["Auto-extract with AI", "AI Plan Scenes", "Polish with AI"]) {
+    expect(screen.getByRole("button", { name })).toBeDisabled();
+  }
+});
+
+it("uploads an asset, tags a beat and saves the script and beat before regenerating", async () => {
+  await mount();
+  api.uploadVideoInputFn.mockResolvedValue({ ok: true, id: "private-image" });
+  api.saveEditorAssetsFn.mockResolvedValue({ ok: true, revision: "rev2" });
+  api.regenerateEditorSceneFn.mockResolvedValue({ ok: true, total: 1 });
+  fireEvent.click(screen.getAllByText("Storyboard").at(-1)!);
+  await screen.findByText("Asset Bible");
+  for (const name of ["Characters", "Locations", "Props", "Style"])
+    expect(screen.getByRole("heading", { name })).toBeInTheDocument();
+  fireEvent.click(screen.getByLabelText("Add character"));
+  fireEvent.change(screen.getByLabelText("character 1 name"), { target: { value: "Nwe" } });
+  fireEvent.change(screen.getByLabelText("character 1 description"), {
+    target: { value: "Pilot" },
+  });
+  const file = new File(["image"], "hero.png", { type: "image/png" });
+  fireEvent.change(screen.getByLabelText("character 1 reference image"), {
+    target: { files: [file] },
+  });
+  await screen.findByText("Remove image");
+  expect(api.uploadVideoInputFn.mock.calls[0]?.[0].data.get("file").name).toBe("hero.png");
+  fireEvent.change(screen.getByLabelText("Script draft"), { target: { value: "A flight" } });
+  const chip = screen.getByRole("button", { name: "Nwe" });
+  fireEvent.click(chip);
+  expect(chip).toHaveAttribute("aria-pressed", "true");
+  fireEvent.change(screen.getByDisplayValue("Hello"), { target: { value: "မင်္ဂလာပါ" } });
+  fireEvent.click(screen.getByText("Regenerate scene · 1 credits"));
+  await waitFor(() =>
+    expect(api.regenerateEditorSceneFn).toHaveBeenCalledWith({
+      data: { projectId: "0", sceneIndex: 0, revision: "rev2", expected: 1 },
+    }),
+  );
+  const saved = api.saveEditorAssetsFn.mock.calls[0]?.[0].data;
+  expect(saved).toMatchObject({
+    revision: "rev1",
+    scriptDraft: "A flight",
+    assets: [{ name: "Nwe", description: "Pilot", imageInputId: "private-image" }],
+  });
+  expect(saved.storyboard.scenes[0]).toMatchObject({
+    assetIds: [saved.assets[0].id],
+    narration: "မင်္ဂလာပါ",
+  });
+  expect(api.saveEditorStoryboardFn).not.toHaveBeenCalled();
+});
+
+it("removes deleted tags and keeps edits if asset validation prevents generation", async () => {
+  await mount();
+  api.saveEditorAssetsFn.mockResolvedValue({ ok: false, code: "bad_images" });
+  fireEvent.click(screen.getAllByText("Storyboard").at(-1)!);
+  fireEvent.click(await screen.findByLabelText("Add prop"));
+  fireEvent.change(screen.getByLabelText("prop 1 name"), { target: { value: "Compass" } });
+  fireEvent.click(screen.getByText("Compass"));
+  fireEvent.click(screen.getByLabelText("Remove prop 1"));
+  expect(screen.queryByText("Compass")).toBeNull();
+  fireEvent.change(screen.getByLabelText("Script draft"), { target: { value: "Keep this" } });
+  fireEvent.click(screen.getByText("Generate scenes"));
+  await waitFor(() => expect(api.saveEditorAssetsFn).toHaveBeenCalledOnce());
+  expect(api.saveEditorAssetsFn.mock.calls[0]?.[0].data.storyboard.scenes[0].assetIds).toEqual([]);
+  expect(api.generateEditorScenesFn).not.toHaveBeenCalled();
+  expect(screen.getByLabelText("Script draft")).toHaveValue("Keep this");
 });
 
 it("reopens completed downloads and does not leak the board into a failed analysis", async () => {

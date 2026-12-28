@@ -1,5 +1,29 @@
 import { describe, expect, it } from "vitest";
-import { parseStoryboard, storyboardPrompt } from "@/lib/editor-storyboard";
+import {
+  composeScenePromptWithAssets,
+  parseStoryboard,
+  storyboardPrompt,
+} from "@/lib/editor-storyboard";
+import { MAX_PROMPT_CHARS } from "@/lib/catalog";
+
+it("preserves optional asset tags and composes only tagged assets and project styles", () => {
+  const scene = parseStoryboard(
+    JSON.stringify({ scenes: [{ narration: "Hello", assetIds: ["a", 3] }] }),
+    5,
+  )!.scenes[0]!;
+  expect(scene.assetIds).toEqual(["a"]);
+  const prompt = composeScenePromptWithAssets(scene, [
+    { id: "a", kind: "character", name: "Ada", description: "A pilot" },
+    { id: "b", kind: "prop", name: "Key", description: "Gold" },
+    { id: "s", kind: "style", name: "Look", description: "Watercolor" },
+  ]);
+  expect(prompt).toContain("Character: Ada — A pilot");
+  expect(prompt).toContain("Style: Look — Watercolor");
+  expect(prompt).not.toContain("Key");
+  expect(
+    composeScenePromptWithAssets({ ...scene, visualPrompt: "x".repeat(5000) }, []).length,
+  ).toBe(MAX_PROMPT_CHARS);
+});
 
 describe("parseStoryboard", () => {
   it("parses scenes and clamps times to the duration", () => {

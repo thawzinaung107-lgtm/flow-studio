@@ -1,5 +1,5 @@
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
-import type { Storyboard, TranscriptSegment } from "../editor-storyboard";
+import type { EditorAsset, Storyboard, TranscriptSegment } from "../editor-storyboard";
 
 // This table postdates the generated Supabase types. Keep the boundary here.
 export interface SceneRun {
@@ -25,6 +25,8 @@ export interface Project {
   logo_path: string | null;
   reference_paths: string[];
   storyboard: Storyboard | null;
+  assets: EditorAsset[];
+  script_draft: string | null;
   transcript: { duration: number; segments: TranscriptSegment[] } | null;
   scene_jobs: (string | null)[] | SceneRun | null;
   scene_mode: "image" | "video" | null;
@@ -36,6 +38,21 @@ export interface Project {
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export const db = supabaseAdmin as unknown as { from: (table: "editor_projects") => any };
+
+export async function ownedEditorImages(userId: string, assets: EditorAsset[]) {
+  const ids = [
+    ...new Set(assets.flatMap((asset) => (asset.imageInputId ? [asset.imageInputId] : []))),
+  ];
+  if (!ids.length) return [];
+  const { data, error } = await supabaseAdmin
+    .from("video_inputs")
+    .select("id")
+    .eq("user_id", userId)
+    .in("id", ids);
+  if (error) throw new Error("Could not verify reference images");
+  const owned = new Set(data.map((row) => row.id));
+  return ids.filter((id) => owned.has(id));
+}
 
 export async function loadProject(userId: string, projectId: string): Promise<Project | null> {
   const { data, error } = await db

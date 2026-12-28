@@ -17,9 +17,11 @@ const mocks = vi.hoisted(() => ({
   jobs: vi.fn(),
   rpc: vi.fn(),
   wallet: vi.fn(),
+  owned: vi.fn(),
 }));
 vi.mock("@/lib/server/editor-project.server", () => ({
   loadProject: mocks.load,
+  ownedEditorImages: mocks.owned,
   changeProject: mocks.change,
   projectFile: vi.fn(),
 }));
@@ -59,6 +61,92 @@ afterEach(() => {
   vi.useRealTimers();
 });
 describe("Editor scene queue", () => {
+  it.each([undefined, 1])(
+    "enriches video requests and limits references (onlyIndex %s)",
+    async (onlyIndex) => {
+      const assets = ["Ada", "Wash", "Ax", "Hill", "Sun", "Untagged"].map((name, i) => ({
+        id: name,
+        name,
+        kind: i === 1 ? "style" : "character",
+        description: `detail ${i}`,
+        imageInputId: `input-${i}`,
+      }));
+      const target = { ...scene, assetIds: ["Ada", "Hill", "Ax", "Sun"] };
+      const model = { model_key: "video.veo-3.1-lite", provider: "flow2api", kind: "video" };
+      mocks.catalog.mockResolvedValue({ models: [model] });
+      mocks.owned.mockResolvedValue(["input-0", "input-1", "input-3", "input-4"]);
+      mocks.load.mockResolvedValue({
+        ...project,
+        assets,
+        scene_mode: "video",
+        storyboard: { ...storyboard, scenes: onlyIndex ? [scene, target] : [target] },
+        scene_jobs: {
+          ...project.scene_jobs,
+          modelKey: model.model_key,
+          onlyIndex,
+          slots: onlyIndex ? [null, null] : [null],
+        },
+      });
+      mocks.submit.mockResolvedValue({ ok: true, jobIds: ["new"] });
+      mocks.change.mockResolvedValue(null);
+      await feedScenes("owner", "project");
+      expect(mocks.owned).toHaveBeenCalledWith("owner", assets.slice(0, 5));
+      expect(mocks.submit).toHaveBeenCalledWith(
+        "owner",
+        `editor-same-run-${onlyIndex ?? 0}`,
+        [
+          expect.objectContaining({
+            imageMode: "reference",
+            imageIds: ["input-0", "input-1", "input-3"],
+            prompt: expect.stringContaining(
+              "Trees\nCharacter: Ada — detail 0\nStyle: Wash — detail 1",
+            ),
+          }),
+        ],
+        1,
+        1,
+      );
+      expect(mocks.submit.mock.calls[0]?.[2][0].prompt).not.toContain("Untagged");
+    },
+  );
+  it.each(["image", "unsupported", "expired"])(
+    "keeps enriched text without unusable references: %s",
+    async (mode) => {
+      mocks.load.mockResolvedValue({
+        ...project,
+        scene_mode: mode === "image" ? "image" : "video",
+        assets: [
+          {
+            id: "look",
+            kind: "style",
+            name: "Ink",
+            description: "a".repeat(4000),
+            imageInputId: "gone",
+          },
+        ],
+      });
+      mocks.catalog.mockResolvedValue({
+        models: [
+          {
+            model_key: project.scene_jobs.modelKey,
+            kind: "video",
+            provider: mode === "expired" ? "topapi" : "flow2api",
+          },
+        ],
+      });
+      mocks.owned.mockResolvedValue([]);
+      mocks.submit.mockResolvedValue({ ok: true, jobIds: ["new"] });
+      mocks.change.mockResolvedValue(null);
+      await feedScenes("owner", "project");
+      const item = mocks.submit.mock.calls[0]?.[2][0];
+      expect(item.prompt).toContain("Style: Ink");
+      expect(item.prompt.length).toBeLessThanOrEqual(4000);
+      expect(item.prompt).toContain("Titles are added later.");
+      expect(item).not.toHaveProperty("imageMode");
+      expect(item).not.toHaveProperty("imageIds");
+      expect(mocks.owned).toHaveBeenCalledTimes(mode === "expired" ? 1 : 0);
+    },
+  );
   it("uses supported source shapes for cropped outputs", () => {
     expect(sourceRatio("image", "4:5")).toBe("1:1");
     expect(sourceRatio("video", "1:1")).toBe("9:16");
@@ -114,7 +202,7 @@ describe("Editor scene queue", () => {
       expect(mocks.submit).toHaveBeenCalledWith(
         "owner",
         "editor-same-run-0",
-         [expect.objectContaining({ aspectRatio: "1:1" })],
+        [expect.objectContaining({ aspectRatio: "1:1" })],
         1,
         1,
       );
