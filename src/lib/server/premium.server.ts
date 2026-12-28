@@ -10,6 +10,7 @@ import {
 } from "../premium-models";
 import { dispatchLinks } from "./inputs.server";
 import { motionLink } from "./premium-files.server";
+import { providerMetadata } from "./vault-secrets.server";
 const db = supabaseAdmin as unknown as SupabaseClient;
 type Config = { prices: Prices; finance: Finance; enabled: string[] };
 async function config(): Promise<Config> {
@@ -60,6 +61,8 @@ export async function savePremium(actor: string, config: Config) {
 export async function quotePremium(user: string, r: PremiumRequest) {
   const blocked = (code: string) => ({ ok: false, code, total: 0, maxCost: 0 });
   if (!premiumReady()) return blocked("generation_disabled");
+  const meta = await providerMetadata("jcsdo").catch(() => null);
+  if (meta?.enabled !== true) return blocked("generation_disabled");
   const [c, s] = await Promise.all([config(), premiumAvailability()]);
   const model = MODELS.find((m) => m.key === r.model);
   const total = premiumCost(r, c.prices);
@@ -94,6 +97,13 @@ export async function quotePremium(user: string, r: PremiumRequest) {
     cost * f.packUsd * f.usdMmk > total * f.mmkPerCredit * f.packCredits ||
     s.balance === null ||
     cost > s.balance
+  )
+    return blocked("generation_disabled");
+  // Only create_premium_job can reserve this amount under the provider row lock.
+  const upstreamCost = Math.ceil(cost);
+  if (
+    (meta.maxCost !== null && upstreamCost > meta.maxCost) ||
+    (meta.dailyLimit !== null && meta.spent + upstreamCost > meta.dailyLimit)
   )
     return blocked("generation_disabled");
   return { ok: true, code: "quoted", total, maxCost: cost };

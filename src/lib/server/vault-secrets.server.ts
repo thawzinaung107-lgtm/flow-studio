@@ -44,7 +44,7 @@ export async function providerMetadata(provider: Provider) {
     configured: row["configured"] === true,
     updatedAt: typeof date === "string" && Number.isFinite(Date.parse(date)) ? date : null,
     version: amount(row["version"]) ?? 0,
-    enabled: row["enabled"] !== false,
+    enabled: row["enabled"] === true,
     lowBalance: amount(row["lowBalance"]) ?? 10000,
     maxCost: amount(row["maxCost"]),
     dailyLimit: amount(row["dailyLimit"]),

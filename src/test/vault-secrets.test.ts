@@ -35,6 +35,18 @@ describe("Vault boundary", () => {
     rpc.mockResolvedValueOnce({ data: { configured: false } });
     expect(await resolveProviderKey("topapi")).toBeNull();
   });
+  it("reads the UTC reset from the RPC without caching spend or exposing the key", async () => {
+    const limits = { ...metadata, dailyLimit: 50 };
+    rpc.mockResolvedValueOnce({ data: { ...limits, secret: key } });
+    rpc.mockResolvedValueOnce({ data: { ...limits, secret: key, spent: 0 } });
+    expect(await providerMetadata("jcsdo")).toEqual(limits);
+    expect(await providerMetadata("jcsdo")).toEqual({ ...limits, spent: 0 });
+    expect(rpc).toHaveBeenLastCalledWith("get_provider_secret", { _provider: "jcsdo" });
+  });
+  it("requires an explicit enabled flag in provider metadata", async () => {
+    rpc.mockResolvedValue({ data: { configured: true, secret: key } });
+    expect((await providerMetadata("jcsdo")).enabled).toBe(false);
+  });
   it("distinguishes Vault failures from missing keys and suppresses diagnostic text", async () => {
     rpc.mockRejectedValue(new Error(key));
     await expect(resolveProviderKey("jcsdo")).rejects.toThrow(/^vault_unavailable$/);
