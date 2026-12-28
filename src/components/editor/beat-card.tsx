@@ -1,10 +1,12 @@
 import { Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { LoadingProgress } from "@/components/loading-progress";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { JOB_STATUS_LABEL } from "@/lib/catalog";
 import type { EditorAsset, StoryboardScene } from "@/lib/editor-storyboard";
 import type { EditorProjectDetail } from "@/lib/server/editor-analyze.server";
+import { estimateJobProgress } from "@/lib/progress";
 
 function time(seconds: number) {
   const ticks = Math.round(seconds * 100);
@@ -22,6 +24,7 @@ export function BeatCard({
   onPolish,
   credits,
   onRegenerate,
+  nowMs,
 }: {
   index: number;
   scene: StoryboardScene;
@@ -33,10 +36,22 @@ export function BeatCard({
   onPolish: () => void;
   credits: number | undefined;
   onRegenerate: () => void;
+  nowMs?: number;
 }) {
   const number = index + 1;
   const tags = scene.assetIds ?? [];
   const preview = `Scene ${number} preview`;
+  const active =
+    !!item?.status && ["queued", "dispatching", "running", "needs_review"].includes(item.status);
+  const progress = active
+    ? estimateJobProgress({
+        status: item.status!,
+        kind: item.kind === "video" ? "video" : "image",
+        createdAt: item.createdAt,
+        updatedAt: item.updatedAt,
+        nowMs: nowMs ?? Date.now(),
+      })
+    : 0;
   return (
     <article className="min-w-0 space-y-3 rounded-xl border bg-card p-3 sm:p-4">
       <header className="flex flex-wrap items-center gap-2 text-xs">
@@ -45,7 +60,11 @@ export function BeatCard({
           {time(scene.start)}–{time(scene.end)}
         </span>
         <span className="ml-auto rounded-full bg-secondary px-2 py-1">
-          {item?.status ? (JOB_STATUS_LABEL[item.status] ?? "Loading") : "Not generated"}
+          {active
+            ? `Loading · ${progress}%`
+            : item?.status
+              ? (JOB_STATUS_LABEL[item.status] ?? "Loading")
+              : "Not generated"}
         </span>
       </header>
       {item?.previewUrl &&
@@ -65,6 +84,11 @@ export function BeatCard({
             alt={preview}
           />
         ))}
+      {active ? (
+        <div className="rounded-lg bg-muted/50 p-2">
+          <LoadingProgress value={progress} size="sm" />
+        </div>
+      ) : null}
       <fieldset disabled={locked} className="min-w-0 space-y-3 text-xs">
         {assets.length > 0 && (
           <div className="flex flex-wrap items-center gap-1.5">

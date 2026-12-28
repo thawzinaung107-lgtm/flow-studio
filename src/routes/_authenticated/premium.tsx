@@ -50,6 +50,11 @@ import {
   AlertDialogAction,
 } from "@/components/ui/alert-dialog";
 import { RouteError } from "@/components/states";
+import { StatusPill } from "@/components/states";
+import { LoadingProgress } from "@/components/loading-progress";
+import { useProgressTick } from "@/hooks/use-progress-tick";
+import { estimateJobProgress } from "@/lib/progress";
+import { JOB_STATUS_LABEL } from "@/lib/catalog";
 import {
   ModelPicker,
   PrivateInputs,
@@ -118,6 +123,10 @@ function PremiumStudio({
     enabled: historyOpen && !!owner,
     queryFn: () => premiumHistoryFn(),
   });
+  const hasActiveHistory = !!history.data?.some((row) =>
+    ["queued", "dispatching", "running", "needs_review"].includes(row.status),
+  );
+  const historyNowMs = useProgressTick(hasActiveHistory);
   const [prompt, setPrompt] = useState("");
   const preview = finalPrompt(prompt, direction, model.kind);
   const tooLong = preview.length > MAX_PROMPT_CHARS;
@@ -640,8 +649,43 @@ function PremiumStudio({
                           setQueued("");
                         }}
                       >
-                        <span className="block text-amber-200">{row.label}</span>
+                        <span className="flex items-center gap-2 text-amber-200">
+                          <span className="min-w-0 flex-1 truncate">{row.label}</span>
+                          {["queued", "dispatching", "running", "needs_review"].includes(
+                            row.status,
+                          ) ? (
+                            <StatusPill
+                              status={row.status}
+                              label={`Loading · ${estimateJobProgress({
+                                status: row.status,
+                                kind: row.kind === "video" ? "video" : "image",
+                                createdAt: row.created_at,
+                                updatedAt: row.updated_at,
+                                nowMs: historyNowMs,
+                              })}%`}
+                            />
+                          ) : (
+                            <span className="shrink-0 text-xs text-stone-300">
+                              {JOB_STATUS_LABEL[row.status] ?? "Loading"}
+                            </span>
+                          )}
+                        </span>
                         <span className="line-clamp-2 break-words">{row.prompt}</span>
+                        {["queued", "dispatching", "running", "needs_review"].includes(
+                          row.status,
+                        ) ? (
+                          <LoadingProgress
+                            value={estimateJobProgress({
+                              status: row.status,
+                              kind: row.kind === "video" ? "video" : "image",
+                              createdAt: row.created_at,
+                              updatedAt: row.updated_at,
+                              nowMs: historyNowMs,
+                            })}
+                            size="sm"
+                            className="mt-1"
+                          />
+                        ) : null}
                       </button>
                     </li>
                   ))}
@@ -742,7 +786,7 @@ function PremiumStudio({
             <AlertDialogTitle>Confirm Premium {model.kind}</AlertDialogTitle>
             <AlertDialogDescription className="text-stone-300">
               {matches && canSubmit
-                ? `Reserve ${confirmation.total} credits for one ${model.label} ${model.kind} (${output})? Your prompt and attached media will be sent to JCSdo.`
+                ? `Reserve ${confirmation.total} credits for one ${model.label} ${model.kind} (${output})? Your prompt and attached media will be sent securely.`
                 : "Price or availability changed. Close and review your settings."}
             </AlertDialogDescription>
           </AlertDialogHeader>

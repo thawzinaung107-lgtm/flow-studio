@@ -112,6 +112,8 @@ export interface SceneJobRow {
   provider: string;
   error_code: string | null;
   credits: number;
+  created_at: string;
+  updated_at: string;
 }
 
 export async function sceneRows(project: Project): Promise<SceneJobRow[]> {
@@ -119,7 +121,9 @@ export async function sceneRows(project: Project): Promise<SceneJobRow[]> {
   if (!ids.length) return [];
   const { data, error } = await supabaseAdmin
     .from("jobs")
-    .select("id, status, result_path, kind, model_key, provider, error_code, credits")
+    .select(
+      "id, status, result_path, kind, model_key, provider, error_code, credits, created_at, updated_at",
+    )
     .eq("user_id", project.user_id)
     .in("id", ids);
   if (error) throw new Error("Cannot read scene status");

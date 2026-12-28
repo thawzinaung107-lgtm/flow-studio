@@ -1,5 +1,7 @@
 import { Button } from "@/components/ui/button";
-import { Progress } from "@/components/ui/progress";
+import { LoadingProgress } from "@/components/loading-progress";
+import { useProgressTick } from "@/hooks/use-progress-tick";
+import { batchPercent, estimateJobProgress } from "@/lib/progress";
 
 export function WorkbenchHealthBar({
   title,
@@ -12,6 +14,9 @@ export function WorkbenchHealthBar({
   onRender,
   children,
   completed,
+  status,
+  createdAt,
+  updatedAt,
 }: {
   title: string;
   ready: number;
@@ -23,6 +28,9 @@ export function WorkbenchHealthBar({
   onRender: () => void;
   children?: React.ReactNode;
   completed?: boolean;
+  status?: string;
+  createdAt?: string | null;
+  updatedAt?: string | null;
 }) {
   const canRender = total > 0 && ready === total && !locked;
   const remaining = Math.max(0, total - ready - refunded - canceled - loading);
@@ -32,6 +40,18 @@ export function WorkbenchHealthBar({
     canceled && `${canceled} canceled`,
     remaining && `${remaining} not generated`,
   ].filter(Boolean);
+  const working = status === "queued" || status === "analyzing" || status === "rendering";
+  const nowMs = useProgressTick(working);
+  const projectProgress = working
+    ? estimateJobProgress({
+        status: status!,
+        kind: status === "rendering" ? "render" : "analyze",
+        createdAt: createdAt ?? null,
+        updatedAt: updatedAt ?? null,
+        nowMs,
+      })
+    : 0;
+  const readyPercent = batchPercent(ready, total);
   return (
     <div className="sticky top-0 z-10 shrink-0 space-y-2 rounded-lg border border-border bg-card p-2 shadow-sm lg:p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -50,11 +70,17 @@ export function WorkbenchHealthBar({
       </div>
       <div className="flex flex-wrap justify-between gap-2 text-xs text-muted-foreground">
         <span>
-          {ready} / {total} scenes ready
+          {readyPercent}% · {ready}/{total} ready
         </span>
         <span>{counts.join(" · ")}</span>
       </div>
-      <Progress value={total ? (ready / total) * 100 : 0} aria-label="Scenes ready" />
+      <LoadingProgress value={readyPercent} label="Scenes ready" size="sm" />
+      {working ? (
+        <LoadingProgress
+          value={projectProgress}
+          label={status === "rendering" ? "Rendering video" : "Analyzing audio"}
+        />
+      ) : null}
       {!canRender && !completed && (
         <p className="hidden text-xs text-muted-foreground lg:block">
           {locked

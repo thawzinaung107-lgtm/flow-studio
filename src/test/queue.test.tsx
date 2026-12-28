@@ -24,8 +24,15 @@ const jobs = [
     created_at: new Date().toISOString(),
   },
   ...["failed", "needs_review", "canceled", "cancelled"].map((status) => ({
-    id: status, status, kind: "image", prompt: `Job ${status}`, model_label: "Image model", credits: 1,
-    error_message: "TopAPI SECRET_ERROR raw error", error_code: "SECRET_ERROR", created_at: new Date().toISOString(),
+    id: status,
+    status,
+    kind: "image",
+    prompt: `Job ${status}`,
+    model_label: "Image model",
+    credits: 1,
+    error_message: "TopAPI SECRET_ERROR raw error",
+    error_code: "SECRET_ERROR",
+    created_at: new Date().toISOString(),
   })),
 ];
 
@@ -59,10 +66,11 @@ it("keeps queue notices customer-facing and deep-links succeeded jobs", async ()
     </QueryClientProvider>,
   );
 
-  expect(await screen.findAllByText("Loading")).toHaveLength(2);
+  expect(await screen.findAllByText(/Loading · \d+%/)).toHaveLength(2);
   expect(screen.getByText("Done")).toBeInTheDocument();
   expect(screen.getByText("Refunded")).toBeInTheDocument();
   expect(screen.getAllByText("Canceled")).toHaveLength(2);
+  expect(screen.getAllByRole("progressbar")).toHaveLength(2);
   expect(screen.queryByRole("note")).not.toBeInTheDocument();
   expect(document.body).not.toHaveTextContent("SECRET_ERROR");
   expect(document.body).not.toHaveTextContent("TopAPI");

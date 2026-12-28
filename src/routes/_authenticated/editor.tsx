@@ -35,7 +35,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Progress } from "@/components/ui/progress";
+import { LoadingProgress } from "@/components/loading-progress";
 import {
   Select,
   SelectContent,
@@ -75,6 +75,8 @@ import {
 } from "@/lib/editor.functions";
 import type { EditorAsset, Storyboard } from "@/lib/editor-storyboard";
 import { cn } from "@/lib/utils";
+import { useProgressTick } from "@/hooks/use-progress-tick";
+import { batchPercent } from "@/lib/progress";
 
 export const Route = createFileRoute("/_authenticated/editor")({
   head: () => ({
@@ -237,6 +239,11 @@ function Editor() {
   const assets = (dirty && draft.assets) || data?.assets || [];
   const scriptDraft = (dirty ? draft.scriptDraft : undefined) ?? data?.scriptDraft ?? "";
   const capabilities = data?.llm?.configured ? data.llm.capabilities : undefined;
+  const activeSceneCount =
+    data?.sceneItems?.filter((item) =>
+      ["queued", "dispatching", "running", "needs_review"].includes(item.status ?? ""),
+    ).length ?? 0;
+  const progressNowMs = useProgressTick(activeSceneCount > 0);
   const sceneMode =
     mode ??
     (data?.sceneMode === "video" || (!data?.sceneMode && !data?.quote?.image && data?.quote?.video)
@@ -526,7 +533,7 @@ function Editor() {
       if (!result.ok) throw new Error(result.code);
       toast.success(
         result.status === "queued"
-          ? "Queued — analysis starts when a worker slot frees up."
+          ? "Analysis queued."
           : "Analysis started. Transcribing your voice-over…",
       );
       await queryClient.invalidateQueries({ queryKey: ["editor-projects"] });
@@ -991,13 +998,12 @@ function Editor() {
               </Button>
             </div>
             {uploadProgress !== null ? (
-              <div className="mt-2 space-y-1">
-                <div className="flex justify-between text-[11px] text-muted-foreground">
-                  <span>Uploading files</span>
-                  <span>{uploadProgress}%</span>
-                </div>
-                <Progress value={uploadProgress} aria-label="Upload progress" />
-              </div>
+              <LoadingProgress
+                value={uploadProgress}
+                label="Uploading files"
+                size="sm"
+                className="mt-2"
+              />
             ) : null}
           </div>
         ) : null}
@@ -1096,6 +1102,9 @@ function Editor() {
                     ).length ?? 0
                   }
                   loading={(detail.data.scenes?.active ?? 0) + (detail.data.scenes?.review ?? 0)}
+                  status={detail.data.status}
+                  createdAt={detail.data.createdAt}
+                  updatedAt={detail.data.updatedAt}
                   locked={locked || dirty}
                   completed={detail.data.status === "done"}
                   onRender={() => void runAction("render")}
@@ -1153,35 +1162,11 @@ function Editor() {
                     })}
                   </ol>
                   {data!.status === "generating" && data!.scenes ? (
-                    <div className="mt-2 space-y-1">
-                      <div className="flex justify-between text-[11px] text-muted-foreground">
-                        <span>Generating scenes</span>
-                        <span>
-                          {data!.scenes.done}/{data!.scenes.total}
-                        </span>
-                      </div>
-                      <Progress
-                        value={
-                          data!.scenes.total ? (data!.scenes.done / data!.scenes.total) * 100 : 0
-                        }
-                        aria-label="Scene generation progress"
-                      />
-                    </div>
-                  ) : ["queued", "analyzing", "rendering"].includes(data!.status) ? (
-                    <div className="mt-2 space-y-1">
-                      <p className="text-[11px] text-muted-foreground">
-                        {data!.status === "rendering"
-                          ? "Rendering MP4…"
-                          : data!.status === "queued"
-                            ? "Waiting for analysis capacity…"
-                            : "Analyzing voice-over…"}
-                      </p>
-                      <Progress
-                        value={undefined}
-                        aria-label="Work in progress"
-                        className="motion-safe:animate-pulse"
-                      />
-                    </div>
+                    <LoadingProgress
+                      value={batchPercent(data!.scenes.done, data!.scenes.total)}
+                      label="Generating scenes"
+                      className="mt-2"
+                    />
                   ) : null}
                 </div>
                 {!boardDraft &&
@@ -1397,6 +1382,7 @@ function Editor() {
                                   : undefined
                               }
                               onRegenerate={() => void runAction("regenerate", false, i)}
+                              nowMs={progressNowMs}
                               onChange={(changed) =>
                                 editDraft({
                                   board: {

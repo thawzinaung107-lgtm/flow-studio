@@ -15,6 +15,9 @@ import { Button } from "@/components/ui/button";
 import { JOB_STATUS_LABEL } from "@/lib/catalog";
 import { jobsQuery } from "@/lib/queries";
 import { cancelJobFn } from "@/lib/studio.functions";
+import { LoadingProgress } from "@/components/loading-progress";
+import { useProgressTick } from "@/hooks/use-progress-tick";
+import { estimateJobProgress } from "@/lib/progress";
 
 export const Route = createFileRoute("/_authenticated/queue")({
   head: () => ({
@@ -49,6 +52,7 @@ function Queue() {
 
   const list = jobs.data ?? [];
   const active = list.filter((j) => ACTIVE.includes(j.status)).length;
+  const nowMs = useProgressTick(active > 0);
 
   return (
     <div>
@@ -95,46 +99,74 @@ function Queue() {
                 )}
               </div>
               <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                  <StatusPill
-                    status={job.status}
-                    label={JOB_STATUS_LABEL[job.status] ?? "Loading"}
-                  />
-                  <span className="text-xs text-muted-foreground">
-                    {job.model_label}
-                    {job.aspect_ratio ? ` · ${job.aspect_ratio}` : ""}
-                  </span>
-                  <span className="font-mono text-xs tabular-nums text-muted-foreground">
-                    {job.credits === 0
-                      ? "Free"
-                      : job.credits === 1
-                        ? "1 credit"
-                        : job.credits + " credits"}
-                  </span>
-                  <span className="text-xs text-muted-foreground">{timeAgo(job.created_at)}</span>
-                </div>
-                <p dir="auto" className="leading-loose mt-1.5 line-clamp-2 break-words text-sm">
-                  {job.prompt}
-                </p>
-                <div className="mt-2 flex gap-2">
-                  {job.status === "queued" ? (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={cancelMutation.isPending}
-                      onClick={() => cancelMutation.mutate(job.id)}
-                    >
-                      Cancel
-                    </Button>
-                  ) : null}
-                  {job.status === "succeeded" ? (
-                    <Button asChild size="sm" variant="outline">
-                      <Link to="/library" search={{ job: job.id }}>
-                        View in library
-                      </Link>
-                    </Button>
-                  ) : null}
-                </div>
+                {(() => {
+                  const isActive = ACTIVE.includes(job.status);
+                  const pct = isActive
+                    ? estimateJobProgress({
+                        status: job.status,
+                        kind: job.kind === "video" ? "video" : "image",
+                        createdAt: job.created_at,
+                        updatedAt: job.updated_at,
+                        nowMs,
+                      })
+                    : 0;
+                  return (
+                    <>
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                        <StatusPill
+                          status={job.status}
+                          label={
+                            isActive
+                              ? `Loading · ${pct}%`
+                              : (JOB_STATUS_LABEL[job.status] ?? "Loading")
+                          }
+                        />
+                        <span className="text-xs text-muted-foreground">
+                          {job.model_label}
+                          {job.aspect_ratio ? ` · ${job.aspect_ratio}` : ""}
+                        </span>
+                        <span className="font-mono text-xs tabular-nums text-muted-foreground">
+                          {job.credits === 0
+                            ? "Free"
+                            : job.credits === 1
+                              ? "1 credit"
+                              : job.credits + " credits"}
+                        </span>
+                        <span className="text-xs text-muted-foreground">
+                          {timeAgo(job.created_at)}
+                        </span>
+                      </div>
+                      <p
+                        dir="auto"
+                        className="leading-loose mt-1.5 line-clamp-2 break-words text-sm"
+                      >
+                        {job.prompt}
+                      </p>
+                      {isActive ? (
+                        <LoadingProgress value={pct} size="sm" className="mt-2 max-w-md" />
+                      ) : null}
+                      <div className="mt-2 flex gap-2">
+                        {job.status === "queued" ? (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={cancelMutation.isPending}
+                            onClick={() => cancelMutation.mutate(job.id)}
+                          >
+                            Cancel
+                          </Button>
+                        ) : null}
+                        {job.status === "succeeded" ? (
+                          <Button asChild size="sm" variant="outline">
+                            <Link to="/library" search={{ job: job.id }}>
+                              View in library
+                            </Link>
+                          </Button>
+                        ) : null}
+                      </div>
+                    </>
+                  );
+                })()}
               </div>
             </li>
           ))}

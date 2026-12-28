@@ -26,7 +26,7 @@ import { loadCatalog } from "./server/public.server";
 import { listProviderTests, mediaDownloadLink, mediaLinks } from "./server/media-store.server";
 
 const JOB_COLUMNS =
-  "id, batch_key, kind, model_key, model_label, prompt, aspect_ratio, credits, status, error_code, error_message, result_path, result_mime, result_bytes, created_at, finished_at";
+  "id, batch_key, kind, model_key, model_label, prompt, aspect_ratio, credits, status, error_code, error_message, result_path, result_mime, result_bytes, created_at, updated_at, finished_at";
 
 /** Public: models, current prices and whether generation is switched on. No private data. */
 export const getCatalog = createServerFn({ method: "GET" }).handler(async () => loadCatalog());

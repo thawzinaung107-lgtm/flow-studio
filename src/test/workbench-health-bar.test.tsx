@@ -34,7 +34,7 @@ it("explains the render gate and unlocks when all scenes are ready", () => {
       onRender={onRender}
     />,
   );
-  expect(screen.getByText("1 / 2 scenes ready")).toBeInTheDocument();
+  expect(screen.getByText("50% · 1/2 ready")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Compose / Render" })).toBeDisabled();
   expect(screen.getByText("Generate all scenes before rendering.")).toBeInTheDocument();
   view.rerender(
@@ -59,4 +59,29 @@ it("keeps rendering locked while another action is active", () => {
   expect(
     screen.getByText("Finish the current action and save changes to render."),
   ).toBeInTheDocument();
+});
+
+it("shows the exact ready percentage and project progress while analyzing", () => {
+  render(
+    <WorkbenchHealthBar
+      title="Film"
+      ready={3}
+      total={5}
+      refunded={0}
+      loading={2}
+      locked
+      status="analyzing"
+      createdAt={new Date(Date.now() - 25_000).toISOString()}
+      onRender={() => {}}
+    />,
+  );
+  expect(screen.getByText("60% · 3/5 ready")).toBeInTheDocument();
+  expect(screen.getByRole("progressbar", { name: "Scenes ready" })).toHaveAttribute(
+    "aria-valuenow",
+    "60",
+  );
+  expect(screen.getByRole("progressbar", { name: "Analyzing audio" })).toHaveAttribute(
+    "aria-valuenow",
+    "71",
+  );
 });

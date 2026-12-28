@@ -110,13 +110,21 @@ export const premiumHistoryFn = createServerFn({ method: "GET" })
   .handler(async ({ context }) => {
     const { data, error } = await context.supabase
       .from("jobs")
-      .select("id,model_key,model_label,prompt")
+      .select("id,model_key,model_label,prompt,status,kind,created_at,updated_at")
       .eq("user_id", context.userId)
       .like("model_key", "premium.%")
       .order("created_at", { ascending: false })
       .limit(25);
     if (error) throw new Error("Unable to load Premium prompts");
-    return data.map((row) => ({ id: row.id, label: row.model_label, prompt: row.prompt }));
+    return data.map((row) => ({
+      id: row.id,
+      label: row.model_label,
+      prompt: row.prompt,
+      status: row.status,
+      kind: row.kind,
+      created_at: row.created_at,
+      updated_at: row.updated_at,
+    }));
   });
 
 // This picker lists only the caller's completed images. Originals are copied only on selection.

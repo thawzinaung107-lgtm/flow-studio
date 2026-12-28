@@ -225,6 +225,8 @@ export interface EditorProjectDetail {
   hasLogo: boolean;
   referenceUrls: string[];
   status: string;
+  createdAt: string;
+  updatedAt: string;
   errorMessage: string | null;
   transcript: { duration: number; segments: TranscriptSegment[] } | null;
   storyboard: Storyboard | null;
@@ -235,6 +237,8 @@ export interface EditorProjectDetail {
     jobId: string | null;
     status: string | null;
     kind: "image" | "video" | null;
+    createdAt: string | null;
+    updatedAt: string | null;
     previewUrl: string | null;
     previewType: "image" | "video" | null;
   }>;
@@ -291,6 +295,8 @@ export async function getEditorProject(
         jobId,
         status: job?.status ?? null,
         kind,
+        createdAt: job?.created_at ?? null,
+        updatedAt: job?.updated_at ?? null,
         previewUrl,
         previewType,
       };
@@ -309,6 +315,8 @@ export async function getEditorProject(
     referenceUrls: r2 ? projectReferences(row).map((path) => presignGet(r2, path, 3600)) : [],
     title: row.title,
     status: row.status,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
     errorMessage:
       row.error_message === "Insufficient credits. Top up and retry missing scenes."
         ? row.error_message
