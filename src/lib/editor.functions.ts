@@ -1,7 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
-import { EDITOR_RATIO_IDS, EDITOR_STYLE_IDS } from "./editor";
+import { EDITOR_RATIO_IDS, EDITOR_STYLE_IDS, MAX_AUDIO_SECONDS } from "./editor";
 import {
   confirmEditorUploads,
   createEditorProject,
@@ -58,7 +58,7 @@ export const listEditorProjectsFn = createServerFn({ method: "GET" })
   .handler(async ({ context }) => ({
     projects: await listEditorProjects(context.userId),
     analysisConfigured: editorAnalysisConfigured(),
-    llm: editorLlmStatus(),
+    llm: await editorLlmStatus(),
   }));
 
 export const analyzeEditorProjectFn = createServerFn({ method: "POST" })
@@ -71,7 +71,7 @@ export const getEditorProjectFn = createServerFn({ method: "GET" })
   .inputValidator((d) => z.object({ projectId: z.string().uuid() }).parse(d))
   .handler(async ({ data, context }) => {
     const project = await getEditorProject(context.userId, data.projectId);
-    return project ? { ...project, llm: editorLlmStatus() } : project;
+    return project ? { ...project, llm: await editorLlmStatus() } : project;
   });
 
 const sceneSchema = z.object({
@@ -136,10 +136,16 @@ export const editorLlmPlanScriptFn = createServerFn({ method: "POST" })
   .inputValidator((d) =>
     z
       .object({
-        script: z.string().max(20000),
+        script: z.string().trim().min(1).max(20000),
         assets: assetsSchema,
         aspectRatio: z.enum(EDITOR_RATIO_IDS),
         style: z.string().max(500),
+        durationSeconds: z.number().positive().max(MAX_AUDIO_SECONDS).optional(),
+        timings: z
+          .array(sceneSchema.pick({ start: true, end: true }))
+          .min(1)
+          .max(60)
+          .optional(),
       })
       .parse(d),
   )

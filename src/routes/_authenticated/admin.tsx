@@ -6,6 +6,7 @@ import { useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { z } from "zod";
 import { ApiKeysPanel } from "@/components/api-keys-panel";
+import { EditorLlmPanel } from "@/components/editor-llm-panel";
 import { AdminCodes } from "@/components/admin-codes";
 import { AdminPremiumPricing } from "@/components/admin-premium-pricing";
 import { AdminUsers } from "@/components/admin-users";
@@ -910,6 +911,7 @@ function Admin() {
 
         <TabsContent value="api-keys" className="space-y-4">
           <ApiKeysPanel />
+          <EditorLlmPanel />
         </TabsContent>
 
         <TabsContent value="settings" className="space-y-4">

@@ -46,6 +46,7 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   EDITOR_RATIOS,
+  EDITOR_RATIO_IDS,
   EDITOR_STYLES,
   editorStyleLabel,
   AUDIO_MIME_EXT,
@@ -61,6 +62,9 @@ import {
   analyzeEditorProjectFn,
   confirmEditorUploadsFn,
   createEditorProjectFn,
+  editorLlmExtractAssetsFn,
+  editorLlmPlanScriptFn,
+  editorLlmPolishSceneFn,
   generateEditorScenesFn,
   getEditorProjectFn,
   listEditorProjectsFn,
@@ -178,7 +182,7 @@ function Editor() {
   const [openProjectId, setOpenProjectId] = useState<string | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [action, setAction] = useState<
-    "save" | "generate" | "render" | "analyze" | "reference" | null
+    "save" | "generate" | "render" | "analyze" | "reference" | "assist" | null
   >(null);
   const [mode, setMode] = useState<"image" | "video" | null>(null);
   const [confirmation, setConfirmation] = useState<
@@ -232,7 +236,7 @@ function Editor() {
   const boardDraft = (dirty && draft.board) || data?.storyboard;
   const assets = (dirty && draft.assets) || data?.assets || [];
   const scriptDraft = (dirty ? draft.scriptDraft : undefined) ?? data?.scriptDraft ?? "";
-  const capabilities = data?.llm?.capabilities;
+  const capabilities = data?.llm?.configured ? data.llm.capabilities : undefined;
   const sceneMode =
     mode ??
     (data?.sceneMode === "video" || (!data?.sceneMode && !data?.quote?.image && data?.quote?.video)
@@ -268,6 +272,77 @@ function Editor() {
       }));
       editDraft({ assets: next, board: { ...boardDraft, scenes } });
     } else editDraft({ assets: next });
+  }
+
+  async function assist(kind: "extract" | "plan" | "polish", index = 0) {
+    if (!data || locked || !capabilities) return;
+    const style = data.style;
+    const namedAssets = assets.filter((item) => item.name.trim());
+    setAction("assist");
+    try {
+      if (kind === "extract") {
+        const transcript = (
+          data.transcript?.segments.map((s) => s.text).join("\n") ||
+          boardDraft?.scenes.map((s) => s.narration).join("\n") ||
+          ""
+        ).slice(0, 120000);
+        if (!transcript.trim() && !scriptDraft.trim())
+          return void toast.error("Add a script or analyze your voice-over first.");
+        if (assets.length >= 100) return void toast.error("The Asset Bible is full.");
+        const result = await editorLlmExtractAssetsFn({
+          data: { transcript, script: scriptDraft, style },
+        });
+        if (!result.ok) throw new Error(result.code);
+        const identity = (a: Pick<EditorAsset, "name" | "kind">) =>
+          `${a.kind}:${a.name.normalize().trim().toLowerCase()}`;
+        const seen = new Set(assets.map(identity));
+        const next = [...assets];
+        for (const item of result.assets) {
+          if (next.length === 100) break;
+          const name = identity(item);
+          if (seen.has(name)) continue;
+          seen.add(name);
+          next.push({ ...item, id: crypto.randomUUID() });
+        }
+        if (next.length === assets.length) return void toast.info("No new assets found.");
+        editDraft({ assets: next });
+        toast.success("Review the new assets before saving.");
+      } else if (kind === "plan") {
+        const aspectRatio = EDITOR_RATIO_IDS.find((id) => id === data.aspectRatio);
+        if (!aspectRatio || (!boardDraft && !data.audioSeconds))
+          return void toast.error("Analyze your voice-over before planning scenes.");
+        const result = await editorLlmPlanScriptFn({
+          data: {
+            script: scriptDraft,
+            assets: namedAssets,
+            aspectRatio,
+            style,
+            durationSeconds: data.audioSeconds ?? undefined,
+            timings: boardDraft?.scenes.map(({ start, end }) => ({ start, end })),
+          },
+        });
+        if (!result.ok) throw new Error(result.code);
+        editDraft({ board: result.storyboard });
+        toast.success("Review the new scenes before saving.");
+      } else {
+        const scene = boardDraft?.scenes[index];
+        if (!boardDraft || !scene) return;
+        const result = await editorLlmPolishSceneFn({
+          data: { scene, assets: namedAssets, style },
+        });
+        if (!result.ok) throw new Error(result.code);
+        const scenes = boardDraft.scenes.map((beat, i) =>
+          i === index
+            ? { ...beat, visualPrompt: result.visualPrompt, motion: result.motion ?? beat.motion }
+            : beat,
+        );
+        editDraft({ board: { ...boardDraft, scenes } });
+      }
+    } catch {
+      toast.error("AI Assist is unavailable. Please try again later.");
+    } finally {
+      setAction(null);
+    }
   }
   function commitOpenProject(id: string) {
     setDraft(null);
@@ -1026,7 +1101,11 @@ function Editor() {
                   onRender={() => void runAction("render")}
                 >
                   <span role="status" className="hidden text-xs text-muted-foreground sm:inline">
-                    {dirty ? "Unsaved edits" : projectStatusLabel(detail.data.status)}
+                    {action === "assist"
+                      ? "AI Assist is working…"
+                      : dirty
+                        ? "Unsaved edits"
+                        : projectStatusLabel(detail.data.status)}
                   </span>
                   {(boardDraft || dirty) && (
                     <Button
@@ -1251,6 +1330,7 @@ function Editor() {
                           locked={locked}
                           onUploading={(busy) => setAction(busy ? "reference" : null)}
                           canExtract={!!capabilities?.extractAssets}
+                          onExtract={() => void assist("extract")}
                         />
                       </TabsContent>
                       <TabsContent
@@ -1262,6 +1342,7 @@ function Editor() {
                           value={scriptDraft}
                           locked={locked}
                           canPlan={!!capabilities?.planFromScript}
+                          onPlan={() => void assist("plan")}
                           onChange={(scriptDraft) => editDraft({ scriptDraft })}
                         />
                       </TabsContent>
@@ -1309,6 +1390,7 @@ function Editor() {
                               assets={assets}
                               locked={locked}
                               canPolish={!!capabilities?.polishPrompt}
+                              onPolish={() => void assist("polish", i)}
                               credits={
                                 data?.sceneItems?.[i]?.jobId || data?.sceneMode
                                   ? regenerationOffer?.singleCredits

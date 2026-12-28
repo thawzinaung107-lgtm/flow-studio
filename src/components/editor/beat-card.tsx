@@ -19,6 +19,7 @@ export function BeatCard({
   onChange,
   locked,
   canPolish,
+  onPolish,
   credits,
   onRegenerate,
 }: {
@@ -29,6 +30,7 @@ export function BeatCard({
   onChange: (scene: StoryboardScene) => void;
   locked: boolean;
   canPolish: boolean;
+  onPolish: () => void;
   credits: number | undefined;
   onRegenerate: () => void;
 }) {
@@ -111,7 +113,8 @@ export function BeatCard({
               size="xs"
               variant="ghost"
               disabled={!canPolish}
-              title="AI assistance is currently unavailable."
+              onClick={onPolish}
+              title={canPolish ? undefined : "AI assistance is currently unavailable."}
             >
               <Sparkles aria-hidden /> Polish with AI
             </Button>

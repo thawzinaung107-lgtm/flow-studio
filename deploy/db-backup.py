@@ -14,7 +14,7 @@ for line in open(os.path.join(APP, ".env")):
 URL = env["SUPABASE_URL"].rstrip("/")
 KEY = env["SUPABASE_SERVICE_ROLE_KEY"]
 TABLES = ["app_settings","model_prices","plans","payment_methods","payment_orders",
-  "premium_prices","provider_key_settings",
+  "premium_prices","provider_key_settings","editor_llm_settings",
   "wallets","credit_ledger","jobs","saved_prompts","subscriptions","user_roles",
   "sandboxes","sandbox_leases","video_inputs","admin_audit_log","editor_projects",
   "user_profiles","redeem_codes","redeem_code_redemptions","redeem_attempts"]

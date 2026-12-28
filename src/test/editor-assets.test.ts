@@ -111,7 +111,40 @@ it("rejects a stale revision and reports an update race without retrying", async
   expect(db.update).toHaveBeenCalledOnce();
 });
 
-it("routes the three assistance actions to offline stubs", async () => {
+it("accepts a first script board only when it covers the audio and locks subsequent beat timing", async () => {
+  const beat = {
+    start: 0,
+    end: 4,
+    narration: "",
+    motion: "",
+    visualPrompt: "Sky",
+    onScreenText: "",
+  };
+  const storyboard = { title: "", summary: "", scenes: [beat] };
+  const uploaded = { ...project, audio_seconds: 4, status: "uploaded", storyboard: null };
+  db.maybeSingle
+    .mockReset()
+    .mockResolvedValueOnce({ data: uploaded })
+    .mockResolvedValueOnce({ data: { updated_at: "rev2" } });
+  expect(await saveEditorAssetsFn({ data: { ...input, storyboard } })).toEqual({
+    ok: true,
+    revision: "rev2",
+  });
+  for (const row of [
+    { ...uploaded, audio_seconds: 5 },
+    { ...uploaded, scene_mode: "video" },
+    { ...project, storyboard: { ...storyboard, scenes: [{ ...beat, end: 1 }] } },
+  ]) {
+    db.maybeSingle.mockResolvedValueOnce({ data: row });
+    expect(await saveEditorAssetsFn({ data: { ...input, storyboard } })).toEqual({
+      ok: false,
+      code: "project_changed",
+    });
+  }
+  expect(db.update).toHaveBeenCalledOnce();
+});
+
+it("keeps the three assistance actions offline if Vault is unavailable", async () => {
   const fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);
   const unavailable = { ok: false, code: "llm_not_configured" };

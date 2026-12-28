@@ -1,23 +1,10 @@
-import type { SupabaseClient } from "@supabase/supabase-js";
-import { supabaseAdmin } from "@/integrations/supabase/client.server";
+import { vaultChange as change, vaultRpc as call } from "./vault-rpc.server";
 import { keyShapeOk, type KeyActionResult } from "../api-keys";
 import { asRecord, requestJson, type FetchLike } from "./http.server";
 import { JPI_HOST } from "./jcsdo.server";
 import { verifyKey } from "./provider-keys.server";
 
 type Provider = "topapi" | "jcsdo";
-// Manually provisioned Vault routines are not in the generated schema yet.
-const db = supabaseAdmin as unknown as SupabaseClient;
-
-async function call(name: string, args: Record<string, unknown>) {
-  try {
-    const { data, error } = await db.rpc(name, args);
-    if (!error) return asRecord(data);
-  } catch {
-    // Neither database nor transport diagnostics may cross the server boundary.
-  }
-  return null;
-}
 
 async function read(provider: Provider) {
   const row = await call("get_provider_secret", { _provider: provider });
@@ -50,12 +37,6 @@ export async function providerMetadata(provider: Provider) {
     dailyLimit: amount(row["dailyLimit"]),
     spent: amount(row["spent"]) ?? 0,
   };
-}
-
-async function change(name: string, args: Record<string, unknown>): Promise<KeyActionResult> {
-  const row = await call(name, args);
-  if (row?.["ok"] === true) return { ok: true };
-  return { ok: false, code: row?.["code"] === "stale" ? "stale" : "vault_unavailable" };
 }
 
 export async function saveProviderKey(

@@ -7,11 +7,13 @@ export function ScriptBriefPanel({
   onChange,
   locked,
   canPlan,
+  onPlan,
 }: {
   value: string;
   onChange: (value: string) => void;
   locked: boolean;
   canPlan: boolean;
+  onPlan: () => void;
 }) {
   return (
     <fieldset disabled={locked} className="min-w-0 space-y-3 rounded-xl border bg-card p-3">
@@ -30,8 +32,13 @@ export function ScriptBriefPanel({
         <Button
           variant="outline"
           size="sm"
-          disabled={!canPlan}
-          title="AI assistance is currently unavailable."
+          disabled={!canPlan || !value.trim()}
+          onClick={onPlan}
+          title={
+            canPlan
+              ? "Replace scene drafts using this script"
+              : "AI assistance is currently unavailable."
+          }
         >
           <Sparkles aria-hidden /> AI Plan Scenes
         </Button>

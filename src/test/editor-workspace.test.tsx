@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
 import type { ComponentType } from "react";
 import { Route } from "@/routes/_authenticated/editor";
+import { toast } from "sonner";
 
 const api = vi.hoisted(() => ({
   listEditorProjectsFn: vi.fn(),
@@ -16,7 +17,11 @@ const api = vi.hoisted(() => ({
   analyzeEditorProjectFn: vi.fn(),
   confirmEditorUploadsFn: vi.fn(),
   createEditorProjectFn: vi.fn(),
+  editorLlmExtractAssetsFn: vi.fn(),
+  editorLlmPlanScriptFn: vi.fn(),
+  editorLlmPolishSceneFn: vi.fn(),
 }));
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }));
 vi.mock("@/lib/editor.functions", () => api);
 vi.mock("@/lib/studio.functions", () => ({ uploadVideoInputFn: api.uploadVideoInputFn }));
 vi.mock("@tanstack/react-router", () => ({
@@ -38,14 +43,21 @@ const board = {
     { start: 0, end: 2, narration: "Hello", visualPrompt: "Sky", motion: "", onScreenText: "" },
   ],
 };
-async function mount() {
+async function mount(configured = false) {
   api.listEditorProjectsFn.mockResolvedValue({ projects, analysisConfigured: true });
   api.getEditorProjectFn.mockImplementation(async ({ data: { projectId } }) => ({
     ...projects[Number(projectId)],
     revision: "rev1",
     assets: [],
     scriptDraft: null,
-    llm: { capabilities: { extractAssets: false, planFromScript: false, polishPrompt: false } },
+    llm: {
+      configured,
+      capabilities: {
+        extractAssets: configured,
+        planFromScript: configured,
+        polishPrompt: configured,
+      },
+    },
     errorMessage: projectId === "4" ? "TopAPI SECRET_ERROR" : null,
     storyboard: projectId === "4" ? null : board,
     quote: { image: { credits: 1, count: 1, singleCredits: 1 }, video: null },
@@ -105,6 +117,114 @@ it("keeps one workbench across the mobile tabs and desktop columns", async () =>
   for (const name of ["Auto-extract with AI", "AI Plan Scenes", "Polish with AI"]) {
     expect(screen.getByRole("button", { name })).toBeDisabled();
   }
+});
+
+it("extracts unique draft assets, plans scenes and polishes only the selected beat before review and save", async () => {
+  await mount(true);
+  fireEvent.click(screen.getAllByText("Storyboard").at(-1)!);
+  fireEvent.click(await screen.findByLabelText("Add character"));
+  fireEvent.change(screen.getByLabelText("character 1 name"), { target: { value: "Nwe" } });
+  fireEvent.change(screen.getByLabelText("Script draft"), { target: { value: "A flight" } });
+  const prop = { kind: "prop", name: "Plane", description: "Blue" };
+  api.editorLlmExtractAssetsFn.mockResolvedValue({
+    ok: true,
+    assets: [{ ...prop, kind: "character", name: " nwe " }, prop, prop],
+  });
+  fireEvent.click(screen.getByText("Auto-extract with AI"));
+  expect(await screen.findByLabelText("prop 1 name")).toHaveValue("Plane");
+  expect(screen.queryByLabelText("prop 2 name")).toBeNull();
+  expect(screen.queryByLabelText("character 2 name")).toBeNull();
+  expect(api.editorLlmExtractAssetsFn).toHaveBeenCalledWith({
+    data: { script: "A flight", transcript: "Hello", style: "educational" },
+  });
+  const planned = { ...board.scenes[0], visualPrompt: "Runway", motion: "Pan" };
+  api.editorLlmPlanScriptFn.mockResolvedValue({
+    ok: true,
+    storyboard: { ...board, scenes: [planned] },
+  });
+  fireEvent.click(screen.getByText("AI Plan Scenes"));
+  await screen.findByDisplayValue("Runway");
+  const request = api.editorLlmPlanScriptFn.mock.calls[0]?.[0].data;
+  expect(request).toMatchObject({
+    script: "A flight",
+    aspectRatio: "4:5",
+    style: "educational",
+    timings: [{ start: 0, end: 2 }],
+  });
+  expect(request.assets[1].id).toMatch(/^[a-f0-9-]{36}$/);
+  expect(request.assets[1].id).not.toBe(request.assets[0].id);
+  fireEvent.click(screen.getByText("Plane"));
+  api.editorLlmPolishSceneFn
+    .mockResolvedValueOnce({ ok: true, visualPrompt: "Blue plane" })
+    .mockResolvedValueOnce({ ok: true, visualPrompt: "Blue plane in sky", motion: "Zoom" });
+  fireEvent.click(screen.getByText("Polish with AI"));
+  await screen.findByDisplayValue("Blue plane");
+  expect(screen.getByLabelText("Scene 1 Motion")).toHaveValue("Pan");
+  expect(api.editorLlmPolishSceneFn.mock.calls[0]?.[0].data.scene.assetIds).toEqual([
+    request.assets[1].id,
+  ]);
+  fireEvent.click(screen.getByText("Polish with AI"));
+  await screen.findByDisplayValue("Zoom");
+  fireEvent.change(screen.getByLabelText("Scene 1 Narration"), { target: { value: "မင်္ဂလာပါ" } });
+  expect(api.saveEditorAssetsFn).not.toHaveBeenCalled();
+  expect(api.saveEditorStoryboardFn).not.toHaveBeenCalled();
+  api.saveEditorAssetsFn.mockResolvedValue({ ok: true, revision: "rev2" });
+  fireEvent.click(screen.getByText("Save changes"));
+  await waitFor(() => expect(api.saveEditorAssetsFn).toHaveBeenCalledOnce());
+  expect(api.saveEditorAssetsFn.mock.calls[0]?.[0].data).toMatchObject({
+    assets: request.assets,
+    scriptDraft: "A flight",
+    storyboard: {
+      scenes: [
+        { ...planned, visualPrompt: "Blue plane in sky", motion: "Zoom", narration: "မင်္ဂလာပါ" },
+      ],
+    },
+  });
+  expect(api.generateEditorScenesFn).not.toHaveBeenCalled();
+});
+
+it("creates a first storyboard from the script and audio duration, then saves both together", async () => {
+  await mount(true);
+  fireEvent.click(screen.getByText("Open project"));
+  const script = await screen.findByLabelText("Script draft");
+  fireEvent.change(script, { target: { value: "Fly over the city" } });
+  const storyboard = { ...board, scenes: [{ ...board.scenes[0], end: 59.9 }] };
+  api.editorLlmPlanScriptFn.mockResolvedValue({ ok: true, storyboard });
+  api.saveEditorAssetsFn.mockResolvedValue({ ok: true, revision: "rev2" });
+  fireEvent.click(screen.getByText("AI Plan Scenes"));
+  await screen.findByDisplayValue("Sky");
+  expect(api.editorLlmPlanScriptFn.mock.calls[0]?.[0].data).toMatchObject({
+    durationSeconds: 59.9,
+    timings: undefined,
+  });
+  fireEvent.click(screen.getByText("Save changes"));
+  await waitFor(() =>
+    expect(api.saveEditorAssetsFn).toHaveBeenCalledWith({
+      data: {
+        projectId: "4",
+        revision: "rev1",
+        assets: [],
+        scriptDraft: "Fly over the city",
+        storyboard,
+      },
+    }),
+  );
+});
+
+it("keeps edits and only shows a safe toast on an AI failure", async () => {
+  await mount(true);
+  api.editorLlmPolishSceneFn.mockResolvedValue({
+    ok: false,
+    code: "llm_unavailable",
+    detail: "SECRET_ERROR",
+  });
+  fireEvent.click(screen.getAllByText("Storyboard").at(-1)!);
+  fireEvent.click(await screen.findByText("Polish with AI"));
+  await waitFor(() =>
+    expect(toast.error).toHaveBeenCalledWith("AI Assist is unavailable. Please try again later."),
+  );
+  expect(screen.getByDisplayValue("Sky")).toBeEnabled();
+  expect(screen.getByText("Save changes")).toBeDisabled();
 });
 
 it("uploads an asset, tags a beat and saves the script and beat before regenerating", async () => {

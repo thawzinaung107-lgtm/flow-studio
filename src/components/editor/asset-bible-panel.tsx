@@ -21,12 +21,14 @@ export function AssetBiblePanel({
   locked,
   onUploading,
   canExtract,
+  onExtract,
 }: {
   assets: EditorAsset[];
   onChange: (assets: EditorAsset[]) => void;
   locked: boolean;
   onUploading: (busy: boolean) => void;
   canExtract: boolean;
+  onExtract: () => void;
 }) {
   const [uploading, setUploading] = useState<string | null>(null);
   function edit(id: string, patch: Partial<EditorAsset>) {
@@ -66,7 +68,8 @@ export function AssetBiblePanel({
         size="sm"
         variant="outline"
         disabled={!canExtract}
-        title="AI assistance is currently unavailable."
+        onClick={onExtract}
+        title={canExtract ? undefined : "AI assistance is currently unavailable."}
       >
         <Sparkles aria-hidden /> Auto-extract with AI
       </Button>

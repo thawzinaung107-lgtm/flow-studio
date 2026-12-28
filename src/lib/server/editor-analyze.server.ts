@@ -214,6 +214,9 @@ export async function startEditorAnalysis(
 }
 
 export interface EditorProjectDetail {
+  aspectRatio: string;
+  style: string;
+  audioSeconds: number | null;
   assets: EditorAsset[];
   scriptDraft: string | null;
   id: string;
@@ -298,6 +301,9 @@ export async function getEditorProject(
   const resultPath = `editor/${userId}/${projectId}/final.mp4`;
   return {
     id: row.id,
+    aspectRatio: row.aspect_ratio,
+    style: row.custom_style || editorStyleLabel(row.style),
+    audioSeconds: row.audio_seconds,
     revision: row.updated_at,
     hasLogo: !!row.logo_path,
     referenceUrls: r2 ? projectReferences(row).map((path) => presignGet(r2, path, 3600)) : [],
@@ -327,10 +333,28 @@ export async function getEditorProject(
   };
 }
 
-/** Keep beat timing anchored to the voice-over, including during combined edits. */
-function sameTiming(saved: Storyboard | null, storyboard: Storyboard) {
+/** A first script plan must cover the recording; subsequent edits keep the original beats. */
+function validTiming(project: Project, storyboard: Storyboard) {
+  const saved = project.storyboard;
+  if (!saved) {
+    const duration = project.audio_seconds;
+    return (
+      !!duration &&
+      duration > 0 &&
+      duration <= MAX_AUDIO_SECONDS &&
+      !project.scene_mode &&
+      !project.scene_jobs &&
+      !project.transcript &&
+      storyboard.scenes.at(-1)?.end === Math.round(duration * 100) / 100 &&
+      storyboard.scenes.every(
+        (scene, i) =>
+          scene.start === (storyboard.scenes[i - 1]?.end ?? 0) &&
+          scene.end > scene.start &&
+          !!scene.visualPrompt.trim(),
+      )
+    );
+  }
   return (
-    saved &&
     saved.scenes.length === storyboard.scenes.length &&
     saved.scenes.every(
       (scene, i) =>
@@ -355,7 +379,7 @@ export async function saveEditorAssets(
     !project ||
     input.revision !== project.updated_at ||
     !["uploaded", "storyboard", "failed", "done"].includes(project.status) ||
-    (input.storyboard && !sameTiming(project.storyboard, input.storyboard))
+    (input.storyboard && !validTiming(project, input.storyboard))
   )
     return { ok: false, code: "project_changed" } as const;
   const progress = await sceneProgress(project);
@@ -384,9 +408,9 @@ export async function saveEditorStoryboard(
   const project = await loadProject(userId, projectId);
   if (
     !project ||
-    !sameTiming(project.storyboard, storyboard) ||
+    !validTiming(project, storyboard) ||
     revision !== project.updated_at ||
-    !["storyboard", "failed", "done"].includes(project.status)
+    !["uploaded", "storyboard", "failed", "done"].includes(project.status)
   )
     return { ok: false } as const;
   const progress = await sceneProgress(project);
