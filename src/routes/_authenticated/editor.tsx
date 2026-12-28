@@ -1223,18 +1223,19 @@ function Editor() {
                   >
                     {boardDraft ? (
                       <div className="flex shrink-0 flex-wrap items-center gap-2 rounded-lg border border-border bg-card px-3 py-2">
-                        {detail.data.status !== "done" && (
-                          <Button
-                            className="lg:hidden"
-                            size="sm"
-                            disabled={locked || dirty || !detail.data.scenes?.ready}
-                            onClick={() => void runAction("render")}
-                          >
-                            {detail.data.status === "rendering" || action === "render"
-                              ? "Rendering…"
+                        <Button
+                          className="lg:hidden"
+                          size="sm"
+                          variant={detail.data.status === "done" ? "outline" : "default"}
+                          disabled={locked || dirty || !detail.data.scenes?.ready}
+                          onClick={() => void runAction("render")}
+                        >
+                          {detail.data.status === "rendering" || action === "render"
+                            ? "Rendering…"
+                            : detail.data.status === "done"
+                              ? "Re-render MP4"
                               : "Render MP4"}
-                          </Button>
-                        )}
+                        </Button>
                         {detail.data.downloadUrl && (
                           <Button size="sm" asChild>
                             <a href={detail.data.downloadUrl}>

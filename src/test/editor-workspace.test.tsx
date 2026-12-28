@@ -61,6 +61,9 @@ async function mount(configured = false) {
     errorMessage: projectId === "4" ? "TopAPI SECRET_ERROR" : null,
     storyboard: projectId === "4" ? null : board,
     quote: { image: { credits: 1, count: 1, singleCredits: 1 }, video: null },
+    ...(projectId === "3"
+      ? { scenes: { done: 1, total: 1, ready: true, active: 0, review: 0 } }
+      : {}),
     sceneItems: [
       {
         index: 0,
@@ -294,6 +297,24 @@ it("reopens completed downloads and does not leak the board into a failed analys
   expect(await screen.findByRole("link", { name: "Download MP4" })).toHaveAttribute(
     "href",
     "https://example.org/video",
+  );
+  const desktop = screen
+    .getAllByRole("button", { name: "Re-render MP4" })
+    .find((button) => button.classList.contains("lg:inline-flex"))!;
+  expect(desktop).toBeEnabled();
+  expect(desktop).toHaveClass("hidden", "lg:inline-flex", "border");
+  fireEvent.mouseDown(screen.getByRole("tab", { name: "Render" }), { button: 0 });
+  const buttons = screen.getAllByRole("button", { name: "Re-render MP4" });
+  expect(buttons).toHaveLength(2);
+  const mobile = buttons.find((button) => button.classList.contains("lg:hidden"))!;
+  expect(mobile).toBeEnabled();
+  expect(mobile).toHaveClass("border");
+  api.renderEditorProjectFn.mockResolvedValue({ ok: true });
+  fireEvent.click(mobile);
+  await waitFor(() =>
+    expect(api.renderEditorProjectFn).toHaveBeenCalledWith({
+      data: { projectId: "3", revision: "rev1" },
+    }),
   );
   fireEvent.click(screen.getByText("Projects"));
   fireEvent.click(screen.getByText("Open project"));

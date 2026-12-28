@@ -6,10 +6,12 @@ import {
   renderTiming,
   sceneSlots,
   sourceRatio,
+  startRender,
   summarizeScenes,
 } from "@/lib/server/editor-generate.server";
 import type { Project } from "@/lib/server/editor-project.server";
 import { saveEditorStoryboard } from "@/lib/server/editor-analyze.server";
+import * as sandboxSlots from "@/lib/server/editor-sandbox.server";
 const mocks = vi.hoisted(() => ({
   load: vi.fn(),
   change: vi.fn(),
@@ -48,7 +50,10 @@ const storyboard = { title: "", summary: "", scenes: [scene] };
 it("serializes transcript timing and scene motion for rendering", () => {
   const segments = [{ start: 0.1, end: 0.9, text: "One" }];
   const timing = renderTiming({ transcript: { duration: 1, segments } } as Project, scene);
-  expect(JSON.parse(JSON.stringify(timing))).toEqual({ transcriptSegments: segments, motion: "pan" });
+  expect(JSON.parse(JSON.stringify(timing))).toEqual({
+    transcriptSegments: segments,
+    motion: "pan",
+  });
   expect(renderTiming({ transcript: null } as Project, scene).transcriptSegments).toEqual([]);
 });
 const project = {
@@ -66,6 +71,48 @@ afterEach(() => {
   vi.resetAllMocks();
   vi.unstubAllEnvs();
   vi.useRealTimers();
+});
+it("allows a completed project with ready scenes to claim a new render", async () => {
+  const completed = {
+    ...project,
+    status: "done",
+    scene_jobs: { ...project.scene_jobs, slots: ["job"] },
+  };
+  mocks.load.mockResolvedValue(completed);
+  mocks.jobs.mockResolvedValue({
+    data: [{ id: "job", status: "succeeded", result_path: "owner/result" }],
+    error: null,
+  });
+  mocks.change.mockResolvedValue(completed);
+  const slot = vi
+    .spyOn(sandboxSlots, "acquireSandboxSlot")
+    .mockImplementation(() => new Promise(() => {}));
+  vi.stubEnv("DOCKER_ID", "test");
+  vi.stubEnv("DOCKER_PAT", "test");
+  vi.stubEnv("R2_ACCOUNT_ID", "1234567890123456");
+  vi.stubEnv("R2_ACCESS_KEY_ID", "test");
+  vi.stubEnv("R2_SECRET_ACCESS_KEY", "test");
+  vi.stubEnv("R2_BUCKET", "test-bucket");
+  expect(await startRender("owner", "project", "rev1")).toEqual({ ok: true });
+  expect(mocks.change).toHaveBeenCalledWith(completed, {
+    status: "rendering",
+    error_message: null,
+  });
+  slot.mockRestore();
+  mocks.change.mockClear();
+  expect(await startRender("owner", "project", "stale")).toEqual({
+    ok: false,
+    code: "project_changed",
+  });
+  expect(mocks.change).not.toHaveBeenCalled();
+  mocks.jobs.mockResolvedValue({
+    data: [{ id: "job", status: "running", result_path: null }],
+    error: null,
+  });
+  expect(await startRender("owner", "project", "rev1")).toEqual({
+    ok: false,
+    code: "scenes_not_ready",
+  });
 });
 describe("Editor scene queue", () => {
   it.each([undefined, 1])(

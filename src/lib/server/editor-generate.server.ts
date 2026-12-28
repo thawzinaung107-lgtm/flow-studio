@@ -479,7 +479,7 @@ export async function startRender(
   if (
     !project.storyboard ||
     project.updated_at !== revision ||
-    !["storyboard", "failed", "generating"].includes(project.status)
+    !["storyboard", "failed", "generating", "done"].includes(project.status)
   )
     return { ok: false, code: "project_changed" };
   const progress = await sceneProgress(project);

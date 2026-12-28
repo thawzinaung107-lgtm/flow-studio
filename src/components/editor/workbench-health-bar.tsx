@@ -57,16 +57,15 @@ export function WorkbenchHealthBar({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">{title}</h2>
         {children}
-        {!completed && (
-          <Button
-            className="hidden lg:inline-flex"
-            size="sm"
-            disabled={!canRender}
-            onClick={onRender}
-          >
-            Compose / Render
-          </Button>
-        )}
+        <Button
+          className="hidden lg:inline-flex"
+          size="sm"
+          variant={completed ? "outline" : "default"}
+          disabled={!canRender}
+          onClick={onRender}
+        >
+          {completed ? "Re-render MP4" : "Compose / Render"}
+        </Button>
       </div>
       <div className="flex flex-wrap justify-between gap-2 text-xs text-muted-foreground">
         <span>
