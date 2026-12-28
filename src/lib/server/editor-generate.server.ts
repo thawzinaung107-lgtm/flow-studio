@@ -2,12 +2,15 @@
 // generation jobs (credits reserved in the database); rendering forks the
 // same Docker worker snapshot and runs editor-worker/render.py with ffmpeg.
 import { readFileSync } from "node:fs";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { spawn } from "node:child_process";
 import { pat, Sandboxes } from "@docker/sandboxes";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { editorStyleLabel } from "../editor";
 import { composeScenePromptWithAssets, sceneAssets, type Storyboard } from "../editor-storyboard";
-import { dockerSandboxCreds, editorWorkerSnapshot, r2Env } from "./env.server";
+import { dockerSandboxCreds, editorRenderBackend, editorWorkerSnapshot, r2Env } from "./env.server";
 import { jcsdoConfig } from "./jcsdo.server";
 import { submitJobs } from "./jobs.server";
 import { presignGet, presignPut } from "./r2.server";
@@ -38,6 +41,45 @@ export function renderDiagnostic(message: string) {
 
 export function renderTiming(project: Project, scene: Storyboard["scenes"][number]) {
   return { transcriptSegments: project.transcript?.segments ?? [], motion: scene.motion };
+}
+
+function appendTail(previous: string, value: unknown) {
+  return (previous + String(value ?? "")).slice(-4000);
+}
+
+async function runCpanelRender(manifest: Record<string, unknown>, renderPy: string) {
+  const work = await mkdtemp(join(tmpdir(), "flow-editor-render-"));
+  const manifestPath = join(work, "manifest.json");
+  const renderPath = join(work, "render.py");
+  const outputPath = join(work, "final.mp4");
+  try {
+    await writeFile(renderPath, renderPy, "utf8");
+    await writeFile(manifestPath, JSON.stringify({ ...manifest, workDir: work }), "utf8");
+    await new Promise<void>((resolve, reject) => {
+      const child = spawn("python3", [renderPath, manifestPath, outputPath], {
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      let stdout = "";
+      let stderr = "";
+      child.stdout.on("data", (value) => {
+        stdout = appendTail(stdout, value);
+      });
+      child.stderr.on("data", (value) => {
+        stderr = appendTail(stderr, value);
+      });
+      child.once("error", reject);
+      child.once("close", (code, signal) => {
+        if (code === 0) return resolve();
+        reject(
+          new Error(
+            `Local render exited with ${signal ? `signal ${signal}` : `code ${code}`}: ${renderDiagnostic(stderr || stdout)}`,
+          ),
+        );
+      });
+    });
+  } finally {
+    await rm(work, { recursive: true, force: true }).catch(() => undefined);
+  }
 }
 
 const RATIO_SIZE: Record<string, { width: number; height: number }> = {
@@ -493,9 +535,10 @@ export async function startRender(
   const progress = await sceneProgress(project);
   if (!progress?.ready || progress.total !== project.storyboard.scenes.length)
     return { ok: false, code: "scenes_not_ready" };
+  const backend = editorRenderBackend();
   const creds = dockerSandboxCreds();
   const r2 = r2Env();
-  if (!creds || !r2) return { ok: false, code: "not_configured" };
+  if (!r2 || (backend === "docker" && !creds)) return { ok: false, code: "not_configured" };
 
   const claim = await changeProject(project, { status: "rendering", error_message: null });
   if (!claim) return { ok: false, code: "project_changed" };
@@ -534,6 +577,13 @@ export async function startRender(
           };
         }),
       };
+      const renderPy = readFileSync(join(process.cwd(), "editor-worker", "render.py"), "utf8");
+      if (backend === "cpanel") {
+        await runCpanelRender(manifest, renderPy);
+        await changeProject(claim, { status: "done", result_path: resultPath });
+        return;
+      }
+      if (!creds) throw new Error("Docker render is not configured");
 
       const client = new Sandboxes({
         auth: pat({ username: creds.username, personalAccessToken: creds.pat }),
@@ -541,7 +591,6 @@ export async function startRender(
       const snapshot = await client.snapshots.get(editorWorkerSnapshot());
       fork = await snapshot.restore({ displayName: "flow-editor-render" });
       await fork.waitUntilRunning({ timeoutMs: 300_000 });
-      const renderPy = readFileSync(join(process.cwd(), "editor-worker", "render.py"), "utf8");
       await fork.files.write("/tmp/render.py", renderPy);
       await fork.files.write("/tmp/manifest.json", JSON.stringify(manifest));
       const run = await fork.processes.run(

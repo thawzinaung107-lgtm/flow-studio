@@ -41,6 +41,13 @@ export function editorWorkerSnapshot(): string {
   return env("EDITOR_WORKER_SNAPSHOT") ?? "snapshots/tmpl_001maqqrpa0tvxptgr3hm06w2t4";
 }
 
+export type EditorRenderBackend = "docker" | "cpanel";
+
+/** Docker keeps high-resolution FFmpeg work off the cPanel process by default. */
+export function editorRenderBackend(): EditorRenderBackend {
+  return env("RENDER_BACKEND")?.toLowerCase() === "cpanel" ? "cpanel" : "docker";
+}
+
 export interface FlowSandboxEnv {
   baseUrl: string;
   apiKey: string;
@@ -63,7 +70,8 @@ export function flowSandboxEnv(envKey: string): FlowSandboxEnv | null {
   } catch {
     return null;
   }
-  if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash) return null;
+  if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash)
+    return null;
   return { baseUrl: url.origin + url.pathname.replace(/\/+$/, ""), apiKey, host: url.hostname };
 }
 
@@ -105,6 +113,7 @@ export function r2Env(): R2Env | null {
   const secretAccessKey = env("R2_SECRET_ACCESS_KEY");
   const bucket = env("R2_BUCKET");
   if (!accountId || !accessKeyId || !secretAccessKey || !bucket) return null;
-  if (!/^[a-z0-9]{16,64}$/i.test(accountId) || !/^[a-z0-9][a-z0-9-]{2,62}$/.test(bucket)) return null;
+  if (!/^[a-z0-9]{16,64}$/i.test(accountId) || !/^[a-z0-9][a-z0-9-]{2,62}$/.test(bucket))
+    return null;
   return { accountId, accessKeyId, secretAccessKey, bucket };
 }

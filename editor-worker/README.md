@@ -21,3 +21,21 @@ stored in the server `.env` as `DOCKER_ID` / `DOCKER_PAT`.
 
 Network policy must allow: the R2 endpoint (signed audio download / MP4
 upload) only.
+
+## Render backend
+
+Editor rendering uses Docker Cloud Sandbox by default. Set `RENDER_BACKEND=cpanel`
+only as an operational fallback; it runs the same `render.py` and FFmpeg in the
+cPanel process and therefore uses cPanel memory. The Docker credentials remain
+required for editor analysis/transcription.
+
+Required server environment variables:
+
+- `DOCKER_ID`
+- `DOCKER_PAT`
+- `EDITOR_WORKER_SNAPSHOT` (optional; the existing snapshot is the default)
+- `RENDER_BACKEND` (`docker` by default, or `cpanel` for the local fallback)
+- `R2_ACCOUNT_ID`
+- `R2_ACCESS_KEY_ID`
+- `R2_SECRET_ACCESS_KEY`
+- `R2_BUCKET`
