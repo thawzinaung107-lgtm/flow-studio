@@ -28,6 +28,14 @@ import {
 
 export type SceneMode = "image" | "video";
 
+/** Redact complete URLs before taking a tail so truncated signatures cannot leak. */
+export function renderDiagnostic(message: string) {
+  return message
+    .replace(/https?:\/\/[^\s"'<>]+/gi, "[URL redacted]")
+    .replace(/\?[^\s"'<>]*/g, "?[redacted]")
+    .slice(-1500);
+}
+
 export function renderTiming(project: Project, scene: Storyboard["scenes"][number]) {
   return { transcriptSegments: project.transcript?.segments ?? [], motion: scene.motion };
 }
@@ -540,10 +548,14 @@ export async function startRender(
         { args: ["python3", "/tmp/render.py", "/tmp/manifest.json", "/tmp/final.mp4"] },
         { timeoutMs: 65 * 60 * 1000 },
       );
-      if (run.exitCode !== 0) throw new Error("Render failed");
+      if (run.exitCode !== 0)
+        throw new Error(
+          `Render exited with code ${run.exitCode}: ${renderDiagnostic(run.stderr || run.stdout || "")}`,
+        );
       await changeProject(claim, { status: "done", result_path: resultPath });
-    } catch {
-      console.error("[editor] render failed", projectId);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Unknown render error";
+      console.error("[editor] render failed", projectId, renderDiagnostic(message));
       await changeProject(claim, {
         status: "failed",
         error_message: "Render failed. Retry Render MP4 using your existing scenes.",

@@ -3,6 +3,7 @@ import {
   feedScenes,
   generateScenes,
   regenerateScene,
+  renderDiagnostic,
   renderTiming,
   sceneSlots,
   sourceRatio,
@@ -12,6 +13,8 @@ import {
 import type { Project } from "@/lib/server/editor-project.server";
 import { saveEditorStoryboard } from "@/lib/server/editor-analyze.server";
 import * as sandboxSlots from "@/lib/server/editor-sandbox.server";
+import * as r2 from "@/lib/server/r2.server";
+import { Sandboxes } from "@docker/sandboxes";
 const mocks = vi.hoisted(() => ({
   load: vi.fn(),
   change: vi.fn(),
@@ -55,6 +58,14 @@ it("serializes transcript timing and scene motion for rendering", () => {
     motion: "pan",
   });
   expect(renderTiming({ transcript: null } as Project, scene).transcriptSegments).toEqual([]);
+});
+it("redacts complete signed URLs before truncating render diagnostics", () => {
+  const secret = "X-Amz-Signature=secret";
+  const input = `failure https://example.test/a?X-Amz-Token=${"x".repeat(2000)}&${secret} end`;
+  expect(renderDiagnostic(input)).toBe("failure [URL redacted] end");
+  expect(renderDiagnostic("a".repeat(2000) + " error")).toHaveLength(1500);
+  expect(renderDiagnostic(input)).not.toContain(secret);
+  expect(renderDiagnostic("/file?X-Amz-Signature=secret")).toBe("/file?[redacted]");
 });
 const project = {
   id: "project",
@@ -113,6 +124,68 @@ it("allows a completed project with ready scenes to claim a new render", async (
     ok: false,
     code: "scenes_not_ready",
   });
+});
+it("logs redacted render failure details while saving only the generic error", async () => {
+  const completed = {
+    ...project,
+    status: "done",
+    scene_jobs: { ...project.scene_jobs, slots: ["job"] },
+  };
+  mocks.load.mockResolvedValue(completed);
+  mocks.jobs.mockResolvedValue({
+    data: [{ id: "job", status: "succeeded", result_path: "owner/result", kind: "image" }],
+    error: null,
+  });
+  mocks.change.mockResolvedValue(completed);
+  vi.stubEnv("DOCKER_ID", "test");
+  vi.stubEnv("DOCKER_PAT", "test");
+  vi.stubEnv("R2_ACCOUNT_ID", "1234567890123456");
+  vi.stubEnv("R2_ACCESS_KEY_ID", "test");
+  vi.stubEnv("R2_SECRET_ACCESS_KEY", "test");
+  vi.stubEnv("R2_BUCKET", "test-bucket");
+  const get = vi
+    .spyOn(r2, "presignGet")
+    .mockReturnValue("https://example.test/a?X-Amz-Signature=secret");
+  const put = vi
+    .spyOn(r2, "presignPut")
+    .mockReturnValue("https://example.test/b?X-Amz-Signature=secret");
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  const fork = {
+    waitUntilRunning: vi.fn().mockResolvedValue(undefined),
+    files: { write: vi.fn().mockResolvedValue(undefined) },
+    processes: {
+      run: vi
+        .fn()
+        .mockResolvedValue({
+          exitCode: 137,
+          stderr: "out of memory https://example.test/a?X-Amz-Signature=secret",
+        }),
+    },
+    delete: vi.fn().mockResolvedValue(undefined),
+  };
+  vi.mocked(Sandboxes).mockImplementation(function () {
+    return {
+      snapshots: { get: async () => ({ restore: async () => fork }) },
+    } as unknown as Sandboxes;
+  });
+  try {
+    expect(await startRender("owner", "project", "rev1")).toEqual({ ok: true });
+    await vi.waitFor(() => expect(fork.delete).toHaveBeenCalledOnce());
+    expect(log).toHaveBeenCalledWith(
+      "[editor] render failed",
+      "project",
+      expect.stringContaining("code 137: out of memory [URL redacted]"),
+    );
+    expect(JSON.stringify(log.mock.calls)).not.toContain("secret");
+    expect(mocks.change).toHaveBeenCalledWith(completed, {
+      status: "failed",
+      error_message: "Render failed. Retry Render MP4 using your existing scenes.",
+    });
+  } finally {
+    get.mockRestore();
+    put.mockRestore();
+    log.mockRestore();
+  }
 });
 describe("Editor scene queue", () => {
   it.each([undefined, 1])(

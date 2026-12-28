@@ -4,14 +4,36 @@ import subprocess
 import tempfile
 import unittest
 import unicodedata
+from contextlib import redirect_stderr
+from io import StringIO
 from pathlib import Path
+from unittest.mock import patch
 
 from render import (ass_text, caption_filter, caption_pages, ink_for, write_captions,
-                    ensure_font, timed_caption_pages, motion_filter, scene_plan, join_scenes, OVERLAP)
+                    ensure_font, timed_caption_pages, motion_filter, scene_plan, join_scenes,
+                    audio_duration, run, OVERLAP)
 from transcribe import piece_boundaries
 
 
 class EditorTests(unittest.TestCase):
+    def test_audio_probe_fallback(self):
+        for value in ("N/A", "", "nan", "inf", "-1", "0"):
+            with self.subTest(value=value), patch("render.subprocess.check_output", return_value=value):
+                self.assertEqual(audio_duration("audio", 12.5), 12.5)
+        for error in (OSError("missing"), subprocess.CalledProcessError(1, "ffprobe")):
+            with self.subTest(error=error), patch("render.subprocess.check_output", side_effect=error):
+                self.assertEqual(audio_duration("audio", 12.5), 12.5)
+        with patch("render.subprocess.check_output", return_value="13.25\n"):
+            self.assertEqual(audio_duration("audio", 12.5), 13.25)
+
+    def test_run_reports_failure_tail(self):
+        output = StringIO()
+        with redirect_stderr(output), self.assertRaises(subprocess.CalledProcessError):
+            run(["python3", "-c", "import sys; sys.stderr.write('a'*2000+'LAST ERROR'); sys.exit(7)"])
+        self.assertIn("Command failed:", output.getvalue())
+        self.assertIn("LAST ERROR", output.getvalue())
+        self.assertNotIn("a" * 1600, output.getvalue())
+
     def test_caption_windows_and_normalization(self):
         self.assertEqual(ass_text("၁၅၀,၀၀၀: 123 → ‘x’\u200b\u200d"), "၁၅၀,၀၀၀: 123 - 'x'\u200d")
         segments = [{"start": 1, "end": 2}, {"start": 5, "end": 8}, {"start": None, "end": 9}]
@@ -41,9 +63,46 @@ class EditorTests(unittest.TestCase):
                 extra = OVERLAP if i < len(transitions) and transitions[i] else 0
                 subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=red:s=64x64:r=30", "-frames:v", str(frames+extra), "-c:v", "libx264", "-pix_fmt", "yuv420p", path], check=True)
                 segments.append(path)
+            import render
+            original_run = render.run
+            commands = []
+            def record(cmd):
+                commands.append(cmd)
+                original_run(cmd)
+            with patch("render.run", side_effect=record):
+                joined = join_scenes(segments, lengths, transitions, d)
+            frames = subprocess.check_output(["ffprobe", "-v", "error", "-count_frames", "-select_streams", "v:0", "-show_entries", "stream=nb_read_frames", "-of", "csv=p=0", joined], text=True)
+            self.assertEqual(int(frames), sum(lengths))
+            self.assertTrue(all(cmd.count("-i") <= 3 for cmd in commands))
+            self.assertTrue(all("fps=30,format=yuv420p,settb=AVTB" in cmd[cmd.index("-filter_complex")+1] for cmd in commands))
+            self.assertEqual(sorted(p.name for p in Path(d).glob("*.mp4")), [Path(joined).name])
+
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "requires ffmpeg")
+    def test_mixed_cuts_and_crossfades(self):
+        with tempfile.TemporaryDirectory() as d:
+            starts = [0, 1.3, 2.6, 3.2, 4.5, 5.8, 7.1]
+            scenes = [{"start": start} for start in starts]
+            lengths, transitions = scene_plan(scenes, 8.4)
+            segments = []
+            for i, frames in enumerate(lengths):
+                path = str(Path(d) / f"{i}.mp4")
+                extra = OVERLAP if i < len(transitions) and transitions[i] else 0
+                subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=blue:s=64x64:r=30", "-frames:v", str(frames + extra), "-c:v", "libx264", "-pix_fmt", "yuv420p", path], check=True)
+                segments.append(path)
             joined = join_scenes(segments, lengths, transitions, d)
             frames = subprocess.check_output(["ffprobe", "-v", "error", "-count_frames", "-select_streams", "v:0", "-show_entries", "stream=nb_read_frames", "-of", "csv=p=0", joined], text=True)
             self.assertEqual(int(frames), sum(lengths))
+            self.assertEqual(sorted(p.name for p in Path(d).glob("*.mp4")), [Path(joined).name])
+
+    def test_join_failure_preserves_inputs(self):
+        with tempfile.TemporaryDirectory() as d:
+            paths = [str(Path(d) / f"{i}.mp4") for i in range(2)]
+            for path in paths:
+                Path(path).touch()
+            with patch("render.run", side_effect=subprocess.CalledProcessError(1, "ffmpeg")):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    join_scenes(paths, [40, 40], [True], d)
+            self.assertTrue(all(Path(path).exists() for path in paths))
 
     @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "requires ffmpeg")
     def test_end_to_end_audio_hold_and_logo(self):
@@ -68,6 +127,9 @@ class EditorTests(unittest.TestCase):
             sound = next(float(s["duration"]) for s in streams if s["codec_type"] == "audio")
             self.assertGreaterEqual(video, 3.3 - 0.04)
             self.assertGreaterEqual(sound, 2.8 - 0.04)
+            self.assertFalse(Path("/tmp/render/asset0").exists())
+            self.assertFalse(Path("/tmp/render/asset1").exists())
+            self.assertFalse(Path("/tmp/render/join-0-0.mp4").exists())
 
     @unittest.skipUnless(shutil.which("ffmpeg"), "requires the editor worker's ffmpeg")
     def test_burmese_shaping_in_rendered_pixels(self):

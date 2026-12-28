@@ -12,8 +12,10 @@ import math
 import shutil
 import os
 import re
+import shlex
 import subprocess
 import sys
+import tempfile
 import unicodedata
 import urllib.request
 
@@ -26,7 +28,34 @@ FONT_DIR = RUNTIME_FONT_DIR
 
 def run(cmd):
     print("+", " ".join(cmd[:6]), "...", flush=True)
-    subprocess.run(cmd, check=True)
+    # Keep stderr on disk instead of accumulating ffmpeg's progress output in RAM.
+    with tempfile.TemporaryFile(mode="w+b") as errors:
+        try:
+            subprocess.run(cmd, check=True, stderr=errors)
+        except subprocess.CalledProcessError:
+            errors.seek(0, os.SEEK_END)
+            errors.seek(max(0, errors.tell() - 1500))
+            tail = errors.read().decode("utf-8", errors="replace")[-1500:]
+            print(f"Command failed: {shlex.join(cmd)}\n{tail}", file=sys.stderr, flush=True)
+            raise
+        errors.seek(0)
+        for line in errors:
+            sys.stderr.write(line.decode("utf-8", errors="replace"))
+
+
+def audio_duration(audio, fallback):
+    try:
+        result = subprocess.check_output(
+            ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of",
+             "default=noprint_wrappers=1:nokey=1", audio], text=True,
+        )
+        duration = float(result.strip())
+        if not math.isfinite(duration) or duration <= 0:
+            raise ValueError("invalid duration")
+        return duration
+    except (OSError, subprocess.SubprocessError, ValueError):
+        print("Audio duration unavailable; using project duration", file=sys.stderr)
+        return fallback
 
 
 def download(url, path):
@@ -254,8 +283,8 @@ def join_scenes(segments, lengths, transitions, work):
     level = 0
     while len(items) > 1:
         result = []
-        for group_start in range(0, len(items), 6):
-            group = items[group_start:group_start+6]
+        for group_start in range(0, len(items), 3):
+            group = items[group_start:group_start+3]
             if len(group) == 1:
                 result.append(group[0])
                 continue
@@ -263,7 +292,7 @@ def join_scenes(segments, lengths, transitions, work):
             filters = []
             for i, (path, _, _) in enumerate(group):
                 inputs += ["-i", path]
-                filters.append(f"[{i}:v]settb=AVTB,setpts=PTS-STARTPTS[v{i}]")
+                filters.append(f"[{i}:v]fps=30,format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS[v{i}]")
             current = "v0"
             elapsed = group[0][1]
             for i in range(1, len(group)):
@@ -277,7 +306,9 @@ def join_scenes(segments, lengths, transitions, work):
                 elapsed += group[i][1]
             path = f"{work}/join-{level}-{group_start}.mp4"
             run(["ffmpeg", "-y", "-filter_complex_threads", "1", *inputs, "-filter_complex", ";".join(filters),
-                 "-map", f"[{current}]", "-an", "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", path])
+                 "-map", f"[{current}]", "-an", "-c:v", "libx264", "-threads", "2", "-preset", "veryfast", "-pix_fmt", "yuv420p", path])
+            for input_path, _, _ in group:
+                os.remove(input_path)
             result.append((path, elapsed, group[-1][2]))
         items = result
         level += 1
@@ -297,9 +328,9 @@ def main():
         print("font setup failed", e)
     audio = f"{work}/audio"
     download(manifest["audioUrl"], audio)
-    audio_duration = float(subprocess.check_output(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", audio], text=True).strip())
     scenes = manifest["scenes"]
-    duration = max(manifest.get("duration") or scenes[-1]["end"], audio_duration, scenes[-1]["end"])
+    fallback = manifest.get("duration") or scenes[-1]["end"]
+    duration = max(fallback, audio_duration(audio, fallback), scenes[-1]["end"])
     lengths, transitions = scene_plan(scenes, duration)
     logo = None
     if manifest.get("logoUrl"):
@@ -317,7 +348,8 @@ def main():
         else:
             vf = motion_filter(w, h, frames, i, scene.get("motion"))
             input_args = ["-loop", "1", "-i", asset]
-        run(["ffmpeg", "-y", *input_args, "-frames:v", str(frames), "-vf", vf, "-an", "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", seg])
+        run(["ffmpeg", "-y", *input_args, "-frames:v", str(frames), "-vf", vf, "-an", "-c:v", "libx264", "-threads", "2", "-preset", "veryfast", "-pix_fmt", "yuv420p", seg])
+        os.remove(asset)
         segments.append(seg)
     joined = join_scenes(segments, lengths, transitions, work)
     ass = f"{work}/subs.ass"
@@ -335,7 +367,8 @@ def main():
         filters.append(f"{last}[logo]overlay=W-w-32:32[vlogo]")
         last = "[vlogo]"
     filters.append(f"{last}fade=t=out:st={total-0.35:.6f}:d=0.35[vout]")
-    run(["ffmpeg", "-y", *inputs, "-filter_complex", ";".join(filters), "-map", "[vout]", "-map", "1:a", "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", output])
+    run(["ffmpeg", "-y", "-filter_complex_threads", "1", *inputs, "-filter_complex", ";".join(filters), "-map", "[vout]", "-map", "1:a", "-c:v", "libx264", "-threads", "2", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", output])
+    os.remove(joined)
     if manifest.get("uploadUrl"):
         upload(manifest["uploadUrl"], output)
     print("rendered", output, os.path.getsize(output))
