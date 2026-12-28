@@ -1,3 +1,4 @@
+import { matrix } from "./premium-matrix";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   premiumReady,
@@ -60,7 +61,7 @@ describe("premium Jcsdo REST", () => {
     async (model, mode, images) => {
       const send = vi
         .fn<FetchLike>()
-        .mockResolvedValueOnce(json({ cost: 500 }))
+        .mockResolvedValueOnce(json(model === grok ? { cost: 500 } : matrix(input, 500)))
         .mockResolvedValueOnce(json({ jobId: 42, cost: 500 }, 201));
       expect(await premiumSubmit({ ...input, model, mode, images }, send)).toEqual({
         status: "pending",
@@ -79,10 +80,12 @@ describe("premium Jcsdo REST", () => {
           url,
           init?.method,
           init?.redirect,
-          JSON.parse(String(init?.body)),
+          init?.body ? JSON.parse(String(init.body)) : null,
         ]),
       ).toEqual([
-        [api + "/v1/jobs/estimate", "POST", "manual", { model, standard }],
+        model === grok
+          ? [api + "/v1/jobs/estimate", "POST", "manual", { model, standard }]
+          : [api + "/v1/models", "GET", "manual", null],
         [api + "/v1/jobs", "POST", "manual", { model, ...standard }],
       ]);
     },
@@ -103,7 +106,7 @@ describe("premium Jcsdo REST", () => {
     expect(send).not.toHaveBeenCalled();
   });
   it.each([501, 0, -1, "1", null])("never spends with quote %s", async (cost) => {
-    const send = vi.fn<FetchLike>().mockResolvedValueOnce(json({ cost }));
+    const send = vi.fn<FetchLike>().mockResolvedValueOnce(json(matrix(input, cost)));
     expect(await premiumSubmit(input, send)).toEqual({ status: "failed" });
     expect(send).toHaveBeenCalledTimes(1);
   });
@@ -114,7 +117,7 @@ describe("premium Jcsdo REST", () => {
       json({ cost: 100 }, 201),
       json({ jobId: 42, cost: 105 }, 201),
     ]) {
-      const send = vi.fn<FetchLike>().mockResolvedValueOnce(json({ cost: 100 }));
+      const send = vi.fn<FetchLike>().mockResolvedValueOnce(json(matrix(input, 100)));
       if (response) send.mockResolvedValueOnce(response);
       else send.mockRejectedValueOnce(new Error("lost"));
       expect(await premiumSubmit(input, send)).toEqual({ status: "review" });

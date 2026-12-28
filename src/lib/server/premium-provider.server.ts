@@ -156,16 +156,71 @@ export async function premiumStatus(
   };
 }
 
+// The standard models publish complete per-output prices instead of live estimates.
+// Resolve one matching row, never a price for a different mode, duration or resolution.
+function matrixPrice(body: unknown, input: Input) {
+  const m = findModel(input.model);
+  const data = asRecord(body);
+  const models = data?.["models"],
+    pricing = data?.["pricing"];
+  if (!m || !Array.isArray(models) || !Array.isArray(pricing) || data?.["error"]) return null;
+  const entry = models.map(asRecord).find((row) => row?.["id"] === m.id);
+  const caps = asRecord(entry?.["caps"]);
+  if (
+    !entry ||
+    entry["type"] !== m.kind ||
+    (entry["is_active"] !== 1 && entry["is_active"] !== true) ||
+    (entry["is_maintenance"] !== 0 && entry["is_maintenance"] !== false) ||
+    !caps ||
+    caps["livePricing"]
+  )
+    return null;
+  const has = (name: string, value: string) =>
+    Array.isArray(caps[name]) && caps[name].includes(value);
+  const duration = m.kind === "video" ? `${input.duration}s` : null;
+  if (
+    !has("modes", input.mode) ||
+    !has("resolutions", input.resolution) ||
+    !has("aspectRatios", input.ratio) ||
+    (duration && !has("durations", duration))
+  )
+    return null;
+  const rows = pricing.map(asRecord).filter((row) => row?.["model"] === m.id);
+  const matches = rows.filter(
+    (row) =>
+      row &&
+      row["service_type"] === m.kind &&
+      row["price_unit"] === (duration ? "per_video" : "per_image") &&
+      row["duration"] === duration &&
+      ((row["input_mode"] === input.mode && row["resolution"] === input.resolution) ||
+        (m.key === "flux" &&
+          rows.length === 1 &&
+          row["input_mode"] === null &&
+          row["resolution"] === null)),
+  );
+  const value = matches[0]?.["sell_price"];
+  return matches.length === 1 && typeof value === "number" && Number.isSafeInteger(value)
+    ? value
+    : null;
+}
+
 async function getQuote(input: Input, send: FetchLike) {
   const cfg = await config();
   const payload = standardRequest(input);
   if (!cfg || !payload) return null;
   const limit = input.maxCost === undefined ? cfg.limit : input.maxCost;
   if (!Number.isFinite(limit) || limit <= 0) return null;
-  const quote = await request(send, cfg.key, "/jobs/estimate", payload);
+  const model = findModel(input.model)!;
+  const live = ["grok", "mini", "kling"].includes(model.key);
+  // Always refresh the matrix immediately before a paid dispatch.
+  const quote = live
+    ? await request(send, cfg.key, "/jobs/estimate", payload)
+    : input.maxCost === undefined
+      ? await readCatalog(send, cfg.key)
+      : await request(send, cfg.key, "/models");
   if (quote.type !== "response" || quote.status !== 200) return null;
   const data = asRecord(quote.body);
-  const cost = data?.["cost"];
+  const cost = live ? data?.["cost"] : matrixPrice(quote.body, input);
   if (
     data?.["error"] ||
     typeof cost !== "number" ||

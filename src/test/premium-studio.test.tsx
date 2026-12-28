@@ -101,9 +101,11 @@ it("isolates video and image settings and gates missing references", async () =>
   fireEvent.click(screen.getByRole("button", { name: /GPT Image 2/ }));
   expect(screen.queryByLabelText("Duration")).not.toBeInTheDocument();
   expect(generate()).toBeEnabled();
+  expect(screen.getByLabelText("Creation mode").querySelectorAll("option")).toHaveLength(1);
+  fireEvent.click(screen.getByRole("button", { name: /FLUX.2 Klein/ }));
   fireEvent.change(screen.getByLabelText("Creation mode"), { target: { value: "i2i" } });
   expect(generate()).toBeDisabled();
-  expect(screen.getByText("0/16 images")).toBeInTheDocument();
+  expect(screen.getByText("0/4 images")).toBeInTheDocument();
 });
 it("prefills Lite image-to-video from an owned Library image and quotes only its private id", async () => {
   const jobId = "11111111-1111-4111-8111-111111111111";

@@ -117,11 +117,12 @@ export const MODELS: PremiumModel[] = [
     label: "GPT Image 2",
     badge: "Design",
     kind: "image",
-    modes: ["t2i", "i2i"],
+    // The provider currently publishes a rate only for text-to-image.
+    modes: ["t2i"],
     durations: [1],
     resolutions: ["1k"],
     ratios: ratios.slice(0, 3),
-    maxRefs: 16,
+    maxRefs: 0,
   },
   {
     key: "flux",
