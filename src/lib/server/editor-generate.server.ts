@@ -28,6 +28,10 @@ import {
 
 export type SceneMode = "image" | "video";
 
+export function renderTiming(project: Project, scene: Storyboard["scenes"][number]) {
+  return { transcriptSegments: project.transcript?.segments ?? [], motion: scene.motion };
+}
+
 const RATIO_SIZE: Record<string, { width: number; height: number }> = {
   "16:9": { width: 1920, height: 1080 },
   "9:16": { width: 1080, height: 1920 },
@@ -397,6 +401,7 @@ export async function feedScenes(userId: string, projectId: string) {
           project.aspect_ratio +
           " crop. Show the subject in its setting. No lettering, numerals, dates, labels, " +
           "watermarks, subtitles, title cards or empty text panels. Titles are added later.",
+        "No text, no letters, no numbers, no watermark, no typography, no Burmese calligraphy or writing on scrolls, books, signs, maps, or banners.",
       ].join("\n");
       const base = composeScenePromptWithAssets(scene, project.assets ?? []);
       const prompt = `${base.slice(0, MAX_PROMPT_CHARS - direction.length - 1)}\n${direction}`;
@@ -500,6 +505,7 @@ export async function startRender(
       const manifest = {
         uploadUrl: presignPut(r2, resultPath, 7200),
         duration: project.transcript?.duration ?? project.audio_seconds,
+        transcriptSegments: renderTiming(project, storyboard.scenes[0]!).transcriptSegments,
         audioUrl: presignGet(r2, projectFile(project, "voice-over"), 7200),
         logoUrl: project.logo_path ? presignGet(r2, projectFile(project, "logo"), 7200) : null,
         width: size.width,
@@ -514,6 +520,7 @@ export async function startRender(
             start: scene.start,
             end: scene.end,
             narration: scene.narration,
+            motion: renderTiming(project, scene).motion,
             assetKind: job?.kind === "video" ? "video" : "image",
             assetUrl: presignGet(r2, String(job?.result_path), 7200),
           };

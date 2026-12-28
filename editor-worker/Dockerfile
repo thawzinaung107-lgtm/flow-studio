@@ -25,6 +25,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg fonts-no
     else python3 -c "import urllib.request; urllib.request.urlretrieve('https://github.com/googlefonts/noto-fonts/raw/main/hinted/ttf/NotoSansMyanmar/NotoSansMyanmar-Regular.ttf', '/opt/editor/fonts/NotoSansMyanmar-Regular.ttf')"; \
     fi \
  && test -s /opt/editor/fonts/NotoSansMyanmar-Regular.ttf \
+ && for name in NotoSansMyanmar-Bold.ttf NotoSans-Regular.ttf NotoSans-Bold.ttf NotoSansSymbols-Regular.ttf NotoSansSymbols2-Regular.ttf; do \
+      font="$(find /usr/share/fonts -type f -name "$name" -print -quit)"; \
+      if [ -n "$font" ]; then cp "$font" "/opt/editor/fonts/$name"; fi; \
+    done \
  && pip install --no-cache-dir "faster-whisper==1.2.1" "av==13.1.0"
 COPY --from=model /opt/whisper-model /opt/whisper-model
 COPY transcribe.py /opt/editor/transcribe.py

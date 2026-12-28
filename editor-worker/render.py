@@ -8,6 +8,8 @@ Image scenes get a slow zoom; video scenes are trimmed/looped to the scene
 length. Narration is burned as ASS subtitles (Myanmar font downloaded once).
 """
 import json
+import math
+import shutil
 import os
 import re
 import subprocess
@@ -19,8 +21,7 @@ FONT_URL = "https://github.com/googlefonts/noto-fonts/raw/main/hinted/ttf/NotoSa
 BAKED_FONT_PATH = "/opt/editor/fonts/NotoSansMyanmar-Regular.ttf"
 SYSTEM_FONT_PATH = "/usr/share/fonts/truetype/noto/NotoSansMyanmar-Regular.ttf"
 RUNTIME_FONT_DIR = "/tmp/editor-fonts"
-FONT_DIR = next((os.path.dirname(path) for path in (BAKED_FONT_PATH, SYSTEM_FONT_PATH)
-                 if os.path.isfile(path)), RUNTIME_FONT_DIR)
+FONT_DIR = RUNTIME_FONT_DIR
 
 
 def run(cmd):
@@ -39,13 +40,23 @@ def download(url, path):
 
 
 def ensure_font():
-    for path in (BAKED_FONT_PATH, SYSTEM_FONT_PATH):
-        if os.path.isfile(path):
-            return os.path.dirname(path)
     os.makedirs(RUNTIME_FONT_DIR, exist_ok=True)
-    runtime_path = os.path.join(RUNTIME_FONT_DIR, "NotoSansMyanmar-Regular.ttf")
-    if not os.path.isfile(runtime_path):
-        download(FONT_URL, runtime_path)
+    names = ("NotoSansMyanmar-Regular.ttf", "NotoSansMyanmar-Bold.ttf",
+             "NotoSans-Regular.ttf", "NotoSans-Bold.ttf",
+             "NotoSansSymbols-Regular.ttf", "NotoSansSymbols2-Regular.ttf")
+    for name in names:
+        target = os.path.join(RUNTIME_FONT_DIR, name)
+        source = next((os.path.join(d, name) for d in
+                       ("/opt/editor/fonts", "/usr/share/fonts/truetype/noto")
+                       if os.path.isfile(os.path.join(d, name))), None)
+        if source and not os.path.exists(target):
+            try:
+                os.symlink(source, target)
+            except OSError:
+                shutil.copyfile(source, target)
+    regular = os.path.join(RUNTIME_FONT_DIR, names[0])
+    if not os.path.isfile(regular):
+        download(FONT_URL, regular)
     return RUNTIME_FONT_DIR
 
 
@@ -57,7 +68,12 @@ def ass_time(sec):
 
 def ass_text(value):
     # Never let user text become an ASS override, line break or drawing.
-    text = " ".join((value or "").split())
+    text = (value or "").translate(str.maketrans({
+        "→": " - ", "➔": " - ", "➜": " - ", "—": " - ", "–": " - ",
+        "‘": "'", "’": "'", "“": '"', "”": '"',
+        "\u200b": "", "\u200c": "", "\ufeff": "", "\u2060": "",
+    }))
+    text = " ".join(text.split())
     return text.translate(str.maketrans({"\\": "＼", "{": "｛", "}": "｝"}))
 
 
@@ -131,16 +147,50 @@ def caption_pages(text, limit, start, end):
         yield left, start + (end-start) * offset / total, page
 
 
+def timed_caption_pages(text, limit, start, end, segments):
+    pages = list(caption_pages(text, limit, 0, 1))
+    windows = []
+    for segment in segments or []:
+        if not isinstance(segment, dict):
+            continue
+        a, b = segment.get("start"), segment.get("end")
+        if (not isinstance(a, (int, float)) or not isinstance(b, (int, float))
+                or not math.isfinite(a) or not math.isfinite(b) or b <= a):
+            continue
+        a, b = max(start, a), min(end, b)
+        if b > a:
+            windows.append((a, b))
+    windows.sort()
+    merged = []
+    for a, b in windows:
+        if merged and a <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(b, merged[-1][1]))
+        else:
+            merged.append((a, b))
+    if not merged:
+        yield from caption_pages(text, limit, start, end)
+        return
+    duration = sum(b-a for a, b in merged)
+    def at(pos, right=False):
+        remaining = pos * duration
+        for i, (a, b) in enumerate(merged):
+            length = b-a
+            if remaining < length - 1e-9 or i == len(merged)-1:
+                return min(b, a + remaining)
+            if abs(remaining-length) < 1e-9:
+                return merged[i+1][0] if right else b
+            remaining -= length
+        return merged[-1][1]
+    for a, b, page in pages:
+        yield at(a, True), at(b), page
+
+
 def write_captions(manifest, ass):
     w, h = manifest["width"], manifest["height"]
     # libass scales by line height. Myanmar glyphs fill about half that height.
     size = min(w, h) // (10 if h > w else 12)
     margin = w // 13
     limit = (w - 2 * margin) * 2.05 / size
-    color = manifest.get("brandColor") or ""
-    color = color if re.fullmatch(r"#[0-9a-fA-F]{6}", color) else "#7c3aed"
-    accent = color[5:7] + color[3:5] + color[1:3]
-    ink = ink_for(color)
     with open(ass, "w", encoding="utf-8") as f:
         f.write(
             "[Script Info]\nScriptType: v4.00+\nWrapStyle: 2\nScaledBorderAndShadow: yes\n"
@@ -150,8 +200,8 @@ def write_captions(manifest, ass):
             "Bold, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV\n"
             f"Style: Default,Noto Sans Myanmar,{size},&H00FFFFFF,&H00120C09,&H90000000,"
             f"-1,1,{max(2, size//22)},1,2,{margin},{margin},{h // 7 if h > w else h // 10}\n"
-            f"Style: Title,Noto Sans Myanmar,{size},&H00{ink},&H00{accent},&H00{accent},"
-            f"-1,3,9,0,8,{margin},{margin},{max(h // 9, min(w, h)//8 + 42)}\n\n"
+            f"Style: Title,Noto Sans Myanmar,{int(size * 0.85)},&H00FFFFFF,&H48101014,&H48101014,"
+            f"-1,3,8,1,8,{margin},{margin},{max(h // 7, min(w, h)//8 + 48)}\n\n"
             "[Events]\nFormat: Layer, Start, End, Style, Text\n"
         )
         for scene in manifest["scenes"]:
@@ -161,7 +211,7 @@ def write_captions(manifest, ass):
             if title and title.strip(" ။၊.…!?") != text.strip(" ။၊.…!?"):
                 for a, b, page in caption_pages(title, limit, start, end):
                     f.write(f"Dialogue: 1,{ass_time(a)},{ass_time(b)},Title,{page}\n")
-            for a, b, page in caption_pages(text, limit, start, end):
+            for a, b, page in timed_caption_pages(text, limit, start, end, manifest.get("transcriptSegments")):
                 f.write(f"Dialogue: 0,{ass_time(a)},{ass_time(b)},Default,{page}\n")
 
 
@@ -171,84 +221,121 @@ def caption_filter(path, fonts_dir=FONT_DIR):
     return f"ass=filename={path}:shaping=complex:fontsdir={fonts_dir}"
 
 
+FPS = 30
+OVERLAP = 11
+
+
+def scene_plan(scenes, duration):
+    boundaries = [0]
+    for i, scene in enumerate(scenes):
+        end = scenes[i+1]["start"] if i+1 < len(scenes) else duration
+        boundaries.append(max(boundaries[-1]+1, math.ceil(end * FPS - 1e-8) if i+1 == len(scenes) else round(end * FPS)))
+    lengths = [b-a for a, b in zip(boundaries, boundaries[1:])]
+    transitions = [lengths[i] >= 36 and lengths[i+1] >= 36 for i in range(len(lengths)-1)]
+    return lengths, transitions
+
+
+def motion_filter(w, h, frames, index, hint=""):
+    hint = (hint or "").lower()
+    choices = ("zoom in", "pan right", "zoom out", "pan left")
+    move = next ( (x for x in ("zoom out", "pan left", "pan right", "tilt up", "tilt down", "zoom in") if x in hint), choices[index % len(choices)])
+    progress = f"(1-cos(PI*on/{max(1, frames-1)}))/2"
+    z = {"zoom in": f"1+0.08*{progress}", "zoom out": f"1.08-0.08*{progress}"}.get(move, "1.08")
+    xpart = progress if move == "pan right" else f"1-{progress}" if move == "pan left" else "0.5"
+    ypart = progress if move == "tilt down" else f"1-{progress}" if move == "tilt up" else "0.5"
+    return (f"scale={w*2}:{h*2}:force_original_aspect_ratio=increase,crop={w*2}:{h*2},"
+            f"zoompan=z='{z}':x='max(0,min(iw-iw/zoom,(iw-iw/zoom)*({xpart})))':"
+            f"y='max(0,min(ih-ih/zoom,(ih-ih/zoom)*({ypart})))':d={frames}:s={w}x{h}:fps=30,setsar=1")
+
+
+def join_scenes(segments, lengths, transitions, work):
+    # Each item carries its logical duration and the index of its last scene.
+    items = [(path, length, i) for i, (path, length) in enumerate(zip(segments, lengths))]
+    level = 0
+    while len(items) > 1:
+        result = []
+        for group_start in range(0, len(items), 6):
+            group = items[group_start:group_start+6]
+            if len(group) == 1:
+                result.append(group[0])
+                continue
+            inputs = []
+            filters = []
+            for i, (path, _, _) in enumerate(group):
+                inputs += ["-i", path]
+                filters.append(f"[{i}:v]settb=AVTB,setpts=PTS-STARTPTS[v{i}]")
+            current = "v0"
+            elapsed = group[0][1]
+            for i in range(1, len(group)):
+                previous_end = group[i-1][2]
+                out = f"mix{i}"
+                if transitions[previous_end]:
+                    filters.append(f"[{current}][v{i}]xfade=transition=fade:duration={OVERLAP/FPS:.9f}:offset={elapsed/FPS:.9f}[{out}]")
+                else:
+                    filters.append(f"[{current}][v{i}]concat=n=2:v=1:a=0[{out}]")
+                current = out
+                elapsed += group[i][1]
+            path = f"{work}/join-{level}-{group_start}.mp4"
+            run(["ffmpeg", "-y", "-filter_complex_threads", "1", *inputs, "-filter_complex", ";".join(filters),
+                 "-map", f"[{current}]", "-an", "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", path])
+            result.append((path, elapsed, group[-1][2]))
+        items = result
+        level += 1
+    return items[0][0]
+
+
 def main():
     manifest = json.load(open(sys.argv[1]))
     output = sys.argv[2]
     w, h = manifest["width"], manifest["height"]
     work = "/tmp/render"
     os.makedirs(work, exist_ok=True)
-
     try:
         font_dir = ensure_font()
-    except Exception as e:  # subtitles fall back to a system font
+    except Exception as e:
         font_dir = FONT_DIR
-        print("font download failed", e)
-
+        print("font setup failed", e)
     audio = f"{work}/audio"
     download(manifest["audioUrl"], audio)
+    audio_duration = float(subprocess.check_output(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", audio], text=True).strip())
+    scenes = manifest["scenes"]
+    duration = max(manifest.get("duration") or scenes[-1]["end"], audio_duration, scenes[-1]["end"])
+    lengths, transitions = scene_plan(scenes, duration)
     logo = None
     if manifest.get("logoUrl"):
         logo = f"{work}/logo"
         download(manifest["logoUrl"], logo)
-
     segments = []
-    scenes = manifest["scenes"]
-    duration = manifest.get("duration") or scenes[-1]["end"]
-    previous_frame = 0
     for i, scene in enumerate(scenes):
-        # Round absolute boundaries so frame errors cannot accumulate across cuts.
-        end = scenes[i+1]["start"] if i+1 < len(scenes) else duration
-        boundary = max(previous_frame + 1, round(end * 30))
-        frames = boundary - previous_frame
-        previous_frame = boundary
+        frames = lengths[i] + (OVERLAP if i < len(transitions) and transitions[i] else 0)
         asset = f"{work}/asset{i}"
         download(scene["assetUrl"], asset)
         seg = f"{work}/seg{i}.mp4"
         if scene["assetKind"] == "video":
-            vf = (
-                f"scale={w}:{h}:force_original_aspect_ratio=increase,"
-                f"crop={w}:{h},fps=30,setsar=1"
-            )
-            run(["ffmpeg", "-y", "-stream_loop", "-1", "-i", asset, "-frames:v", str(frames),
-                 "-vf", vf, "-an", "-c:v", "libx264", "-preset", "veryfast",
-                 "-pix_fmt", "yuv420p", seg])
+            vf = f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},fps=30,setsar=1"
+            input_args = ["-stream_loop", "-1", "-i", asset]
         else:
-            vf = (
-                f"scale={w * 2}:{h * 2}:force_original_aspect_ratio=increase,"
-                f"crop={w * 2}:{h * 2},"
-                f"zoompan=z='1+0.04*(1-cos(PI*on/{max(1, frames - 1)}))':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d={frames}:s={w}x{h}:fps=30,setsar=1"
-            )
-            run(["ffmpeg", "-y", "-loop", "1", "-i", asset, "-frames:v", str(frames),
-                 "-vf", vf, "-an", "-c:v", "libx264", "-preset", "veryfast",
-                 "-pix_fmt", "yuv420p", seg])
+            vf = motion_filter(w, h, frames, i, scene.get("motion"))
+            input_args = ["-loop", "1", "-i", asset]
+        run(["ffmpeg", "-y", *input_args, "-frames:v", str(frames), "-vf", vf, "-an", "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", seg])
         segments.append(seg)
-
-    concat = f"{work}/concat.txt"
-    with open(concat, "w") as f:
-        for seg in segments:
-            f.write(f"file '{seg}'\n")
-    joined = f"{work}/joined.mp4"
-    run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", concat,
-         "-c", "copy", joined])
-
-    # ASS subtitles from narration, timed per scene.
+    joined = join_scenes(segments, lengths, transitions, work)
     ass = f"{work}/subs.ass"
     write_captions(manifest, ass)
-
     inputs = ["-i", joined, "-i", audio]
-    filters = [f"[0:v]{caption_filter(ass, font_dir)},tpad=stop_mode=clone:stop_duration=1[v0]"]
+    total = sum(lengths)/FPS + 0.5
+    filters = [f"[0:v]{caption_filter(ass, font_dir)},tpad=stop_mode=clone:stop_duration=0.5[v0]"]
     last = "[v0]"
     if logo:
         inputs += ["-i", logo]
         logo_w = max(64, min(w, h) // 10)
-        filters.append(f"[2:v]scale={logo_w}:{logo_w}:force_original_aspect_ratio=decrease[logo]")
-        filters.append(f"{last}[logo]overlay=W-w-24:24[vout]")
-        last = "[vout]"
-    run(["ffmpeg", "-y", *inputs,
-         "-filter_complex", ";".join(filters),
-         "-map", last, "-map", "1:a",
-         "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
-         "-c:a", "aac", "-b:a", "160k", "-shortest", "-movflags", "+faststart", output])
+        # Distance from the inner rectangle gives circular corners; alpha retains PNG transparency.
+        alpha = "if(lte(pow(max(abs(X-W/2)-(W/2-min(W,H)*0.16),0),2)+pow(max(abs(Y-H/2)-(H/2-min(W,H)*0.16),0),2),pow(min(W,H)*0.16,2)),alpha(X,Y),0)"
+        filters.append(f"[2:v]scale={logo_w}:{logo_w}:force_original_aspect_ratio=decrease,format=rgba,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='{alpha}'[logo]")
+        filters.append(f"{last}[logo]overlay=W-w-32:32[vlogo]")
+        last = "[vlogo]"
+    filters.append(f"{last}fade=t=out:st={total-0.35:.6f}:d=0.35[vout]")
+    run(["ffmpeg", "-y", *inputs, "-filter_complex", ";".join(filters), "-map", "[vout]", "-map", "1:a", "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", output])
     if manifest.get("uploadUrl"):
         upload(manifest["uploadUrl"], output)
     print("rendered", output, os.path.getsize(output))

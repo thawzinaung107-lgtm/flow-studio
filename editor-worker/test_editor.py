@@ -1,22 +1,82 @@
 import shutil
+import json
 import subprocess
 import tempfile
 import unittest
 import unicodedata
 from pathlib import Path
 
-from render import ass_text, caption_filter, caption_pages, ink_for, write_captions
+from render import (ass_text, caption_filter, caption_pages, ink_for, write_captions,
+                    ensure_font, timed_caption_pages, motion_filter, scene_plan, join_scenes, OVERLAP)
 from transcribe import piece_boundaries
 
 
 class EditorTests(unittest.TestCase):
+    def test_caption_windows_and_normalization(self):
+        self.assertEqual(ass_text("၁၅၀,၀၀၀: 123 → ‘x’\u200b\u200d"), "၁၅၀,၀၀၀: 123 - 'x'\u200d")
+        segments = [{"start": 1, "end": 2}, {"start": 5, "end": 8}, {"start": None, "end": 9}]
+        pages = list(timed_caption_pages("word " * 40, 10, 0, 10, segments))
+        self.assertGreater(len(pages), 2)
+        self.assertEqual(pages[0][0], 1)
+        self.assertEqual(pages[-1][1], 8)
+        for i, (a, b, _) in enumerate(pages):
+            self.assertTrue(0 <= a < b <= 10)
+            if i:
+                self.assertGreaterEqual(a, pages[i-1][1])
+
+    def test_motion_variety(self):
+        filters = [motion_filter(160, 90, 60, i) for i in range(4)]
+        self.assertEqual(len(set(filters)), 4)
+        self.assertEqual(motion_filter(160, 90, 60, 0, "pan right"), filters[1])
+        self.assertNotEqual(motion_filter(160, 90, 60, 0, "tilt up"), filters[0])
+
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "requires ffmpeg")
+    def test_chunked_transitions_frame_count(self):
+        with tempfile.TemporaryDirectory() as d:
+            scenes = [{"start": i * 1.3, "end": (i+1)*1.3} for i in range(8)]
+            lengths, transitions = scene_plan(scenes, 10.4)
+            segments = []
+            for i, frames in enumerate(lengths):
+                path = str(Path(d) / f"{i}.mp4")
+                extra = OVERLAP if i < len(transitions) and transitions[i] else 0
+                subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=red:s=64x64:r=30", "-frames:v", str(frames+extra), "-c:v", "libx264", "-pix_fmt", "yuv420p", path], check=True)
+                segments.append(path)
+            joined = join_scenes(segments, lengths, transitions, d)
+            frames = subprocess.check_output(["ffprobe", "-v", "error", "-count_frames", "-select_streams", "v:0", "-show_entries", "stream=nb_read_frames", "-of", "csv=p=0", joined], text=True)
+            self.assertEqual(int(frames), sum(lengths))
+
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "requires ffmpeg")
+    def test_end_to_end_audio_hold_and_logo(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            audio, image, logo = (root / name for name in ("audio.wav", "image.png", "logo.png"))
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=duration=2.8", str(audio)], check=True)
+            for path, color in [(image, "blue"), (logo, "red")]:
+                subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"color={color}:s=100x100", "-frames:v", "1", "-threads", "1", str(path)], check=True)
+            manifest = {"width": 160, "height": 120, "duration": 2.6, "audioUrl": audio.as_uri(), "logoUrl": logo.as_uri(),
+                        "scenes": [{"start": 0, "end": 1.3, "narration": "မြန်မာ ၁၅၀,၀၀၀: 123 →",
+                                    "assetUrl": image.as_uri(), "assetKind": "image"},
+                                   {"start": 1.3, "end": 2.6, "narration": "end", "assetUrl": image.as_uri(), "assetKind": "image"}]}
+            source, output = root / "manifest.json", root / "output.mp4"
+            source.write_text(json.dumps(manifest))
+            result = subprocess.run(["python3", str(Path(__file__).with_name("render.py")), str(source), str(output)], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr[-4000:])
+            self.assertNotIn("failed to find any fallback", result.stderr.lower())
+            self.assertIn("NotoSans-Bold", result.stderr)
+            streams = json.loads(subprocess.check_output(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,duration", "-of", "json", str(output)]))["streams"]
+            video = next(float(s["duration"]) for s in streams if s["codec_type"] == "video")
+            sound = next(float(s["duration"]) for s in streams if s["codec_type"] == "audio")
+            self.assertGreaterEqual(video, 3.3 - 0.04)
+            self.assertGreaterEqual(sound, 2.8 - 0.04)
+
     @unittest.skipUnless(shutil.which("ffmpeg"), "requires the editor worker's ffmpeg")
     def test_burmese_shaping_in_rendered_pixels(self):
+        ensure_font()
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / "test.ass"
             write_captions({
                 "width": 540, "height": 960,
-                "scenes": [{"start": 0, "end": 2, "narration": "မြန်မာနိုင်ငံကို ကြည့်ပါ။",
+                "scenes": [{"start": 0, "end": 2, "narration": "မြန်မာနိုင်ငံ ၁၅၀,၀၀၀: 123 → ကြည့်ပါ။",
                             "onScreenText": "မြေပုံ"}],
             }, path)
 

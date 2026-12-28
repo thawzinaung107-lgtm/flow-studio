@@ -3,6 +3,7 @@ import {
   feedScenes,
   generateScenes,
   regenerateScene,
+  renderTiming,
   sceneSlots,
   sourceRatio,
   summarizeScenes,
@@ -44,6 +45,12 @@ const scene = {
   onScreenText: "",
 };
 const storyboard = { title: "", summary: "", scenes: [scene] };
+it("serializes transcript timing and scene motion for rendering", () => {
+  const segments = [{ start: 0.1, end: 0.9, text: "One" }];
+  const timing = renderTiming({ transcript: { duration: 1, segments } } as Project, scene);
+  expect(JSON.parse(JSON.stringify(timing))).toEqual({ transcriptSegments: segments, motion: "pan" });
+  expect(renderTiming({ transcript: null } as Project, scene).transcriptSegments).toEqual([]);
+});
 const project = {
   id: "project",
   user_id: "owner",

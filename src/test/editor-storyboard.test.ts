@@ -20,6 +20,7 @@ it("preserves optional asset tags and composes only tagged assets and project st
   expect(prompt).toContain("Character: Ada — A pilot");
   expect(prompt).toContain("Style: Look — Watercolor");
   expect(prompt).not.toContain("Key");
+  expect(prompt).toContain("no letters, no numbers");
   expect(
     composeScenePromptWithAssets({ ...scene, visualPrompt: "x".repeat(5000) }, []).length,
   ).toBe(MAX_PROMPT_CHARS);
@@ -63,10 +64,15 @@ describe("storyboardPrompt", () => {
       aspectRatio: "9:16",
       durationSeconds: 12,
       segments: [{ start: 0, end: 5, text: "မင်္ဂလာပါ" }],
+      scriptDraft: "၁၅၀,၀၀၀",
     });
     expect(prompt).toContain("Professional Motion");
     expect(prompt).toContain("9:16");
     expect(prompt).toContain("#0 [0.00-5.00s] မင်္ဂလာပါ");
+    expect(prompt).toContain("၁၅၀,၀၀၀");
+    expect(prompt).toContain("authoritative spelling reference");
+    expect(prompt).toContain("never invent unvoiced lines");
+    expect(prompt).toContain("no text, no letters, no numbers");
   });
 });
 

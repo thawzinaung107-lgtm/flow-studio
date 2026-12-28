@@ -102,6 +102,7 @@ async function storyboardWithAstra(input: {
   aspectRatio: string;
   duration: number;
   segments: TranscriptSegment[];
+  scriptDraft?: string | null;
 }): Promise<Storyboard> {
   const key = editorAiKey();
   if (!key) throw new Error("Storyboard AI is not configured");
@@ -124,6 +125,7 @@ async function storyboardWithAstra(input: {
             aspectRatio: input.aspectRatio,
             durationSeconds: input.duration,
             segments: input.segments,
+            scriptDraft: input.scriptDraft ?? null,
           }),
         },
       ],
@@ -155,6 +157,7 @@ async function runAnalysis(row: Project): Promise<void> {
     aspectRatio: row.aspect_ratio,
     duration: transcript.duration,
     segments: transcript.segments,
+    scriptDraft: row.script_draft ?? null,
   });
   await changeProject(row, {
     status: "storyboard",
