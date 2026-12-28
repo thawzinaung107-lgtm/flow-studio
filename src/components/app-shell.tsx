@@ -1,15 +1,8 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
-import {
-  AudioLines,
-  Coins,
-  Images,
-  ListChecks,
-  NotebookPen,
-  Sparkles,
-  WandSparkles,
-} from "lucide-react";
+import { AudioLines, Coins, Images, ListChecks, NotebookPen } from "lucide-react";
 import { lazy, Suspense, type ReactNode } from "react";
+import { PremiumIcon, StudioIcon } from "@/components/generation-icons";
 import { PreviewImage } from "@/components/preview-image";
 import { SiteFooter } from "@/components/site-footer";
 import { JobProgress } from "@/components/job-progress";
@@ -21,7 +14,7 @@ import { accountQuery, jobsQuery } from "@/lib/queries";
 const AccountMenu = lazy(() => import("./account-menu"));
 
 const NAV = [
-  { to: "/", label: "Studio", icon: Sparkles },
+  { to: "/", label: "Studio", icon: StudioIcon },
   { to: "/editor", label: "Editor", icon: AudioLines },
   { to: "/library", label: "Library", icon: Images },
   { to: "/queue", label: "Queue", icon: ListChecks },
@@ -161,14 +154,14 @@ export function AppShell({ children }: { children: ReactNode }) {
               activeOptions={{ exact: true }}
               className="focus-ring flex min-h-11 items-center gap-2 rounded-full px-5 text-muted-foreground aria-[current=page]:bg-secondary aria-[current=page]:text-foreground"
             >
-              <Sparkles className="size-4" aria-hidden />
+              <StudioIcon className="size-5" />
               Studio
             </Link>
             <Link
               to="/premium"
-              className="focus-ring flex min-h-11 items-center gap-2 rounded-full px-5 text-muted-foreground aria-[current=page]:bg-primary aria-[current=page]:text-primary-foreground"
+              className="focus-ring flex min-h-11 items-center gap-2 rounded-full px-5 text-muted-foreground [--diamond-accent:currentColor] aria-[current=page]:[--diamond-accent:#A3E635] aria-[current=page]:bg-secondary aria-[current=page]:text-foreground"
             >
-              <WandSparkles className="size-4" aria-hidden />
+              <PremiumIcon className="size-5" />
               Premium
             </Link>
           </nav>

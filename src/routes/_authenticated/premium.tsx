@@ -3,6 +3,7 @@ import { Link, createFileRoute } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { ArrowUpRight, CheckCircle2, LoaderCircle, Sparkles, Wallet } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { PremiumIcon } from "@/components/generation-icons";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { useAuth } from "@/hooks/use-auth";
@@ -308,7 +309,7 @@ function PremiumStudio({
       <header className="mb-6 flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="flex items-center gap-2.5 text-3xl font-semibold tracking-tight">
-            <Sparkles className="size-6 text-amber-200" aria-hidden />
+            <PremiumIcon className="size-6" />
             Premium Studio
           </h1>
           <p className="mt-2 text-sm text-stone-300">

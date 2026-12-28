@@ -77,6 +77,19 @@ describe("AppShell navigation", () => {
     expect(mobile.querySelector("ul")).toHaveClass("grid-cols-5");
   });
 
+  it("keeps the generation switch labels and destinations with decorative icons", () => {
+    renderShell();
+    const modes = within(screen.getByRole("navigation", { name: "Generation mode" }));
+    for (const [name, href] of [
+      ["Studio", "/"],
+      ["Premium", "/premium"],
+    ] as const) {
+      const link = modes.getByRole("link", { name });
+      expect(link).toHaveAttribute("href", href);
+      expect(link.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
+    }
+  });
+
   it("offers Prompts in the signed-in account menu", async () => {
     renderShell();
     const button = await screen.findByRole("button", { name: "Account menu" });
