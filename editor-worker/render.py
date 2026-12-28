@@ -252,6 +252,8 @@ def caption_filter(path, fonts_dir=FONT_DIR):
 
 FPS = 30
 OVERLAP = 11
+COLOR_ARGS = ["-color_range", "tv", "-colorspace", "bt709",
+              "-color_primaries", "bt709", "-color_trc", "bt709"]
 
 
 def scene_plan(scenes, duration):
@@ -283,30 +285,34 @@ def join_scenes(segments, lengths, transitions, work):
     level = 0
     while len(items) > 1:
         result = []
-        for group_start in range(0, len(items), 3):
-            group = items[group_start:group_start+3]
+        for group_start in range(0, len(items), 2):
+            group = items[group_start:group_start+2]
             if len(group) == 1:
                 result.append(group[0])
                 continue
-            inputs = []
-            filters = []
-            for i, (path, _, _) in enumerate(group):
-                inputs += ["-i", path]
-                filters.append(f"[{i}:v]fps=30,format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS[v{i}]")
-            current = "v0"
-            elapsed = group[0][1]
-            for i in range(1, len(group)):
-                previous_end = group[i-1][2]
-                out = f"mix{i}"
-                if transitions[previous_end]:
-                    filters.append(f"[{current}][v{i}]xfade=transition=fade:duration={OVERLAP/FPS:.9f}:offset={elapsed/FPS:.9f}[{out}]")
-                else:
-                    filters.append(f"[{current}][v{i}]concat=n=2:v=1:a=0[{out}]")
-                current = out
-                elapsed += group[i][1]
+            left, right = group
+            previous_end = left[2]
+            elapsed = left[1] + right[1]
             path = f"{work}/join-{level}-{group_start}.mp4"
-            run(["ffmpeg", "-y", "-filter_complex_threads", "1", *inputs, "-filter_complex", ";".join(filters),
-                 "-map", f"[{current}]", "-an", "-c:v", "libx264", "-threads", "2", "-preset", "veryfast", "-pix_fmt", "yuv420p", path])
+            def merge(crossfade):
+                left_trim = "" if crossfade else f",trim=end_frame={left[1]}"
+                normalize = "format=yuv420p,setsar=1,settb=1/30,setpts=N/30/TB"
+                filters = [f"[0:v]{normalize}{left_trim}[v0]", f"[1:v]{normalize}[v1]"]
+                if crossfade:
+                    filters.append(f"[v0][v1]xfade=transition=fade:duration={OVERLAP/FPS:.9f}:offset={left[1]/FPS:.9f}[out]")
+                else:
+                    filters.append("[v0][v1]concat=n=2:v=1:a=0[out]")
+                run(["ffmpeg", "-y", "-filter_complex_threads", "1", "-i", left[0], "-i", right[0],
+                     "-filter_complex", ";".join(filters), "-map", "[out]", "-an", "-c:v", "libx264",
+                     "-threads", "2", "-preset", "veryfast", "-pix_fmt", "yuv420p", *COLOR_ARGS, path])
+            if transitions[previous_end]:
+                try:
+                    merge(True)
+                except subprocess.CalledProcessError:
+                    print("Crossfade failed; using a hard cut", file=sys.stderr, flush=True)
+                    merge(False)
+            else:
+                merge(False)
             for input_path, _, _ in group:
                 os.remove(input_path)
             result.append((path, elapsed, group[-1][2]))
@@ -348,7 +354,8 @@ def main():
         else:
             vf = motion_filter(w, h, frames, i, scene.get("motion"))
             input_args = ["-loop", "1", "-i", asset]
-        run(["ffmpeg", "-y", *input_args, "-frames:v", str(frames), "-vf", vf, "-an", "-c:v", "libx264", "-threads", "2", "-preset", "veryfast", "-pix_fmt", "yuv420p", seg])
+        vf += ",scale=in_range=auto:out_range=tv,format=yuv420p,setsar=1"
+        run(["ffmpeg", "-y", *input_args, "-frames:v", str(frames), "-vf", vf, "-an", "-c:v", "libx264", "-threads", "2", "-preset", "veryfast", "-pix_fmt", "yuv420p", *COLOR_ARGS, seg])
         os.remove(asset)
         segments.append(seg)
     joined = join_scenes(segments, lengths, transitions, work)
@@ -375,4 +382,8 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except subprocess.CalledProcessError as e:
+        # run() already printed the command and stderr tail.
+        sys.exit(e.returncode)

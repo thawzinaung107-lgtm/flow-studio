@@ -34,6 +34,22 @@ class EditorTests(unittest.TestCase):
         self.assertIn("LAST ERROR", output.getvalue())
         self.assertNotIn("a" * 1600, output.getvalue())
 
+    @unittest.skipUnless(shutil.which("ffmpeg"), "requires ffmpeg")
+    def test_ffmpeg_failure_exits_without_traceback(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            audio, image = root / "audio.wav", root / "invalid.png"
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=duration=1", str(audio)], check=True)
+            image.write_text("invalid image data")
+            source = root / "manifest.json"
+            source.write_text(json.dumps({"width": 160, "height": 120, "duration": 1,
+                "audioUrl": audio.as_uri(), "scenes": [{"start": 0, "end": 1,
+                "narration": "", "assetUrl": image.as_uri(), "assetKind": "image"}]}))
+            result = subprocess.run(["python3", str(Path(__file__).with_name("render.py")), str(source), str(root / "output.mp4")], capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Command failed:", result.stderr)
+            self.assertNotIn("Traceback", result.stderr)
+
     def test_caption_windows_and_normalization(self):
         self.assertEqual(ass_text("၁၅၀,၀၀၀: 123 → ‘x’\u200b\u200d"), "၁၅၀,၀၀၀: 123 - 'x'\u200d")
         segments = [{"start": 1, "end": 2}, {"start": 5, "end": 8}, {"start": None, "end": 9}]
@@ -73,8 +89,10 @@ class EditorTests(unittest.TestCase):
                 joined = join_scenes(segments, lengths, transitions, d)
             frames = subprocess.check_output(["ffprobe", "-v", "error", "-count_frames", "-select_streams", "v:0", "-show_entries", "stream=nb_read_frames", "-of", "csv=p=0", joined], text=True)
             self.assertEqual(int(frames), sum(lengths))
-            self.assertTrue(all(cmd.count("-i") <= 3 for cmd in commands))
-            self.assertTrue(all("fps=30,format=yuv420p,settb=AVTB" in cmd[cmd.index("-filter_complex")+1] for cmd in commands))
+            self.assertTrue(all(cmd.count("-i") <= 2 for cmd in commands))
+            self.assertTrue(all("format=yuv420p,setsar=1,settb=1/30,setpts=N/30/TB" in cmd[cmd.index("-filter_complex")+1] for cmd in commands))
+            self.assertEqual(len(commands), len(segments) - 1)
+            self.assertTrue(all("xfade=" in cmd[cmd.index("-filter_complex")+1] for cmd in commands))
             self.assertEqual(sorted(p.name for p in Path(d).glob("*.mp4")), [Path(joined).name])
 
     @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "requires ffmpeg")
@@ -83,15 +101,48 @@ class EditorTests(unittest.TestCase):
             starts = [0, 1.3, 2.6, 3.2, 4.5, 5.8, 7.1]
             scenes = [{"start": start} for start in starts]
             lengths, transitions = scene_plan(scenes, 8.4)
+            sources = [str(Path(d) / "full.jpg"), str(Path(d) / "limited.png")]
+            for source in sources:
+                subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=blue:s=64x64", "-frames:v", "1", "-threads", "1", source], check=True)
             segments = []
             for i, frames in enumerate(lengths):
                 path = str(Path(d) / f"{i}.mp4")
                 extra = OVERLAP if i < len(transitions) and transitions[i] else 0
-                subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=blue:s=64x64:r=30", "-frames:v", str(frames + extra), "-c:v", "libx264", "-pix_fmt", "yuv420p", path], check=True)
+                pixel = "yuvj420p" if i % 2 == 0 else "yuv420p"
+                color_range = "pc" if i % 2 == 0 else "tv"
+                subprocess.run(["ffmpeg", "-v", "error", "-y", "-loop", "1", "-framerate", "30", "-i", sources[i % 2], "-frames:v", str(frames + extra), "-c:v", "libx264", "-pix_fmt", pixel, "-color_range", color_range, path], check=True)
                 segments.append(path)
             joined = join_scenes(segments, lengths, transitions, d)
             frames = subprocess.check_output(["ffprobe", "-v", "error", "-count_frames", "-select_streams", "v:0", "-show_entries", "stream=nb_read_frames", "-of", "csv=p=0", joined], text=True)
             self.assertEqual(int(frames), sum(lengths))
+            self.assertEqual(sorted(p.name for p in Path(d).glob("*.mp4")), [Path(joined).name])
+
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "requires ffmpeg")
+    def test_crossfade_failure_falls_back_to_frame_accurate_cuts(self):
+        import render
+        with tempfile.TemporaryDirectory() as d:
+            lengths = [39, 39, 39, 39, 39]
+            transitions = [True] * 4
+            segments = []
+            for i, frames in enumerate(lengths):
+                path = str(Path(d) / f"{i}.mp4")
+                extra = OVERLAP if i < len(transitions) else 0
+                subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"color={'red' if i % 2 == 0 else 'blue'}:s=64x64:r=30", "-frames:v", str(frames + extra), "-c:v", "libx264", "-pix_fmt", "yuv420p", path], check=True)
+                segments.append(path)
+            original = render.run
+            attempted = []
+            def failing_crossfade(cmd):
+                effect = cmd[cmd.index("-filter_complex")+1]
+                attempted.append(effect)
+                if "xfade=" in effect:
+                    raise subprocess.CalledProcessError(234, cmd)
+                original(cmd)
+            with patch("render.run", side_effect=failing_crossfade):
+                joined = join_scenes(segments, lengths, transitions, d)
+            frames = subprocess.check_output(["ffprobe", "-v", "error", "-count_frames", "-select_streams", "v:0", "-show_entries", "stream=nb_read_frames", "-of", "csv=p=0", joined], text=True)
+            self.assertEqual(int(frames), sum(lengths))
+            self.assertTrue(any("xfade=" in f for f in attempted))
+            self.assertTrue(any("trim=end_frame=" in f for f in attempted))
             self.assertEqual(sorted(p.name for p in Path(d).glob("*.mp4")), [Path(joined).name])
 
     def test_join_failure_preserves_inputs(self):
