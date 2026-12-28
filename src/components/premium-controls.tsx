@@ -91,6 +91,14 @@ export function ModelPicker({
           <div className="grid grid-cols-2 gap-2.5 md:grid-cols-3 xl:grid-cols-4">
             {MODELS.filter((m) => m.kind === kind).map((m) => {
               const Icon = icons[m.key] ?? Sparkles;
+              const logo =
+                m.key === "seedance" || m.key === "mini"
+                  ? "/model-logos/seedance.svg"
+                  : m.key === "grok" || m.key === "lite" || m.key === "grokimg"
+                    ? "/model-logos/grok.svg"
+                    : m.key === "kling"
+                      ? "/model-logos/kling.svg"
+                      : null;
               const unavailable = available && !available.includes(m.key);
               return (
                 <button
@@ -101,7 +109,11 @@ export function ModelPicker({
                   className="focus-ring flex cursor-pointer flex-col rounded-xl border border-white/10 bg-white/[.025] p-3 text-left transition-colors hover:border-amber-200/50 aria-pressed:border-amber-200/80 aria-pressed:bg-gradient-to-br aria-pressed:from-amber-300/15 aria-pressed:to-amber-200/[.02] sm:p-4"
                 >
                   <span className="mb-3 flex w-full items-center justify-between text-amber-200">
-                    <Icon aria-hidden className="size-5" />
+                    {logo ? (
+                      <img src={logo} alt="" aria-hidden="true" className="size-6 object-contain" />
+                    ) : (
+                      <Icon aria-hidden className="size-5" />
+                    )}
                     {m.key === model.key && <Check aria-hidden className="size-4" />}
                   </span>
                   <span className="text-sm font-semibold">{m.label}</span>
