@@ -119,6 +119,11 @@ function Preview({
   );
 }
 
+// The customer-facing projection can omit the provider key and expose only the flag.
+function isPremium(job: { id: string; model_key?: string; isPremium?: boolean }) {
+  return job.model_key?.startsWith("premium.") ?? job.isPremium === true;
+}
+
 function Library() {
   const { user } = useAuth();
   const owner = user?.id ?? "";
@@ -147,10 +152,11 @@ function Library() {
   );
   const [openId, setOpenId] = useState<string | null>(null);
   const open = items.data?.find((j) => j.id === openId);
-  const [kindFilter, setKindFilter] = useState<"all" | "image" | "video">("all");
+  const [kindFilter, setKindFilter] = useState<"all" | "image" | "video" | "premium">("all");
   const [promptSearch, setPromptSearch] = useState("");
   const filteredItems = (items.data ?? []).filter((job) => {
-    const matchesKind = kindFilter === "all" || job.kind === kindFilter;
+    const matchesKind =
+      kindFilter === "premium" ? isPremium(job) : kindFilter === "all" || job.kind === kindFilter;
     const normalizedSearch = promptSearch.toLocaleLowerCase();
     const matchesSearch =
       !normalizedSearch ||
@@ -218,6 +224,7 @@ function Library() {
                   ["all", "All", items.data.length],
                   ["image", "Images", items.data.filter((job) => job.kind === "image").length],
                   ["video", "Videos", items.data.filter((job) => job.kind === "video").length],
+                  ["premium", "Premium", items.data.filter(isPremium).length],
                 ] as const
               ).map(([value, label, count]) => (
                 <Button
@@ -433,6 +440,13 @@ function Library() {
                 <Button onClick={() => open.result_path && void download(open.result_path)}>
                   <Download /> Download
                 </Button>
+                {open.kind === "image" && open.status === "succeeded" && open.result_path?.startsWith(`${owner}/`) && (
+                  <Button asChild variant="outline">
+                    <a href={`/premium?animate=${encodeURIComponent(open.id)}`}>
+                      <Play aria-hidden /> Animate Image
+                    </a>
+                  </Button>
+                )}
                 <Button
                   asChild
                   variant="outline"

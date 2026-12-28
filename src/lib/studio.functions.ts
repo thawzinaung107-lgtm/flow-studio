@@ -123,7 +123,8 @@ function customerJob<
   const { model_key, ...fields } = job;
   return {
     ...fields,
-    model_label: customerModelLabel(
+    isPremium: model_key.startsWith("premium."),
+    model_label: model_key.startsWith("premium.") ? job.model_label : customerModelLabel(
       job.model_label,
       (job.kind === "image" && !model_key.startsWith("image.fpi.")) || model_key.startsWith("video.topapi.") ? "topapi" : "flow2api",
     ),

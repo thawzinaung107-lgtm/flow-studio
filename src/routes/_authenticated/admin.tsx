@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { z } from "zod";
 import { ApiKeysPanel } from "@/components/api-keys-panel";
 import { AdminCodes } from "@/components/admin-codes";
+import { AdminPremiumPricing } from "@/components/admin-premium-pricing";
 import { AdminUsers } from "@/components/admin-users";
 import { ProofImage } from "@/components/proof-dialog";
 import { LoadingRows, PageHeader, RouteError, StatusPill, timeAgo } from "@/components/states";
@@ -707,6 +708,9 @@ function Admin() {
         </TabsContent>
 
         <TabsContent value="pricing" className="space-y-4">
+          <Card title="Premium video pricing">
+            <AdminPremiumPricing />
+          </Card>
           <Card
             title="Model prices"
             aside={
@@ -716,41 +720,45 @@ function Admin() {
             }
           >
             <ul className="divide-y divide-border">
-              {data.models.map((m) =>
-                isPerSecondVideoModel(m) ? (
-                  <AdminPricingRateFields
-                    key={`${m.model_key}:${m.active}:${JSON.stringify(m.video_rates)}`}
-                    label={m.label}
-                    rates={m.video_rates ?? DEFAULT_VIDEO_RATES}
-                    extend={m.model_key === "video.omni-1.2-flash-extend"}
-                    active={m.active}
-                    busy={model.isPending}
-                    saving={model.isPending && model.variables?.modelKey === m.model_key}
-                    saved={
-                      !model.isPending &&
-                      model.isSuccess &&
-                      model.variables?.modelKey === m.model_key
-                    }
-                    failed={
-                      !model.isPending && model.isError && model.variables?.modelKey === m.model_key
-                    }
-                    onSave={(videoRates, active) =>
-                      model.mutate({ modelKey: m.model_key, videoRates, active })
-                    }
-                  />
-                ) : (
-                  <PriceRow
-                    key={`${m.model_key}:${m.active}:${m.credits}`}
-                    label={m.label}
-                    a={m.credits}
-                    active={m.active}
-                    busy={model.isPending}
-                    onSave={(credits, _b, active) =>
-                      model.mutate({ modelKey: m.model_key, credits, active })
-                    }
-                  />
-                ),
-              )}
+              {data.models
+                .filter((m) => !m.model_key.startsWith("premium."))
+                .map((m) =>
+                  isPerSecondVideoModel(m) ? (
+                    <AdminPricingRateFields
+                      key={`${m.model_key}:${m.active}:${JSON.stringify(m.video_rates)}`}
+                      label={m.label}
+                      rates={m.video_rates ?? DEFAULT_VIDEO_RATES}
+                      extend={m.model_key === "video.omni-1.2-flash-extend"}
+                      active={m.active}
+                      busy={model.isPending}
+                      saving={model.isPending && model.variables?.modelKey === m.model_key}
+                      saved={
+                        !model.isPending &&
+                        model.isSuccess &&
+                        model.variables?.modelKey === m.model_key
+                      }
+                      failed={
+                        !model.isPending &&
+                        model.isError &&
+                        model.variables?.modelKey === m.model_key
+                      }
+                      onSave={(videoRates, active) =>
+                        model.mutate({ modelKey: m.model_key, videoRates, active })
+                      }
+                    />
+                  ) : (
+                    <PriceRow
+                      key={`${m.model_key}:${m.active}:${m.credits}`}
+                      label={m.label}
+                      a={m.credits}
+                      active={m.active}
+                      busy={model.isPending}
+                      onSave={(credits, _b, active) =>
+                        model.mutate({ modelKey: m.model_key, credits, active })
+                      }
+                    />
+                  ),
+                )}
             </ul>
           </Card>
         </TabsContent>

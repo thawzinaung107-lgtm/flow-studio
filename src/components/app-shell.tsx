@@ -1,6 +1,14 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
-import { AudioLines, Coins, Images, ListChecks, NotebookPen, Sparkles } from "lucide-react";
+import {
+  AudioLines,
+  Coins,
+  Images,
+  ListChecks,
+  NotebookPen,
+  Sparkles,
+  WandSparkles,
+} from "lucide-react";
 import { lazy, Suspense, type ReactNode } from "react";
 import { PreviewImage } from "@/components/preview-image";
 import { SiteFooter } from "@/components/site-footer";
@@ -36,6 +44,9 @@ function QueueBadge({ count }: { count: number }) {
 }
 
 export function AppShell({ children }: { children: ReactNode }) {
+  const videoTabs = useLocation({
+    select: (location) => location.pathname === "/" || location.pathname === "/premium",
+  });
   const studio = useLocation({
     select: (location) => location.pathname === "/" || location.pathname === "/editor",
   });
@@ -140,6 +151,28 @@ export function AppShell({ children }: { children: ReactNode }) {
             : "mx-auto w-full max-w-6xl flex-1 px-3 py-5 sm:px-5"
         }
       >
+        {videoTabs && (
+          <nav
+            aria-label="Generation mode"
+            className="mx-auto my-2 flex w-fit shrink-0 rounded-full border border-border bg-card p-1 text-sm font-medium"
+          >
+            <Link
+              to="/"
+              activeOptions={{ exact: true }}
+              className="focus-ring flex min-h-11 items-center gap-2 rounded-full px-5 text-muted-foreground aria-[current=page]:bg-secondary aria-[current=page]:text-foreground"
+            >
+              <Sparkles className="size-4" aria-hidden />
+              Studio
+            </Link>
+            <Link
+              to="/premium"
+              className="focus-ring flex min-h-11 items-center gap-2 rounded-full px-5 text-muted-foreground aria-[current=page]:bg-primary aria-[current=page]:text-primary-foreground"
+            >
+              <WandSparkles className="size-4" aria-hidden />
+              Premium
+            </Link>
+          </nav>
+        )}
         {children}
       </main>
       {!studio && <SiteFooter />}

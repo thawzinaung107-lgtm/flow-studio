@@ -1,8 +1,10 @@
+import {motionLink} from "./premium-files.server";
+import {premiumReady, premiumSubmit, premiumPoll, premiumMediaHosts} from "./premium-provider.server";
 // Database-backed pieces the worker needs. Uses the service client: only ever imported by
 // server handlers after they have verified who is calling.
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { flowMediaHosts, flowSandboxEnv, flowTimeoutMs, topApiMediaHosts } from "./env.server";
-import { createJcsdo, jcsdoConfig, JPI_HOST } from "./jcsdo.server";
+import { createJcsdo, jcsdoConfig, JPI_MODEL, JPI_HOST } from "./jcsdo.server";
 import { createFlowClient } from "./flow2api.server";
 import { inlineInputs, dispatchLinks, purgeAbandonedInputs } from "./inputs.server";
 import { decodeBase64, downloadMedia, extensionFor, validateBytes, type MediaBytes, type MediaKind } from "./media.server";
@@ -211,7 +213,7 @@ const media: MediaSink = {
   async saveFromUrl(job, url, extraHosts) {
     const kind = job.kind as MediaKind;
     // The allowlist follows the provider that made the job, never the kind alone.
-    const allowedHosts = job.provider === "jcsdo" ? [JPI_HOST] : [...(job.provider === "topapi" ? topApiMediaHosts() : flowMediaHosts()), ...extraHosts];
+    const allowedHosts = job.provider === "jcsdo" ? (job.provider_model !== JPI_MODEL ? premiumMediaHosts() : [JPI_HOST]) : [...(job.provider === "topapi" ? topApiMediaHosts() : flowMediaHosts()), ...extraHosts];
     return upload(job, await downloadMedia(url, { allowedHosts, kind }));
   },
   async saveInline(job, base64) {
@@ -250,6 +252,7 @@ export async function runWorkerOnce(): Promise<TickReport & { heartbeats: number
   const key = await currentTopApiKey();
   const recovery = jcsdoConfig();
   const deps: WorkerDeps = {
+    premium: premiumReady() ? {motionLink,submit: premiumSubmit, poll: (id, model) => premiumPoll(id, fetch, model)} : null,
     jcsdo: recovery ? createJcsdo(recovery) : null,
     store,
     inputs,

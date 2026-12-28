@@ -1,6 +1,8 @@
 // The job worker. It never runs in a browser request path a user controls: it is driven by the
 // internal tick endpoint (scheduler) or an admin action. All state lives in the database, so a
 // crashed tick loses nothing and a job is sent to a provider at most once.
+import { MODELS } from "../premium-models";
+import { processPremium, type PremiumClient } from "./premium-worker.server";
 import type { FlowClient, FlowPicture, FlowOptions } from "./flow2api.server";
 import { JPI_MODEL, JPI_QUALITY, type JcsdoImageClient } from "./jcsdo.server";
 import type { TopApi } from "./topapi.server";
@@ -91,6 +93,7 @@ export interface WorkerDeps {
   inputs: InputSigner;
   /** null when TOPAPI_API_KEY is not set: TopAPI image and video jobs then wait, nothing is called. */
   topapi: TopApi | null;
+  premium?: PremiumClient | null;
   jcsdo?: JcsdoImageClient | null;
   /** null when the sandbox's server env is missing. */
   flowFor(envKey: string): { client: FlowClient; host: string } | null;
@@ -158,7 +161,7 @@ async function processJob(
 ): Promise<string> {
   const route = routeOf(job);
   if (job.status === "running") {
-    // Only TopAPI work is polled, and each kind by its own poller. Flow2API answers in one call.
+    if (route === "premium_video" || route === "premium_image") return processPremium(deps, job);
     if (route === "topapi_image") return pollImage(deps, job);
     if (route === "topapi_video") return pollTopapiVideo(deps, job);
     await deps.store.holdForReview(job.id, "unexpected_state", "This job is marked running but its provider has nothing to check.", false);
@@ -172,9 +175,9 @@ async function processJob(
   }
 
   const switchOn =
-    (route === "topapi_image" || route === "flow_image" || route === "jcsdo_image")
+    (route === "topapi_image" || route === "flow_image" || route === "jcsdo_image" || route === "premium_image")
       ? settings.image_generation_enabled
-      : route === "flow_video"
+      : route === "flow_video" || route === "premium_video"
         ? settings.video_generation_enabled
         : settings.video_generation_enabled && settings.topapi_video_enabled;
   if (!settings.commercial_terms_verified || !switchOn) {
@@ -182,15 +185,17 @@ async function processJob(
     await deps.store.reschedule(job.id, later(deps.now(), 120), { note: "Waiting: generation is switched off" });
     return "held_disabled";
   }
+  if (route === "premium_video" || route === "premium_image") return processPremium(deps, job);
   if (route === "jcsdo_image") return dispatchJcsdo(deps, job);
   if (route === "topapi_image") return dispatchImage(deps, job, getCatalog);
   if (route === "topapi_video") return dispatchTopapiVideo(deps, job, getCatalog);
   return dispatchVideo(deps, job);
 }
 
-type Route = "jcsdo_image" | "flow_image" | "topapi_image" | "topapi_video" | "flow_video";
-export function routeOf(job: Pick<JobRow, "kind" | "provider">): Route | null {
-  if (job.provider === "jcsdo" && job.kind === "image") return "jcsdo_image";
+type Route = "premium_image" | "premium_video" | "jcsdo_image" | "flow_image" | "topapi_image" | "topapi_video" | "flow_video";
+export function routeOf(job: Pick<JobRow, "kind" | "provider"> & {provider_model?: string|null}): Route | null {
+  if (job.provider === "jcsdo" && job.kind === "video") return "premium_video";
+  if (job.provider === "jcsdo" && job.kind === "image") return MODELS.some(m=>m.kind==="image" && m.id===job.provider_model) ? "premium_image" : "jcsdo_image";
   if (job.provider === "topapi" && job.kind === "image") return "topapi_image";
   if (job.provider === "topapi" && job.kind === "video") return "topapi_video";
   if (job.provider === "flow2api" && job.kind === "image") return "flow_image";

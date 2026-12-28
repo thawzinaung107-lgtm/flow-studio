@@ -801,3 +801,15 @@ describe("JPI image recovery", () => {
     expect(w.ledger).toEqual([{ job: "spare", kind: "refund" }]);
   });
 });
+
+describe('Premium isolation',()=>{
+ const job={id:'p',provider:'jcsdo',kind:'video',provider_model:'bytedance/seedance-2.5',provider_inputs:{duration:5,mode:'t2v',resolution:'720p',images:[]}};
+ it('submits once and saves without TopAPI or Flow',async()=>{
+ const w=makeWorld([job],{topapiVideo:false});let count=0;
+ const deps=w.deps('premium',false);deps.premium={submit:async()=>{count++;return {status:'pending',id:'17'}},poll:async(id,model)=>{expect([id,model]).toEqual(['17',job.provider_model]);return {status:'done',url:'https://api.jencastudio.com/media/video.mp4'}}};
+ await runTick(deps);w.advance(60);await runTick(deps);expect(count).toBe(1);expect(w.get('p').status).toBe('succeeded');expect(w.ledger).toEqual([{job:'p',kind:'settle'}]);
+ });
+ it('does not resubmit uncertain requests or automatically refund',async()=>{
+ const w=makeWorld([job]);const deps=w.deps();let count=0;deps.premium={submit:async()=>{count++;throw Error('lost')},poll:async()=>({status:'review'})};await runTick(deps);w.advance(999);await runTick(deps);expect(count).toBe(1);expect(w.get('p').status).toBe('needs_review');expect(w.ledger).toEqual([]);
+ });
+});

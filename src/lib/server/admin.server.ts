@@ -13,6 +13,7 @@ const db = supabaseAdmin as unknown as SupabaseClient;
 import { flowSandboxEnv } from "./env.server";
 import { loadHeldKeyStatus, unavailableKeyAction, topApiConnected } from "./provider-keys.server";
 import { heartbeatSandboxes, runWorkerOnce } from "./store.server";
+import { vaultStatuses } from "./vault-secrets.server";
 
 function ok<T>(res: { data: T; error: { message: string } | null }): NonNullable<T> {
   if (res.error) throw new Error(res.error.message);
@@ -638,7 +639,11 @@ export async function updateChatPurchaseSettings(
 // The caller has already proven the admin role; the database routines check it again on writes.
 
 export async function loadApiKeys() {
-  return { topapi: loadHeldKeyStatus() };
+  try {
+    return { topapi: loadHeldKeyStatus(), vault: await vaultStatuses() };
+  } catch {
+    return { topapi: loadHeldKeyStatus() };
+  }
 }
 export async function saveTopApiKey(_adminId: string, _key: string, _allowPending: boolean) {
   return unavailableKeyAction();
