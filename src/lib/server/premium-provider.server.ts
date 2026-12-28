@@ -24,19 +24,34 @@ type Input = {
 const failed = { status: "failed" } as const;
 const review = { status: "review" } as const;
 
-function config() {
-  const key = process.env["JENCA_API_KEY"]?.trim();
-  // Default to the highest supported catalog price (30s at 1080p).
+function ceiling() {
   const limit = Number(process.env["JENCA_VIDEO_MAX_CREDITS"] ?? 17400);
-  return process.env["JENCA_VIDEO_ENABLED"] === "true" &&
-    key &&
-    Number.isSafeInteger(limit) &&
-    limit > 0
-    ? { key, limit }
+  return process.env["JENCA_VIDEO_ENABLED"] === "true" && Number.isSafeInteger(limit) && limit > 0
+    ? limit
     : null;
 }
+function usesVault() {
+  return process.env["JENCA_PREMIUM_KEY_SOURCE"] === "vault";
+}
+// Synchronous worker switch. Each operation resolves the current credential separately.
 export function premiumReady(): boolean {
-  return config() !== null;
+  return ceiling() !== null && (usesVault() || !!process.env["JENCA_API_KEY"]?.trim());
+}
+async function config() {
+  const limit = ceiling();
+  if (!limit) return null;
+  if (!usesVault()) {
+    const key = process.env["JENCA_API_KEY"]?.trim();
+    return key ? { key, limit } : null;
+  }
+  try {
+    const { resolveProviderKey } = await import("./vault-secrets.server");
+    const key = await resolveProviderKey("jcsdo");
+    return key ? { key, limit } : null;
+  } catch {
+    // Never substitute an editor or environment key for a disabled or unavailable Vault key.
+    return null;
+  }
 }
 export function premiumMediaHosts(): string[] {
   return [JPI_HOST];
@@ -83,7 +98,7 @@ function request(send: FetchLike, key: string, path: string, body?: object) {
       headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
       ...(body ? { body: JSON.stringify(body) } : {}),
     },
-    30000,
+    body || path.startsWith("/jobs/") ? 30000 : 10000,
   );
 }
 
@@ -106,7 +121,7 @@ async function readCatalog(send: FetchLike, key: string) {
 export async function premiumStatus(
   send: FetchLike = fetch,
 ): Promise<{ available: string[]; balance: number | null; connected: boolean }> {
-  const cfg = config();
+  const cfg = await config();
   if (!cfg) return { available: [], balance: null, connected: false };
   const [catalog, account] = await Promise.all([
     readCatalog(send, cfg.key),
@@ -142,7 +157,7 @@ export async function premiumStatus(
 }
 
 async function getQuote(input: Input, send: FetchLike) {
-  const cfg = config();
+  const cfg = await config();
   const payload = standardRequest(input);
   if (!cfg || !payload) return null;
   const limit = input.maxCost === undefined ? cfg.limit : input.maxCost;
@@ -206,7 +221,7 @@ export async function premiumPoll(
   send: FetchLike = fetch,
   expectedModel?: string,
 ): Promise<PremiumResult> {
-  const cfg = config();
+  const cfg = await config();
   if (!cfg || !/^[1-9]\d*$/.test(id) || !Number.isSafeInteger(Number(id))) return review;
   const result = await request(send, cfg.key, `/jobs/${id}`);
   if (result.type !== "response" || result.status !== 200) return review;

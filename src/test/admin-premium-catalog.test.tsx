@@ -4,7 +4,11 @@ import { afterEach, expect, it, vi } from "vitest";
 import { AdminPremiumPricing } from "@/components/admin-premium-pricing";
 import { DEFAULT_FINANCE, MODELS, OPTIONS } from "@/lib/premium-models";
 
-const api = vi.hoisted(() => ({ premiumAdminFn: vi.fn(), premiumSaveFn: vi.fn() }));
+const api = vi.hoisted(() => ({
+  premiumAdminFn: vi.fn(),
+  premiumAdminStatusFn: vi.fn(),
+  premiumSaveFn: vi.fn(),
+}));
 vi.mock("@/lib/premium.functions", () => api);
 vi.mock("@tanstack/react-start", () => ({ useServerFn: (fn: unknown) => fn }));
 afterEach(cleanup);
@@ -15,9 +19,12 @@ it("saves model visibility, finance and target prices together while retaining d
   api.premiumAdminFn.mockResolvedValue({
     ready: true,
     enabled,
-    available: enabled.slice(1),
+
     prices,
     finance: DEFAULT_FINANCE,
+  });
+  api.premiumAdminStatusFn.mockResolvedValue({
+    available: enabled.slice(1),
     balance: 1234,
     connected: true,
   });
@@ -49,4 +56,22 @@ it("saves model visibility, finance and target prices together while retaining d
       prices: { ...prices, p480: 7, p720: null },
     },
   });
+});
+
+it("keeps rates editable when the wallet check fails", async () => {
+  api.premiumAdminFn.mockResolvedValue({
+    ready: true,
+    prices: { p720: 8 },
+    enabled: [],
+    finance: DEFAULT_FINANCE,
+  });
+  api.premiumAdminStatusFn.mockRejectedValue(new Error("unavailable"));
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <AdminPremiumPricing />
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByText("Disconnected")).toBeInTheDocument();
+  expect(await screen.findByLabelText(/Seedance.*720p.*per second/)).toHaveValue("8");
+  expect(screen.getAllByRole("switch")).toHaveLength(8);
 });

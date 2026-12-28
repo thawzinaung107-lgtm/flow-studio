@@ -4,6 +4,7 @@ set -eu
 if [[ "${GITHUB_ACTIONS:-}" != true || "${NITRO_PRESET:-}" != node-server ]]; then exit 0; fi
 mkdir -p .output/tools
 bun build deploy/check-editor-images.ts --target=node --format=cjs --outfile=.output/tools/check-editor-images.cjs
+bun build deploy/check-premium.ts --target=node --format=cjs --outfile=.output/tools/check-premium.cjs
 bun build deploy/backfill-thumbnails.ts --target=node --format=cjs --outfile=.output/tools/backfill.cjs
 python3 - <<'PY'
 from hashlib import sha256

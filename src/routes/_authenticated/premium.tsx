@@ -273,25 +273,29 @@ function PremiumStudio({
     submit.mutate({ ...data, batchKey: pending.current.key });
   }
   const status =
-    catalog.isError || account.isError
+    catalog.isError && account.isError
       ? "Could not load pricing or wallet balance."
-      : catalog.isPending || account.isPending
-        ? "Loading prices and wallet…"
-        : !catalog.data.ready
-          ? "Premium generation is currently unavailable."
-          : unavailable
-            ? "This model is currently unavailable. Choose another model."
-            : cost === null
-              ? "This option is not priced yet. Choose another model or resolution."
-              : !request.prompt
-                ? "Add a prompt to continue."
-                : !validPremium(request)
-                  ? mode === "motion"
-                    ? "Add one image and one motion video."
-                    : mode === "startend"
-                      ? "Add both the start and end frames."
-                      : "Add a reference image to continue."
-                  : "";
+      : catalog.isError
+        ? "Could not load Premium pricing."
+        : account.isError
+          ? "Could not load your wallet balance."
+          : catalog.isPending || account.isPending
+            ? "Loading prices and wallet…"
+            : !catalog.data.ready
+              ? "Premium generation is currently unavailable."
+              : unavailable
+                ? "This model is currently unavailable. Choose another model."
+                : cost === null
+                  ? "This option is not priced yet. Choose another model or resolution."
+                  : !request.prompt
+                    ? "Add a prompt to continue."
+                    : !validPremium(request)
+                      ? mode === "motion"
+                        ? "Add one image and one motion video."
+                        : mode === "startend"
+                          ? "Add both the start and end frames."
+                          : "Add a reference image to continue."
+                      : "";
   const output = [
     model.kind === "video" ? `${duration}s` : null,
     resolution === "auto" ? null : resolution,

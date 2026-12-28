@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
-import { premiumAdminFn, premiumSaveFn } from "@/lib/premium.functions";
+import { premiumAdminFn, premiumAdminStatusFn, premiumSaveFn } from "@/lib/premium.functions";
 import { DEFAULT_FINANCE, MODELS, OPTIONS, type Finance, type Prices } from "@/lib/premium-models";
 
 const queryKey = ["admin", "premium-pricing"] as const;
@@ -32,6 +32,13 @@ const format = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
 export function AdminPremiumPricing() {
   const client = useQueryClient();
   const load = useServerFn(premiumAdminFn);
+  const loadStatus = useServerFn(premiumAdminStatusFn);
+  const provider = useQuery({
+    queryKey: ["admin", "premium-status"],
+    queryFn: () => loadStatus(),
+    retry: false,
+    staleTime: 15_000,
+  });
   const save = useServerFn(premiumSaveFn);
   const query = useQuery({ queryKey, queryFn: () => load() });
   const [draft, setDraft] = useState<Record<string, string>>({});
@@ -57,8 +64,59 @@ export function AdminPremiumPricing() {
     },
   });
 
-  if (query.isPending) return <p role="status">Loading Premium prices…</p>;
-  if (!query.data?.ready) return <p role="alert">Premium pricing is unavailable.</p>;
+  const wallet = (
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-muted/50 p-3 text-sm">
+      <div>
+        Provider balance (available){" "}
+        <strong className="ml-2 tabular-nums">
+          {provider.data?.balance == null
+            ? provider.isPending
+              ? "Loading…"
+              : "Unavailable"
+            : `${format.format(provider.data?.balance)} credits`}
+        </strong>
+      </div>
+      <span
+        className={
+          provider.data?.connected
+            ? "text-emerald-600 dark:text-emerald-400"
+            : "text-muted-foreground"
+        }
+      >
+        {provider.data?.connected
+          ? "Connected"
+          : provider.isPending
+            ? "Connecting…"
+            : "Disconnected"}
+      </span>
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        disabled={provider.isFetching || mutation.isPending}
+        onClick={() => void provider.refetch()}
+      >
+        {provider.isFetching ? "Refreshing…" : "Refresh balance"}
+      </Button>
+    </div>
+  );
+  if (query.isPending)
+    return (
+      <>
+        {wallet}
+        <p role="status">Loading Premium prices…</p>
+      </>
+    );
+  if (!query.data?.ready)
+    return (
+      <>
+        {wallet}
+        <p role="alert">Premium pricing is unavailable.</p>
+        <Button variant="outline" onClick={() => void query.refetch()}>
+          Retry pricing
+        </Button>
+      </>
+    );
 
   const current = query.data;
   const prices: Prices = { ...current.prices };
@@ -164,36 +222,9 @@ export function AdminPremiumPricing() {
 
   return (
     <div className="space-y-4">
+      {wallet}
       {!legacy && (
         <>
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-muted/50 p-3 text-sm">
-            <div>
-              Provider balance (available){" "}
-              <strong className="ml-2 tabular-nums">
-                {current.balance == null
-                  ? "Unavailable"
-                  : `${format.format(current.balance)} credits`}
-              </strong>
-            </div>
-            <span
-              className={
-                current.connected
-                  ? "text-emerald-600 dark:text-emerald-400"
-                  : "text-muted-foreground"
-              }
-            >
-              {current.connected ? "Connected" : "Disconnected"}
-            </span>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={query.isFetching || mutation.isPending}
-              onClick={() => void query.refetch()}
-            >
-              {query.isFetching ? "Refreshing…" : "Refresh balance"}
-            </Button>
-          </div>
           <section className="space-y-2">
             <h3 className="text-sm font-semibold">Margin calculator</h3>
             <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
@@ -248,7 +279,7 @@ export function AdminPremiumPricing() {
                 <div className="flex flex-wrap items-center gap-2 text-sm">
                   <h3 className="font-semibold">{model.label}</h3>
                   <span className="text-xs capitalize text-muted-foreground">{model.kind}</span>
-                  {!current.available.includes(model.key) && (
+                  {provider.data?.connected && !provider.data.available.includes(model.key) && (
                     <span className="text-xs text-amber-600 dark:text-amber-400">Maintenance</span>
                   )}
                 </div>

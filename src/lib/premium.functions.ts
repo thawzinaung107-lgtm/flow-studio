@@ -1,8 +1,16 @@
 import { createServerFn } from "@tanstack/react-start";
+import { setResponseHeader } from "@tanstack/react-start/server";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { MODELS, OPTIONS, validPremium } from "./premium-models";
-import { premiumCatalog, savePremium, submitPremium, quotePremium } from "./server/premium.server";
+import {
+  premiumCatalog,
+  premiumAdminPricing,
+  premiumAvailability,
+  savePremium,
+  submitPremium,
+  quotePremium,
+} from "./server/premium.server";
 import { uploadMotion, copyForAnimation } from "./server/premium-files.server";
 const price = z.number().int().min(1).max(10000).nullable();
 const pricing = z
@@ -39,7 +47,7 @@ const submit = request
   .refine(validPremium);
 export const premiumCatalogFn = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
-  .handler(async () => premiumCatalog(false));
+  .handler(async () => premiumCatalog());
 export const premiumAdminFn = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
@@ -48,7 +56,19 @@ export const premiumAdminFn = createServerFn({ method: "GET" })
       _role: "admin",
     });
     if (data !== true) throw new Error("Forbidden");
-    return premiumCatalog(true);
+    setResponseHeader("Cache-Control", "private, no-store");
+    return premiumAdminPricing();
+  });
+export const premiumAdminStatusFn = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }) => {
+    const { data } = await context.supabase.rpc("has_role", {
+      _user_id: context.userId,
+      _role: "admin",
+    });
+    if (data !== true) throw new Error("Forbidden");
+    setResponseHeader("Cache-Control", "private, no-store");
+    return premiumAvailability();
   });
 export const premiumSaveFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])

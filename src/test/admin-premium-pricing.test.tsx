@@ -3,7 +3,11 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { AdminPremiumPricing } from "@/components/admin-premium-pricing";
 
-const api = vi.hoisted(() => ({ premiumAdminFn: vi.fn(), premiumSaveFn: vi.fn() }));
+const api = vi.hoisted(() => ({
+  premiumAdminFn: vi.fn(),
+  premiumAdminStatusFn: vi.fn(),
+  premiumSaveFn: vi.fn(),
+}));
 vi.mock("@/lib/premium.functions", () => api);
 vi.mock("@tanstack/react-start", () => ({ useServerFn: (fn: unknown) => fn }));
 afterEach(() => {
@@ -12,6 +16,7 @@ afterEach(() => {
 });
 
 function mount(ready = true) {
+  api.premiumAdminStatusFn.mockResolvedValue({ balance: 0, connected: true, available: [] });
   api.premiumAdminFn.mockResolvedValue({
     ready,
     prices: { p480: 2, p720: 4, p1080: null, kling: 100 },
@@ -44,7 +49,7 @@ it("blocks invalid rates and keeps edits after a failed save", async () => {
   mount();
   api.premiumSaveFn.mockResolvedValue({ ok: false });
   const input = await screen.findByLabelText(/Seedance.*720p/);
-  const save = screen.getByRole("button");
+  const save = screen.getByRole("button", { name: "Save Premium prices" });
   for (const value of ["0", "1.5", "10001", "abc"]) {
     fireEvent.change(input, { target: { value } });
     expect(input).toHaveAttribute("aria-invalid", "true");
@@ -60,5 +65,6 @@ it("blocks invalid rates and keeps edits after a failed save", async () => {
 it("does not allow edits before Premium pricing is ready", async () => {
   mount(false);
   await screen.findByRole("alert");
-  expect(screen.queryByRole("button")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Save Premium prices" })).toBeNull();
+  expect(await screen.findByText("0 credits")).toBeInTheDocument();
 });

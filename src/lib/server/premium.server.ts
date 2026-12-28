@@ -21,7 +21,7 @@ async function config(): Promise<Config> {
   if (error || !data) throw new Error("Premium pricing unavailable");
   return data;
 }
-async function availability() {
+export async function premiumAvailability() {
   const [status, settings] = await Promise.all([
     premiumStatus(),
     db
@@ -38,17 +38,14 @@ async function availability() {
   ).map((m) => m.key);
   return { ...status, available };
 }
-export function premiumCatalog(
-  admin: true,
-): Promise<
-  Config & { ready: boolean; available: string[]; balance: number | null; connected: boolean }
->;
-export function premiumCatalog(
-  admin: false,
-): Promise<{ ready: boolean; prices: Prices; available: string[] }>;
-export async function premiumCatalog(admin: boolean) {
-  const [c, s] = await Promise.all([config(), availability()]);
-  if (admin) return { ...c, ...s, ready: true };
+export async function premiumAdminPricing() {
+  return { ...(await config()), ready: true };
+}
+export async function premiumCatalog() {
+  const [c, s] = await Promise.all([
+    config(),
+    premiumAvailability().catch(() => ({ connected: false, available: [] as string[] })),
+  ]);
   return {
     ready: premiumReady() && s.connected,
     prices: c.prices,
@@ -63,7 +60,7 @@ export async function savePremium(actor: string, config: Config) {
 export async function quotePremium(user: string, r: PremiumRequest) {
   const blocked = (code: string) => ({ ok: false, code, total: 0, maxCost: 0 });
   if (!premiumReady()) return blocked("generation_disabled");
-  const [c, s] = await Promise.all([config(), availability()]);
+  const [c, s] = await Promise.all([config(), premiumAvailability()]);
   const model = MODELS.find((m) => m.key === r.model);
   const total = premiumCost(r, c.prices);
   if (

@@ -16,6 +16,9 @@ process.env.HOST = process.env.HOST || "127.0.0.1";
 // Run the queue in this long-lived Node process unless an external scheduler is selected.
 process.env.FLOW_STUDIO_WORKER ??= "internal";
 // cPanel rollout. Explicit .env overrides (including the kill switch) win.
+// Premium uses only the enabled dashboard credential. Keep the Editor path independent.
+process.env.JENCA_PREMIUM_KEY_SOURCE = "vault";
+process.env.JENCA_VIDEO_ENABLED ??= "true";
 process.env.EDITOR_JENCA_FAILOVER ??= "true";
 process.env.JENCA_IMAGE_MAX_CREDITS ??= "1696";
 process.chdir(__dirname);
@@ -26,7 +29,9 @@ function finishShutdown() {
 }
 process.once("SIGTERM", finishShutdown);
 process.once("SIGINT", finishShutdown);
-if (process.argv[2] === "--check-editor-images") {
+if (process.argv[2] === "--check-premium") {
+  require("./.output/tools/check-premium.cjs");
+} else if (process.argv[2] === "--check-editor-images") {
   require("./.output/tools/check-editor-images.cjs");
 } else {
   import("./.output/server/index.mjs")

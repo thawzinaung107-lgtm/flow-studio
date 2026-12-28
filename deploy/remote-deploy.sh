@@ -58,6 +58,9 @@ for attempt in 1 2 3; do
       if ! timeout 60 "${node_bin:-node}" app.js --check-editor-images 2>/dev/null; then
         echo "Editor image recovery: readiness not confirmed"
       fi
+      if ! timeout 60 "${node_bin:-node}" app.js --check-premium 2>/dev/null; then
+        echo "Premium readiness not confirmed"
+      fi
       exit 0
     fi
   done
