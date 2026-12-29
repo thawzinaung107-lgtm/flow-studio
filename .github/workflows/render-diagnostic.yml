@@ -1,0 +1,34 @@
+name: Render failure category
+on:
+  push:
+    branches: [diagnostic/render-78a822f]
+permissions: {}
+jobs:
+  classify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Classify latest render failure without exporting server logs
+        env:
+          SSH_KEY: ${{ secrets.CPANEL_SSH_KEY }}
+          HOST: ${{ secrets.CPANEL_HOST }}
+          USER_NAME: ${{ secrets.CPANEL_USER }}
+          PORT: ${{ secrets.CPANEL_PORT }}
+        run: |
+          umask 077
+          key=$(mktemp)
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$SSH_KEY" > "$key"
+          result=$(ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=20 -p "${PORT:-22}" -i "$key" "$USER_NAME@$HOST" 'cd ~/flow-studio && python3 -' 2>/dev/null <<'PY'
+          import re
+          from collections import deque
+          with open('server.log',errors='replace') as f:
+              errors=deque((line.lower() for line in f if '[editor] render failed' in line),maxlen=1)
+          rules=[('quota','quota|credit|payment|billing|insufficient funds|spend limit|402'),('capacity','capacity|resource exhausted|concurrency|too many|429'),('auth','unauthenticated|unauthorized|invalid token|invalid credential|401|login failed'),('denied','forbidden|permission denied|403|access denied'),('missing','not found|not_found|404|does not exist'),('memory','memory|137|sigkill'),('python','python3|render.py|traceback'),('module','cannot find|module_not_found|enoent'),('sdk','not a function|undefined|null|not a constructor|typeerror|is not defined'),('network','fetch failed|econn|enotfound|tls|certificate|network|socket|connection'),('timeout','deadline|timeout|timed out'),('input','invalid scene|invalid file|invalid argument|bad request|400'),('provider','unavailable|internal error|50[0234]'),('process','render exited|ffmpeg'),('snapshot','snapshot|template'),('sandbox','sandbox')]
+          print(next((label for label,pattern in rules if re.search(pattern,errors[-1])),'unknown') if errors else 'none')
+          PY
+          )
+          case "$result" in
+            quota|capacity|auth|denied|missing|memory|python|module|sdk|network|timeout|input|provider|process|snapshot|sandbox|unknown|none) echo "category=$result";;
+            *) echo 'Unrecognized output'; exit 1;;
+          esac
