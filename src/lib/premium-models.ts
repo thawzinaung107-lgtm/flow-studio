@@ -211,7 +211,8 @@ export function premiumCost(r: PremiumRequest, prices: Prices): number | null {
           : r.model;
   const rate = prices[k];
   if (!rate) return null;
-  if (r.model === "lite") return prices['lite_base'] ? prices['lite_base'] + rate * r.duration : null;
+  if (r.model === "lite")
+    return prices["lite_base"] ? prices["lite_base"] + rate * r.duration : null;
   return r.model === "seedance" ? rate * r.duration : rate;
 }
 export function validPremium(r: PremiumRequest) {

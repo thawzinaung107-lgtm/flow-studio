@@ -12,7 +12,8 @@ export const Route = createFileRoute("/_authenticated")({
   pendingComponent: () => <LoadingRows label="Checking your session" rows={2} />,
   beforeLoad: async ({ location }) => {
     const path = location.pathname.replace(/\/$/, "");
-    const section: "library" | "queue" | null = path === "/library" ? "library" : path === "/queue" ? "queue" : null;
+    const section: "library" | "queue" | null =
+      path === "/library" ? "library" : path === "/queue" ? "queue" : null;
     const { data } = await supabase.auth.getUser();
     if (!data.user && !section) throw redirect({ to: "/auth" });
     return { verifiedUserId: data.user?.id, guestSection: section } as const;
@@ -25,5 +26,9 @@ function AccountGate() {
   const { verifiedUserId, guestSection } = Route.useRouteContext();
   if (!ready) return <LoadingRows label="Checking your session" rows={2} />;
   if (user && user.id === verifiedUserId) return <Outlet />;
-  return guestSection ? <GuestState section={guestSection} /> : <LoadingRows label="Checking your session" rows={2} />;
+  return guestSection ? (
+    <GuestState section={guestSection} />
+  ) : (
+    <LoadingRows label="Checking your session" rows={2} />
+  );
 }

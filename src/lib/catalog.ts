@@ -23,9 +23,11 @@ export function customerText(text: string) {
 
 // Stored labels may contain historical routing prefixes or suffixes.
 export function customerModelLabel(label: string, _provider?: Provider) {
-  return customerText(label
-    .replace(/^(?:topapi|flow2api|jcsdo|tpi|fpi|jpi)\s*·\s*/i, "")
-    .replace(/\s*·\s*(?:topapi|flow2api|jcsdo|tpi|fpi|jpi)$/i, ""));
+  return customerText(
+    label
+      .replace(/^(?:topapi|flow2api|jcsdo|tpi|fpi|jpi)\s*·\s*/i, "")
+      .replace(/\s*·\s*(?:topapi|flow2api|jcsdo|tpi|fpi|jpi)$/i, ""),
+  );
 }
 
 export function customerLedgerNote(note: string) {
@@ -68,23 +70,34 @@ type Routed = { model_key?: string; kind: JobKind; provider: Provider };
 /** Is the provider behind this exact model connected? A missing one is never replaced by another. */
 export function providerConnected(model: Routed, conn: Connections): boolean {
   return model.provider === "flow2api"
-    ? conn.flowSandbox && (model.model_key && conn.flowModels
-        ? conn.flowModels.includes(model.model_key.replace(/^(image\.fpi|video)\./, ""))
-        : model.kind === "video")
+    ? conn.flowSandbox &&
+        (model.model_key && conn.flowModels
+          ? conn.flowModels.includes(model.model_key.replace(/^(image\.fpi|video)\./, ""))
+          : model.kind === "video")
     : conn.topapiKey;
 }
 
 export function readiness(sw: Switches, conn: Connections): Readiness {
   return {
     image: sw.commercial && sw.image && conn.topapiKey,
-    ...(conn.flowModels ? { flowImages: sw.commercial && sw.image && conn.flowSandbox ? conn.flowModels.map(id => "image.fpi." + id) : [] } : {}),
+    ...(conn.flowModels
+      ? {
+          flowImages:
+            sw.commercial && sw.image && conn.flowSandbox
+              ? conn.flowModels.map((id) => "image.fpi." + id)
+              : [],
+        }
+      : {}),
     flowVideo: sw.commercial && sw.video && conn.flowSandbox,
     topapiVideo: sw.commercial && sw.video && sw.topapiVideo && conn.topapiKey,
   };
 }
 
 export function modelReady(model: Routed, ready: Readiness): boolean {
-  if (model.kind === "image") return model.provider === "topapi" ? ready.image : !!ready.flowImages?.includes(model.model_key ?? "");
+  if (model.kind === "image")
+    return model.provider === "topapi"
+      ? ready.image
+      : !!ready.flowImages?.includes(model.model_key ?? "");
   return model.provider === "topapi" ? ready.topapiVideo : ready.flowVideo;
 }
 
@@ -108,7 +121,10 @@ export interface ModelOption {
 export function isPerSecondVideoModel(
   model: Pick<ModelOption, "model_key"> | null | undefined,
 ): boolean {
-  return model?.model_key === "video.omni-1.2-flash" || model?.model_key === "video.omni-1.2-flash-extend";
+  return (
+    model?.model_key === "video.omni-1.2-flash" ||
+    model?.model_key === "video.omni-1.2-flash-extend"
+  );
 }
 
 export function unitCost(
@@ -125,17 +141,23 @@ export function unitCost(
   return Math.min(seconds, 10) * rate + Math.max(seconds - 10, 0) * extraRate;
 }
 
-export function modelRateLabel(model: Pick<ModelOption, "model_key" | "credits" | "video_rates">): string {
+export function modelRateLabel(
+  model: Pick<ModelOption, "model_key" | "credits" | "video_rates">,
+): string {
   if (!isPerSecondVideoModel(model)) return creditLabel(model.credits);
   const { low, high } = model.video_rates ?? DEFAULT_VIDEO_RATES;
   return low === high ? `${low} cr/s` : `${Math.min(low, high)}–${Math.max(low, high)} cr/s`;
 }
 
-export function modelPricingLabel(model: Pick<ModelOption, "model_key" | "credits" | "video_rates">) {
+export function modelPricingLabel(
+  model: Pick<ModelOption, "model_key" | "credits" | "video_rates">,
+) {
   if (!isPerSecondVideoModel(model)) return modelRateLabel(model);
   const { low, high, lowExtra, highExtra } = model.video_rates ?? DEFAULT_VIDEO_RATES;
   const base = `360p: ${low} · 720p: ${high} cr/s`;
-  return model.model_key.endsWith("-extend") ? base : `${base} · After 10s: ${lowExtra} / ${highExtra} cr/s`;
+  return model.model_key.endsWith("-extend")
+    ? base
+    : `${base} · After 10s: ${lowExtra} / ${highExtra} cr/s`;
 }
 
 export interface QuoteLine {

@@ -1,5 +1,10 @@
-import {motionLink} from "./premium-files.server";
-import {premiumReady, premiumSubmit, premiumPoll, premiumMediaHosts} from "./premium-provider.server";
+import { motionLink } from "./premium-files.server";
+import {
+  premiumReady,
+  premiumSubmit,
+  premiumPoll,
+  premiumMediaHosts,
+} from "./premium-provider.server";
 // Database-backed pieces the worker needs. Uses the service client: only ever imported by
 // server handlers after they have verified who is calling.
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
@@ -7,7 +12,14 @@ import { flowMediaHosts, flowSandboxEnv, flowTimeoutMs, topApiMediaHosts } from 
 import { createJcsdo, jcsdoConfig, JPI_MODEL, JPI_HOST } from "./jcsdo.server";
 import { createFlowClient } from "./flow2api.server";
 import { inlineInputs, dispatchLinks, purgeAbandonedInputs } from "./inputs.server";
-import { decodeBase64, downloadMedia, extensionFor, validateBytes, type MediaBytes, type MediaKind } from "./media.server";
+import {
+  decodeBase64,
+  downloadMedia,
+  extensionFor,
+  validateBytes,
+  type MediaBytes,
+  type MediaKind,
+} from "./media.server";
 import { uploadMedia } from "./media-store.server";
 import { savePoster } from "./thumbnail.server";
 import { currentTopApiKey } from "./provider-keys.server";
@@ -26,7 +38,10 @@ import {
   type WorkerStore,
 } from "./worker.server";
 
-function must<T>(res: { data: T; error: { message: string } | null }, what: string): NonNullable<T> {
+function must<T>(
+  res: { data: T; error: { message: string } | null },
+  what: string,
+): NonNullable<T> {
   if (res.error) throw new Error(`${what}: ${res.error.message}`);
   return res.data as NonNullable<T>;
 }
@@ -37,14 +52,23 @@ const store: WorkerStore = {
   },
   async claim(workerId, limit, leaseSeconds) {
     const rows = must(
-      await supabaseAdmin.rpc("claim_jobs", { _worker: workerId, _limit: limit, _lease_seconds: leaseSeconds }),
+      await supabaseAdmin.rpc("claim_jobs", {
+        _worker: workerId,
+        _limit: limit,
+        _lease_seconds: leaseSeconds,
+      }),
       "claim_jobs",
     );
     return (rows ?? []) as JobRow[];
   },
   async claimOwn(userId, workerId, limit, leaseSeconds) {
     const rows = must(
-      await supabaseAdmin.rpc("claim_own_jobs", { _user: userId, _worker: workerId, _limit: limit, _lease_seconds: leaseSeconds }),
+      await supabaseAdmin.rpc("claim_own_jobs", {
+        _user: userId,
+        _worker: workerId,
+        _limit: limit,
+        _lease_seconds: leaseSeconds,
+      }),
       "claim_own_jobs",
     );
     return (rows ?? []) as JobRow[];
@@ -53,7 +77,9 @@ const store: WorkerStore = {
     const row = must(
       await supabaseAdmin
         .from("app_settings")
-        .select("image_generation_enabled, video_generation_enabled, topapi_video_enabled, commercial_terms_verified")
+        .select(
+          "image_generation_enabled, video_generation_enabled, topapi_video_enabled, commercial_terms_verified",
+        )
         .single(),
       "settings",
     );
@@ -64,7 +90,14 @@ const store: WorkerStore = {
     const rows = must(
       await supabaseAdmin
         .from("jobs")
-        .update({ status: "dispatching", dispatch_state: "sending", dispatched_at: now, sandbox_id: sandboxId, error_message: null, updated_at: now })
+        .update({
+          status: "dispatching",
+          dispatch_state: "sending",
+          dispatched_at: now,
+          sandbox_id: sandboxId,
+          error_message: null,
+          updated_at: now,
+        })
         .eq("id", jobId)
         .eq("status", "queued")
         .eq("dispatch_state", "none")
@@ -144,7 +177,11 @@ const store: WorkerStore = {
   },
   async acquireSandbox(jobId, model, leaseSeconds) {
     const rows = must(
-      await supabaseAdmin.rpc("acquire_sandbox", { _job: jobId, _model: model, _lease_seconds: leaseSeconds }),
+      await supabaseAdmin.rpc("acquire_sandbox", {
+        _job: jobId,
+        _model: model,
+        _lease_seconds: leaseSeconds,
+      }),
       "acquire_sandbox",
     );
     const row = rows?.[0];
@@ -152,7 +189,11 @@ const store: WorkerStore = {
   },
   async releaseSandbox(jobId, dispatched) {
     const q = dispatched
-      ? supabaseAdmin.from("sandbox_leases").update({ released_at: new Date().toISOString() }).eq("job_id", jobId).is("released_at", null)
+      ? supabaseAdmin
+          .from("sandbox_leases")
+          .update({ released_at: new Date().toISOString() })
+          .eq("job_id", jobId)
+          .is("released_at", null)
       : supabaseAdmin.from("sandbox_leases").delete().eq("job_id", jobId);
     must(await q, "releaseSandbox");
   },
@@ -183,7 +224,11 @@ export async function recordSandboxHealth(
     );
     return;
   }
-  const { data: current } = await supabaseAdmin.from("sandboxes").select("consecutive_failures").eq("id", id).maybeSingle();
+  const { data: current } = await supabaseAdmin
+    .from("sandboxes")
+    .select("consecutive_failures")
+    .eq("id", id)
+    .maybeSingle();
   must(
     await supabaseAdmin
       .from("sandboxes")
@@ -202,7 +247,13 @@ async function upload(job: JobRow, media: MediaBytes): Promise<SaveResult> {
   if (!media.ok) return media;
   const path = `${job.user_id}/${job.id}.${extensionFor(media.mime)}`;
   const saved = await uploadMedia(path, media.bytes, media.mime);
-  if (!saved) return { ok: false, code: "media_store_failed", message: "The result could not be saved to private storage", transient: true };
+  if (!saved)
+    return {
+      ok: false,
+      code: "media_store_failed",
+      message: "The result could not be saved to private storage",
+      transient: true,
+    };
   if (!(await savePoster(path, media.bytes, uploadMedia))) {
     console.warn("Media saved without a thumbnail");
   }
@@ -213,12 +264,23 @@ const media: MediaSink = {
   async saveFromUrl(job, url, extraHosts) {
     const kind = job.kind as MediaKind;
     // The allowlist follows the provider that made the job, never the kind alone.
-    const allowedHosts = job.provider === "jcsdo" ? (job.provider_model !== JPI_MODEL ? premiumMediaHosts() : [JPI_HOST]) : [...(job.provider === "topapi" ? topApiMediaHosts() : flowMediaHosts()), ...extraHosts];
+    const allowedHosts =
+      job.provider === "jcsdo"
+        ? job.provider_model !== JPI_MODEL
+          ? premiumMediaHosts()
+          : [JPI_HOST]
+        : [...(job.provider === "topapi" ? topApiMediaHosts() : flowMediaHosts()), ...extraHosts];
     return upload(job, await downloadMedia(url, { allowedHosts, kind }));
   },
   async saveInline(job, base64) {
     const bytes = decodeBase64(base64);
-    if (!bytes) return { ok: false, code: "media_bad_type", message: "The result could not be decoded", transient: false };
+    if (!bytes)
+      return {
+        ok: false,
+        code: "media_bad_type",
+        message: "The result could not be decoded",
+        transient: false,
+      };
     return upload(job, validateBytes(bytes, job.kind as MediaKind));
   },
 };
@@ -232,16 +294,29 @@ const inputs: InputSigner = {
 export function flowFor(envKey: string): ReturnType<WorkerDeps["flowFor"]> {
   const cfg = flowSandboxEnv(envKey);
   if (!cfg) return null;
-  return { client: createFlowClient({ baseUrl: cfg.baseUrl, apiKey: cfg.apiKey, timeoutMs: flowTimeoutMs() }), host: cfg.host };
+  return {
+    client: createFlowClient({
+      baseUrl: cfg.baseUrl,
+      apiKey: cfg.apiKey,
+      timeoutMs: flowTimeoutMs(),
+    }),
+    host: cfg.host,
+  };
 }
 
-export async function heartbeatSandboxes(onlyStaleSeconds: number | null, ids?: string[]): Promise<number> {
+export async function heartbeatSandboxes(
+  onlyStaleSeconds: number | null,
+  ids?: string[],
+): Promise<number> {
   let q = supabaseAdmin.from("sandboxes").select("id, env_key, status, last_heartbeat_at");
   if (ids) q = q.in("id", ids);
   else q = q.neq("status", "offline");
   const rows = must(await q, "sandboxes");
   const cutoff = onlyStaleSeconds === null ? null : Date.now() - onlyStaleSeconds * 1000;
-  const due = rows.filter((r) => cutoff === null || !r.last_heartbeat_at || new Date(r.last_heartbeat_at).getTime() < cutoff);
+  const due = rows.filter(
+    (r) =>
+      cutoff === null || !r.last_heartbeat_at || new Date(r.last_heartbeat_at).getTime() < cutoff,
+  );
   return heartbeat(due, flowFor, recordSandboxHealth);
 }
 
@@ -252,7 +327,9 @@ export async function runWorkerOnce(): Promise<TickReport & { heartbeats: number
   const key = await currentTopApiKey();
   const recovery = jcsdoConfig();
   const deps: WorkerDeps = {
-    premium: premiumReady() ? {motionLink,submit: premiumSubmit, poll: (id, model) => premiumPoll(id, fetch, model)} : null,
+    premium: premiumReady()
+      ? { motionLink, submit: premiumSubmit, poll: (id, model) => premiumPoll(id, fetch, model) }
+      : null,
     jcsdo: recovery ? createJcsdo(recovery) : null,
     store,
     inputs,
@@ -311,5 +388,12 @@ export async function advanceOwnJobs(userId: string): Promise<OwnProgress> {
     advanced = (await runOwnerTick(deps, userId)).claimed;
   }
   const after = advanced > 0 ? must(await active(), "own jobs") : before;
-  return { waiting: after.length, advanced, nextInMs: nextProgressWait(after.map((j) => j.next_run_at), Date.now()) };
+  return {
+    waiting: after.length,
+    advanced,
+    nextInMs: nextProgressWait(
+      after.map((j) => j.next_run_at),
+      Date.now(),
+    ),
+  };
 }

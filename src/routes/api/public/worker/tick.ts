@@ -12,7 +12,12 @@ export const Route = createFileRoute("/api/public/worker/tick")({
         try {
           const { runWorkerOnce } = await import("@/lib/server/store.server");
           const report = await runWorkerOnce();
-          return Response.json({ ok: true, claimed: report.claimed, recovered: report.recovered, heartbeats: report.heartbeats });
+          return Response.json({
+            ok: true,
+            claimed: report.claimed,
+            recovered: report.recovered,
+            heartbeats: report.heartbeats,
+          });
         } catch (error) {
           console.error("[worker] tick failed", error);
           return Response.json({ ok: false }, { status: 500 });

@@ -24,20 +24,33 @@ export type SubmitResult =
   | { ok: false; code: string; needed?: number; balance?: number; limit?: number };
 
 function field<T>(obj: unknown, key: string): T | undefined {
-  return obj && typeof obj === "object" ? ((obj as Record<string, unknown>)[key] as T | undefined) : undefined;
+  return obj && typeof obj === "object"
+    ? ((obj as Record<string, unknown>)[key] as T | undefined)
+    : undefined;
 }
 
 /**
  * Prices, limits and the balance are all decided inside one database transaction. The browser
  * supplies generation options and a quoted total for comparison only.
  */
-export async function submitJobs(userId: string, batchKey: string, items: SubmitItem[], outputs = 1, expectedTotal?: number): Promise<SubmitResult> {
-  if (!Number.isInteger(outputs) || outputs < 1 || outputs > 4) return { ok: false, code: "bad_request" };
+export async function submitJobs(
+  userId: string,
+  batchKey: string,
+  items: SubmitItem[],
+  outputs = 1,
+  expectedTotal?: number,
+): Promise<SubmitResult> {
+  if (!Number.isInteger(outputs) || outputs < 1 || outputs > 4)
+    return { ok: false, code: "bad_request" };
   const keys = [...new Set(items.map((i) => i.modelKey))];
-  const { data: models, error } = await supabaseAdmin.from("model_prices").select("model_key, kind, provider").in("model_key", keys).eq("active", true);
+  const { data: models, error } = await supabaseAdmin
+    .from("model_prices")
+    .select("model_key, kind, provider")
+    .in("model_key", keys)
+    .eq("active", true);
   if (error) throw new Error("Could not read the model list");
   // Recovery jobs are only reserved by the owner-checked Editor transaction.
-  if (models.some(m => m.provider === "jcsdo")) return { ok: false, code: "unknown_model" };
+  if (models.some((m) => m.provider === "jcsdo")) return { ok: false, code: "unknown_model" };
   if (models.length !== keys.length) return { ok: false, code: "unknown_model" };
 
   // Fail closed before reserving anything when the provider behind a job isn't connected.
@@ -47,14 +60,25 @@ export async function submitJobs(userId: string, batchKey: string, items: Submit
   const byKey = new Map(
     models.map((m) => [
       m.model_key,
-      { model_key: m.model_key, kind: m.kind === "video" ? ("video" as const) : ("image" as const), provider: m.provider === "flow2api" ? ("flow2api" as const) : ("topapi" as const) },
+      {
+        model_key: m.model_key,
+        kind: m.kind === "video" ? ("video" as const) : ("image" as const),
+        provider: m.provider === "flow2api" ? ("flow2api" as const) : ("topapi" as const),
+      },
     ]),
   );
   for (const route of byKey.values()) {
     if (!providerConnected(route, conn)) return { ok: false, code: "provider_unconfigured" };
   }
-  const isTopVideo = (key: string) => byKey.get(key)?.kind === "video" && byKey.get(key)?.provider === "topapi";
-  if (items.some((i) => isTopVideo(i.modelKey) && !(TOPAPI_VIDEO_RATIOS as readonly string[]).includes(i.aspectRatio ?? ""))) {
+  const isTopVideo = (key: string) =>
+    byKey.get(key)?.kind === "video" && byKey.get(key)?.provider === "topapi";
+  if (
+    items.some(
+      (i) =>
+        isTopVideo(i.modelKey) &&
+        !(TOPAPI_VIDEO_RATIOS as readonly string[]).includes(i.aspectRatio ?? ""),
+    )
+  ) {
     return { ok: false, code: "bad_aspect_ratio" };
   }
 
@@ -70,17 +94,28 @@ export async function submitJobs(userId: string, batchKey: string, items: Submit
     }
     const model = byKey.get(i.modelKey);
     if (model?.provider === "flow2api") {
-      const cap = capabilityOf(model,mode);
-      if (!cap.imageModes.includes(mode) || ids.length > (cap.referenceLimit ?? 0)) return {ok:false,code:"bad_images"};
-      if (!cap.durations?.includes(i.seconds ?? 8) || (i.size === "360p" && cap.resolution !== "select")) return {ok:false,code:"bad_controls"};
-      if (!!cap.extend !== !!i.sourceJob) return {ok:false,code:"bad_source"};
-      if (i.aspectRatio && i.aspectRatio !== "16:9" && i.aspectRatio !== "9:16") return {ok:false,code:"bad_aspect_ratio"};
+      const cap = capabilityOf(model, mode);
+      if (!cap.imageModes.includes(mode) || ids.length > (cap.referenceLimit ?? 0))
+        return { ok: false, code: "bad_images" };
+      if (
+        !cap.durations?.includes(i.seconds ?? 8) ||
+        (i.size === "360p" && cap.resolution !== "select")
+      )
+        return { ok: false, code: "bad_controls" };
+      if (!!cap.extend !== !!i.sourceJob) return { ok: false, code: "bad_source" };
+      if (i.aspectRatio && i.aspectRatio !== "16:9" && i.aspectRatio !== "9:16")
+        return { ok: false, code: "bad_aspect_ratio" };
     }
-    if (!imageCountOk(mode, ids.length) || new Set(ids).size !== ids.length) return { ok: false, code: "bad_images" };
+    if (!imageCountOk(mode, ids.length) || new Set(ids).size !== ids.length)
+      return { ok: false, code: "bad_images" };
     ids.forEach((id) => wanted.add(id));
   }
   if (wanted.size > 0) {
-    const owned = await supabaseAdmin.from("video_inputs").select("id").eq("user_id", userId).in("id", [...wanted]);
+    const owned = await supabaseAdmin
+      .from("video_inputs")
+      .select("id")
+      .eq("user_id", userId)
+      .in("id", [...wanted]);
     if (owned.error) throw new Error("Could not check the attached images");
     if (owned.data.length !== wanted.size) return { ok: false, code: "bad_images" };
   }
@@ -97,13 +132,19 @@ export async function submitJobs(userId: string, batchKey: string, items: Submit
       prompt: i.prompt,
       aspect_ratio: i.aspectRatio ?? null,
       ...(isTopVideo(i.modelKey) && i.voice ? { voice: i.voice } : {}),
-      ...(isTopVideo(i.modelKey) && i.voiceDescription ? { voice_description: i.voiceDescription } : {}),
-      ...(byKey.get(i.modelKey)?.provider === "flow2api" && byKey.get(i.modelKey)?.kind === "video" ? {
-        ...(i.seconds !== undefined ? {duration:i.seconds} : {}),
-        ...(i.size !== undefined ? {resolution:i.size} : {}),
-        ...(i.sourceJob ? {source_job:i.sourceJob} : {}),
-      } : {}),
-      ...(i.imageMode && i.imageMode !== "text" ? { video_image_mode: i.imageMode, images: i.imageIds ?? [] } : {}),
+      ...(isTopVideo(i.modelKey) && i.voiceDescription
+        ? { voice_description: i.voiceDescription }
+        : {}),
+      ...(byKey.get(i.modelKey)?.provider === "flow2api" && byKey.get(i.modelKey)?.kind === "video"
+        ? {
+            ...(i.seconds !== undefined ? { duration: i.seconds } : {}),
+            ...(i.size !== undefined ? { resolution: i.size } : {}),
+            ...(i.sourceJob ? { source_job: i.sourceJob } : {}),
+          }
+        : {}),
+      ...(i.imageMode && i.imageMode !== "text"
+        ? { video_image_mode: i.imageMode, images: i.imageIds ?? [] }
+        : {}),
     })),
   });
   if (res.error) throw new Error("The job could not be queued");

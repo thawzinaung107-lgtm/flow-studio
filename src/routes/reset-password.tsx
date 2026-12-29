@@ -43,7 +43,10 @@ function ResetPassword() {
       if (done) return;
       setState(fromLink && s.session ? "ready" : fromLink ? "checking" : "invalid");
     });
-    const timer = window.setTimeout(() => setState((cur) => (cur === "checking" ? "invalid" : cur)), 6000);
+    const timer = window.setTimeout(
+      () => setState((cur) => (cur === "checking" ? "invalid" : cur)),
+      6000,
+    );
     return () => {
       data.subscription.unsubscribe();
       window.clearTimeout(timer);
@@ -68,24 +71,50 @@ function ResetPassword() {
       <FlowMark className="-ml-3 mb-2 size-16" />
       <h1 className="text-2xl font-semibold tracking-tight">Choose a new password</h1>
       {state === "checking" ? (
-        <p role="status" className="mt-4 text-sm text-muted-foreground">Checking your reset link…</p>
+        <p role="status" className="mt-4 text-sm text-muted-foreground">
+          Checking your reset link…
+        </p>
       ) : state === "invalid" ? (
         <div className="mt-4 space-y-4">
-          <p className="text-sm text-muted-foreground">This reset link is missing or has expired. Ask for a new one from the sign-in page.</p>
-          <Button asChild variant="outline"><Link to="/auth">Back to sign in</Link></Button>
+          <p className="text-sm text-muted-foreground">
+            This reset link is missing or has expired. Ask for a new one from the sign-in page.
+          </p>
+          <Button asChild variant="outline">
+            <Link to="/auth">Back to sign in</Link>
+          </Button>
         </div>
       ) : (
         <form onSubmit={submit} className="mt-6 space-y-4" noValidate>
           <div className="space-y-1.5">
             <Label htmlFor="new-password">New password</Label>
-            <Input id="new-password" type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} className="h-11" />
+            <Input
+              id="new-password"
+              type="password"
+              autoComplete="new-password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              className="h-11"
+            />
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="confirm-password">Repeat new password</Label>
-            <Input id="confirm-password" type="password" autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} className="h-11" />
+            <Input
+              id="confirm-password"
+              type="password"
+              autoComplete="new-password"
+              value={confirm}
+              onChange={(e) => setConfirm(e.target.value)}
+              className="h-11"
+            />
           </div>
-          {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
-          <Button type="submit" className="h-11 w-full" disabled={busy}>{busy ? "Saving…" : "Save new password"}</Button>
+          {error ? (
+            <p role="alert" className="text-sm text-destructive">
+              {error}
+            </p>
+          ) : null}
+          <Button type="submit" className="h-11 w-full" disabled={busy}>
+            {busy ? "Saving…" : "Save new password"}
+          </Button>
         </form>
       )}
     </div>

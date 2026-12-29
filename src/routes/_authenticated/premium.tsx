@@ -283,8 +283,8 @@ function PremiumStudio({
     images: images.map((i) => i.id),
     ...(motion ? { motionId: motion.id } : {}),
   };
-  const cost = catalog.data ? premiumCost(request, catalog.data.prices) : null;
-  const balance = account.data?.balance;
+  const cost = catalog.data && !catalog.isError ? premiumCost(request, catalog.data.prices) : null;
+  const balance = account.isError ? undefined : account.data?.balance;
   function refresh() {
     void catalog.refetch();
     void account.refetch();
@@ -358,7 +358,7 @@ function PremiumStudio({
   }
   const status =
     catalog.isError && account.isError
-      ? "Could not load pricing or wallet balance."
+      ? "Could not load Premium pricing and your wallet balance."
       : catalog.isError
         ? "Could not load Premium pricing."
         : account.isError
@@ -447,7 +447,7 @@ function PremiumStudio({
           <Wallet className="size-4 text-amber-200" aria-hidden />
           Wallet balance{" "}
           <strong className="tabular-nums text-amber-200">
-            {balance?.toLocaleString() ?? "—"}
+            {balance?.toLocaleString() ?? (account.isPending ? "Loading…" : "Unavailable")}
           </strong>
         </div>
       </header>
@@ -709,7 +709,13 @@ function PremiumStudio({
             <div className="flex items-center justify-between border-t border-white/10 pt-4">
               <dt>Wallet cost</dt>
               <dd aria-live="polite" className="text-lg font-semibold tabular-nums text-amber-200">
-                {cost === null ? "—" : `${cost.toLocaleString()} credits`}
+                {cost !== null
+                  ? `${cost.toLocaleString()} credits`
+                  : catalog.isPending
+                    ? "Loading…"
+                    : catalog.isError || !catalog.data?.ready || unavailable
+                      ? "Unavailable"
+                      : "Not priced"}
               </dd>
             </div>
           </dl>
@@ -718,9 +724,22 @@ function PremiumStudio({
               {status}
             </p>
           )}
-          {(catalog.isError || account.isError) && (
-            <Button variant="outline" onClick={refresh}>
-              Retry
+          {catalog.isError && (
+            <Button
+              variant="outline"
+              disabled={catalog.isFetching}
+              onClick={() => void catalog.refetch()}
+            >
+              Retry pricing
+            </Button>
+          )}
+          {account.isError && (
+            <Button
+              variant="outline"
+              disabled={account.isFetching}
+              onClick={() => void account.refetch()}
+            >
+              Retry wallet
             </Button>
           )}
           {cost !== null && balance !== undefined && balance < cost && (

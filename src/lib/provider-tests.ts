@@ -24,7 +24,14 @@ export interface ProviderTestItem {
 }
 
 const SAFE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
-const KIND_BY_EXT: Record<string, "image" | "video"> = { png: "image", jpg: "image", jpeg: "image", webp: "image", mp4: "video", webm: "video" };
+const KIND_BY_EXT: Record<string, "image" | "video"> = {
+  png: "image",
+  jpg: "image",
+  jpeg: "image",
+  webp: "image",
+  mp4: "video",
+  webm: "video",
+};
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** The signed-in person's own provider-tests folder, or null when the id isn't a plain account id. */
@@ -49,11 +56,22 @@ export function testFiles(root: string, run: string, entries: StorageEntry[]): P
     const kind = KIND_BY_EXT[e.name.split(".").pop()?.toLowerCase() ?? ""];
     if (!kind) return [];
     const size = e.metadata?.["size"];
-    return [{ path: `${root}/${run}/${e.name}`, name: e.name, run, kind, bytes: typeof size === "number" ? size : null, createdAt: e.created_at ?? null }];
+    return [
+      {
+        path: `${root}/${run}/${e.name}`,
+        name: e.name,
+        run,
+        kind,
+        bytes: typeof size === "number" ? size : null,
+        createdAt: e.created_at ?? null,
+      },
+    ];
   });
 }
 
 export function formatBytes(bytes: number | null): string {
   if (bytes === null) return "";
-  return bytes >= 1024 * 1024 ? `${(bytes / (1024 * 1024)).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return bytes >= 1024 * 1024
+    ? `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+    : `${Math.max(1, Math.round(bytes / 1024))} KB`;
 }

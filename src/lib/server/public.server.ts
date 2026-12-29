@@ -15,7 +15,8 @@ export function publicClient() {
     global: {
       fetch: (input, init) => {
         const h = new Headers(init?.headers);
-        if (key.startsWith("sb_") && h.get("Authorization") === `Bearer ${key}`) h.delete("Authorization");
+        if (key.startsWith("sb_") && h.get("Authorization") === `Bearer ${key}`)
+          h.delete("Authorization");
         h.set("apikey", key);
         return fetch(input, { ...init, headers: h });
       },
@@ -29,14 +30,24 @@ export function publicClient() {
  */
 export async function providerReadiness(): Promise<Connections> {
   const since = new Date(Date.now() - 5 * 60_000).toISOString();
-  const [topapiKey, { data }] = await Promise.all([topApiConnected(), supabaseAdmin
-    .from("sandboxes")
-    .select("models")
-    .eq("status", "active")
-    .eq("health", "healthy")
-    .gt("last_ok_at", since)]);
-  const flowModels = [...new Set((data ?? []).flatMap(row =>
-    Array.isArray(row.models) ? row.models.filter((m): m is string => typeof m === "string") : []))];
+  const [topapiKey, { data }] = await Promise.all([
+    topApiConnected(),
+    supabaseAdmin
+      .from("sandboxes")
+      .select("models")
+      .eq("status", "active")
+      .eq("health", "healthy")
+      .gt("last_ok_at", since),
+  ]);
+  const flowModels = [
+    ...new Set(
+      (data ?? []).flatMap((row) =>
+        Array.isArray(row.models)
+          ? row.models.filter((m): m is string => typeof m === "string")
+          : [],
+      ),
+    ),
+  ];
   return { topapiKey, flowSandbox: flowModels.length > 0, flowModels };
 }
 
@@ -49,8 +60,16 @@ async function fetchCatalog() {
   // A Supabase builder executes once per await. Share its actual promise.
   const settingsRequest = Promise.resolve(db.from("app_settings").select("*").single());
   const [models, plans, settings, ready, payments] = await Promise.all([
-    pricingClient(db).from("model_prices").select("model_key, kind, provider, label, blurb, credits, video_rates").eq("active", true).order("sort"),
-    db.from("plans").select("id, key, name, kind, credits, price_mmk, price_mmk_confirmed, period_days, blurb").eq("active", true).order("sort"),
+    pricingClient(db)
+      .from("model_prices")
+      .select("model_key, kind, provider, label, blurb, credits, video_rates")
+      .eq("active", true)
+      .order("sort"),
+    db
+      .from("plans")
+      .select("id, key, name, kind, credits, price_mmk, price_mmk_confirmed, period_days, blurb")
+      .eq("active", true)
+      .order("sort"),
     settingsRequest,
     providerReadiness(),
     paymentsPublic(settingsRequest),
@@ -58,14 +77,20 @@ async function fetchCatalog() {
   if (models.error || plans.error || settings.error) throw new Error("Catalog unavailable");
   const s = settings.data;
   return {
-    models: models.data.filter(m => m.provider !== "jcsdo").filter(m => m.provider !== "flow2api" ||
-      ready.flowModels?.includes(m.model_key.replace(/^(image\.fpi|video)\./, ""))).map((m) => ({
-      ...m,
-      label: customerModelLabel(m.label, m.provider === "flow2api" ? "flow2api" : "topapi"),
-      blurb: customerText(m.blurb),
-      kind: m.kind === "video" ? ("video" as const) : ("image" as const),
-      provider: m.provider === "flow2api" ? ("flow2api" as const) : ("topapi" as const),
-    })),
+    models: models.data
+      .filter((m) => m.provider !== "jcsdo")
+      .filter(
+        (m) =>
+          m.provider !== "flow2api" ||
+          ready.flowModels?.includes(m.model_key.replace(/^(image\.fpi|video)\./, "")),
+      )
+      .map((m) => ({
+        ...m,
+        label: customerModelLabel(m.label, m.provider === "flow2api" ? "flow2api" : "topapi"),
+        blurb: customerText(m.blurb),
+        kind: m.kind === "video" ? ("video" as const) : ("image" as const),
+        provider: m.provider === "flow2api" ? ("flow2api" as const) : ("topapi" as const),
+      })),
     plans: plans.data,
     // Only advertise free outputs when the database has enabled reservations.
     starterEnabled: "starter_enabled" in s && s.starter_enabled === true,
@@ -73,7 +98,12 @@ async function fetchCatalog() {
     maxBatchSize: s.max_batch_size,
     maxActiveJobs: s.max_active_jobs_per_user,
     ready: readiness(
-      { commercial: s.commercial_terms_verified, image: s.image_generation_enabled, video: s.video_generation_enabled, topapiVideo: s.topapi_video_enabled },
+      {
+        commercial: s.commercial_terms_verified,
+        image: s.image_generation_enabled,
+        video: s.video_generation_enabled,
+        topapiVideo: s.topapi_video_enabled,
+      },
       ready,
     ),
   };

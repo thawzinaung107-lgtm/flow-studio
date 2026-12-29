@@ -11,7 +11,11 @@ const grid = "grid gap-4 sm:grid-cols-2 lg:grid-cols-3";
 
 export function StudioLoading() {
   return (
-    <div role="status" data-skeleton="studio" className="mx-auto w-full max-w-6xl overflow-hidden px-3 pt-4 sm:px-5">
+    <div
+      role="status"
+      data-skeleton="studio"
+      className="mx-auto w-full max-w-6xl overflow-hidden px-3 pt-4 sm:px-5"
+    >
       <span className="sr-only">Loading Scene Flow studio</span>
       <div aria-hidden className="motion-safe:animate-pulse">
         <div className="mb-5 h-36 rounded-2xl bg-card sm:h-40" />
@@ -37,8 +41,12 @@ export function ExampleGallery({ onUse }: { onUse: (example: Example) => void })
   return (
     <section aria-labelledby="examples-heading">
       <div className="mb-3 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-        <h2 id="examples-heading" className="text-lg font-semibold tracking-tight">Start from an example</h2>
-        <p className="text-[13px] text-muted-foreground">Choose a sample to replace your current prompt.</p>
+        <h2 id="examples-heading" className="text-lg font-semibold tracking-tight">
+          Start from an example
+        </h2>
+        <p className="text-[13px] text-muted-foreground">
+          Choose a sample to replace your current prompt.
+        </p>
       </div>
       <ul className={grid}>
         {gallery.map((example, index) => (
@@ -50,9 +58,11 @@ export function ExampleGallery({ onUse }: { onUse: (example: Example) => void })
               aria-describedby={`example-${example.id}`}
               className="group focus-ring flex h-full w-full cursor-pointer flex-col overflow-hidden rounded-xl border border-border bg-card text-left transition-[border-color,box-shadow] hover:border-primary/65 hover:shadow-glow focus-visible:border-primary focus-visible:shadow-glow"
             >
-              <span className={`relative block w-full shrink-0 overflow-hidden bg-secondary sm:max-lg:aspect-[4/3] ${
-                example.ratio === "16:9" ? "aspect-video" : "aspect-square lg:aspect-[4/5]"
-              }`}>
+              <span
+                className={`relative block w-full shrink-0 overflow-hidden bg-secondary sm:max-lg:aspect-[4/3] ${
+                  example.ratio === "16:9" ? "aspect-video" : "aspect-square lg:aspect-[4/5]"
+                }`}
+              >
                 <PreviewImage
                   src={example.image}
                   alt=""
@@ -61,16 +71,23 @@ export function ExampleGallery({ onUse }: { onUse: (example: Example) => void })
                   height={example.height}
                   avif={{
                     srcSet: `/gallery/${example.id}-400.avif 400w, /gallery/${example.id}-768.avif 768w`,
-                    sizes: "(min-width: 1152px) 360px, (min-width: 1024px) calc((100vw - 72px) / 3), (min-width: 640px) calc((100vw - 56px) / 2), calc(100vw - 24px)",
+                    sizes:
+                      "(min-width: 1152px) 360px, (min-width: 1024px) calc((100vw - 72px) / 3), (min-width: 640px) calc((100vw - 56px) / 2), calc(100vw - 24px)",
                   }}
                   loading={index === 0 ? "eager" : "lazy"}
                   fetchPriority={index === 0 ? "high" : "auto"}
                   className="absolute inset-0 size-full object-cover motion-safe:transition-transform motion-safe:duration-500 motion-safe:group-hover:scale-[1.03]"
                 />
                 <span className="absolute inset-x-2.5 top-2.5 flex flex-wrap gap-1.5">
-                  <span className="rounded-full bg-primary px-2 py-1 text-xs font-semibold uppercase tracking-wide text-primary-foreground">Example</span>
+                  <span className="rounded-full bg-primary px-2 py-1 text-xs font-semibold uppercase tracking-wide text-primary-foreground">
+                    Example
+                  </span>
                   <span className="inline-flex items-center gap-1 rounded-full bg-background/95 px-2 py-1 text-xs font-medium text-foreground backdrop-blur-md">
-                    {example.kind === "video" ? <Clapperboard className="size-3.5" aria-hidden /> : <ImageIcon className="size-3.5" aria-hidden />}
+                    {example.kind === "video" ? (
+                      <Clapperboard className="size-3.5" aria-hidden />
+                    ) : (
+                      <ImageIcon className="size-3.5" aria-hidden />
+                    )}
                     {example.kind === "video" ? "Video prompt · still shown" : "Image prompt"}
                   </span>
                 </span>
@@ -82,7 +99,11 @@ export function ExampleGallery({ onUse }: { onUse: (example: Example) => void })
                     <CornerLeftUp className="size-3.5" aria-hidden /> Use prompt
                   </span>
                 </span>
-                <span id={`example-${example.id}`} lang={example.lang} className={`mt-2 block text-sm text-muted-foreground ${example.lang === "my" ? "leading-7" : "leading-[1.55]"}`}>
+                <span
+                  id={`example-${example.id}`}
+                  lang={example.lang}
+                  className={`mt-2 block text-sm text-muted-foreground ${example.lang === "my" ? "leading-7" : "leading-[1.55]"}`}
+                >
                   {example.prompt}
                 </span>
               </span>

@@ -54,15 +54,20 @@ export type DispatchOutcome<T> =
   | { kind: "uncertain"; reason: string };
 
 export function classifyFailure(outcome: HttpOutcome): DispatchOutcome<never> | null {
-  if (outcome.type === "timeout") return { kind: "uncertain", reason: "timed out waiting for the provider" };
-  if (outcome.type === "network") return { kind: "uncertain", reason: "connection failed mid-request" };
+  if (outcome.type === "timeout")
+    return { kind: "uncertain", reason: "timed out waiting for the provider" };
+  if (outcome.type === "network")
+    return { kind: "uncertain", reason: "connection failed mid-request" };
   const { status, body } = outcome;
   if (status >= 200 && status < 300) return null;
   if (status >= 400 && status < 500 && status !== 408) {
     const rec = asRecord(body);
     const err = asRecord(rec?.["error"]);
     const message =
-      asString(err?.["message"]) ?? asString(rec?.["error"]) ?? asString(rec?.["message"]) ?? `HTTP ${status}`;
+      asString(err?.["message"]) ??
+      asString(rec?.["error"]) ??
+      asString(rec?.["message"]) ??
+      `HTTP ${status}`;
     const code = asString(err?.["code"]) ?? asString(rec?.["code"]) ?? `http_${status}`;
     return { kind: "rejected", code, message: message.slice(0, 300) };
   }

@@ -101,6 +101,8 @@ export async function topApiConnected(): Promise<boolean> {
       if (!result.ok) console.warn("[provider] Catalogue check failed", result.code);
       return connected;
     })
-    .finally(() => { checking = undefined; });
+    .finally(() => {
+      checking = undefined;
+    });
   return checking;
 }

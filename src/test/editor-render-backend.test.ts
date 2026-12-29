@@ -1,15 +1,18 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { editorRenderBackend } from "@/lib/server/env.server";
+import { dockerSandboxCreds } from "@/lib/server/env.server";
 
 afterEach(() => vi.unstubAllEnvs());
 
-it("uses Docker rendering by default", () => {
-  expect(editorRenderBackend()).toBe("docker");
-});
-
-it("only selects the explicit cPanel fallback", () => {
-  vi.stubEnv("RENDER_BACKEND", "cpanel");
-  expect(editorRenderBackend()).toBe("cpanel");
-  vi.stubEnv("RENDER_BACKEND", "unexpected");
-  expect(editorRenderBackend()).toBe("docker");
-});
+it.each([undefined, "docker", "cpanel", "unexpected"])(
+  "requires Docker credentials regardless of legacy backend %s",
+  (backend) => {
+    vi.stubEnv("RENDER_BACKEND", backend);
+    vi.stubEnv("DOCKER_ID", "test");
+    vi.stubEnv("DOCKER_PAT", "");
+    expect(dockerSandboxCreds()).toBeNull();
+    vi.stubEnv("DOCKER_PAT", "test");
+    expect(dockerSandboxCreds()).not.toBeNull();
+    vi.stubEnv("DOCKER_ID", "");
+    expect(dockerSandboxCreds()).toBeNull();
+  },
+);

@@ -86,9 +86,17 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
       { title: "Scene Flow" },
-      { name: "description", content: "A creator studio for AI images and video with prompt queues, a private library and clear credit pricing." },
+      {
+        name: "description",
+        content:
+          "A creator studio for AI images and video with prompt queues, a private library and clear credit pricing.",
+      },
       { property: "og:title", content: "Scene Flow" },
-      { property: "og:description", content: "A creator studio for AI images and video with prompt queues, a private library and clear credit pricing." },
+      {
+        property: "og:description",
+        content:
+          "A creator studio for AI images and video with prompt queues, a private library and clear credit pricing.",
+      },
       { property: "og:type", content: "website" },
       { property: "og:site_name", content: "Scene Flow" },
       { property: "og:image", content: shareImage },
@@ -109,7 +117,13 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { rel: "icon", href: "/favicon-32x32.png", type: "image/png", sizes: "32x32" },
       { rel: "apple-touch-icon", href: "/apple-touch-icon.png", sizes: "180x180" },
       { rel: "manifest", href: "/site.webmanifest" },
-      { rel: "preload", as: "font", href: "/fonts/geist.woff2", type: "font/woff2", crossOrigin: "anonymous" },
+      {
+        rel: "preload",
+        as: "font",
+        href: "/fonts/geist.woff2",
+        type: "font/woff2",
+        crossOrigin: "anonymous",
+      },
     ],
   }),
   shellComponent: RootShell,
@@ -139,7 +153,9 @@ function RootComponent() {
 
   // The one auth listener for the whole app.
   useEffect(() => {
-    void supabase.auth.getSession().then(({ data }) => setAuth({ user: data.session?.user ?? null, ready: true }));
+    void supabase.auth
+      .getSession()
+      .then(({ data }) => setAuth({ user: data.session?.user ?? null, ready: true }));
     const { data } = supabase.auth.onAuthStateChange((event, session) => {
       setAuth({ user: session?.user ?? null, ready: true });
       if (event !== "SIGNED_IN" && event !== "SIGNED_OUT" && event !== "USER_UPDATED") return;

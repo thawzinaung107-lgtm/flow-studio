@@ -41,13 +41,6 @@ export function editorWorkerSnapshot(): string {
   return env("EDITOR_WORKER_SNAPSHOT") ?? "snapshots/tmpl_001maqqrpa0tvxptgr3hm06w2t4";
 }
 
-export type EditorRenderBackend = "docker" | "cpanel";
-
-/** Docker keeps high-resolution FFmpeg work off the cPanel process by default. */
-export function editorRenderBackend(): EditorRenderBackend {
-  return env("RENDER_BACKEND")?.toLowerCase() === "cpanel" ? "cpanel" : "docker";
-}
-
 export interface FlowSandboxEnv {
   baseUrl: string;
   apiKey: string;

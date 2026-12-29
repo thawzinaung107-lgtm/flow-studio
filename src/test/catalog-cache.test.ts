@@ -1,7 +1,9 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { cachePublicCatalog, invalidatePublicCatalog } from "@/lib/server/catalog-cache.server";
 
-afterEach(() => { vi.useRealTimers(); });
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 it("shares a pending public read and refreshes the snapshot after ten seconds", async () => {
   vi.useFakeTimers();
@@ -18,7 +20,11 @@ it("shares a pending public read and refreshes the snapshot after ten seconds", 
 
 it("never serves an expired catalog on failure or caches a rejected request", async () => {
   vi.useFakeTimers();
-  const read = vi.fn().mockResolvedValueOnce("old").mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce("fresh");
+  const read = vi
+    .fn()
+    .mockResolvedValueOnce("old")
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce("fresh");
   const load = cachePublicCatalog(read);
   expect(await load()).toBe("old");
   vi.advanceTimersByTime(10_001);
@@ -28,7 +34,9 @@ it("never serves an expired catalog on failure or caches a rejected request", as
 
 it("does not let a pre-save read replace the new price", async () => {
   let resolve!: (value: number) => void;
-  const old = new Promise<number>((done) => { resolve = done; });
+  const old = new Promise<number>((done) => {
+    resolve = done;
+  });
   const read = vi.fn().mockReturnValueOnce(old).mockResolvedValueOnce(42).mockResolvedValueOnce(55);
   const load = cachePublicCatalog(read);
   const first = load();

@@ -34,6 +34,8 @@ if (process.argv[2] === "--check-premium") {
 } else if (process.argv[2] === "--check-editor-images") {
   require("./.output/tools/check-editor-images.cjs");
 } else {
-  import("./.output/server/index.mjs")
-    .catch((err) => { console.error("Failed to start:", err); process.exit(1); });
+  import("./.output/server/index.mjs").catch((err) => {
+    console.error("Failed to start:", err);
+    process.exit(1);
+  });
 }

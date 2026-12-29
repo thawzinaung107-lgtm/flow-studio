@@ -232,7 +232,9 @@ function Credits() {
                     </span>
                   )}
                 </span>
-                <span className="max-w-[55%] whitespace-normal text-right font-mono tabular-nums">{modelPricingLabel(m)}</span>
+                <span className="max-w-[55%] whitespace-normal text-right font-mono tabular-nums">
+                  {modelPricingLabel(m)}
+                </span>
               </li>
             ))}
           </ul>
@@ -252,8 +254,8 @@ function Credits() {
         <p className="mb-6 flex gap-2.5 rounded-xl border border-border bg-card p-3.5 text-sm text-muted-foreground">
           <Info className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden />
           <span>
-            Pay by KBZPay, WavePay or AYA Pay, then upload a photo or screenshot of your receipt.
-            An operator checks the transfer before adding credits.
+            Pay by KBZPay, WavePay or AYA Pay, then upload a photo or screenshot of your receipt. An
+            operator checks the transfer before adding credits.
           </span>
         </p>
       )}
@@ -778,8 +780,8 @@ function ProofStep({ orderId, onDone }: { orderId: string; onDone: () => void })
         <p className="flex gap-2.5 rounded-lg border border-warning/30 bg-warning/10 p-3 text-sm text-warning">
           <FlaskConical className="mt-0.5 size-4 shrink-0" aria-hidden />
           <span>
-            This is a simulation. No recipient is shown and no money should be sent. Use the built-in
-            sample receipt.
+            This is a simulation. No recipient is shown and no money should be sent. Use the
+            built-in sample receipt.
           </span>
         </p>
       ) : o.recipient ? (
@@ -802,7 +804,9 @@ function ProofStep({ orderId, onDone }: { orderId: string; onDone: () => void })
               Open {o.methodLabel} and send exactly {formatMmk(o.amountMmk)} to this number.
             </li>
             <li>Check that the account name matches before you confirm.</li>
-            <li>Upload a clear receipt showing the amount, recipient, transfer time and reference.</li>
+            <li>
+              Upload a clear receipt showing the amount, recipient, transfer time and reference.
+            </li>
           </ol>
         </div>
       ) : (
@@ -860,10 +864,7 @@ function ProofStep({ orderId, onDone }: { orderId: string; onDone: () => void })
           </div>
         )}
         <DialogFooter>
-          <Button
-            type="submit"
-            disabled={blocked || submit.isPending || (!test && !file)}
-          >
+          <Button type="submit" disabled={blocked || submit.isPending || (!test && !file)}>
             {submit.isPending
               ? "Sending…"
               : o.hasProof

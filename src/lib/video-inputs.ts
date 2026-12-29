@@ -27,7 +27,11 @@ export const IMAGE_MODE_HINT: Record<ImageMode, string> = {
 
 export const MAX_INPUT_BYTES = 8 * 1024 * 1024;
 export const INPUT_ACCEPT = "image/jpeg,image/png,image/webp";
-export const INPUT_EXT: Record<ProofMime, string> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" };
+export const INPUT_EXT: Record<ProofMime, string> = {
+  "image/jpeg": "jpg",
+  "image/png": "png",
+  "image/webp": "webp",
+};
 export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 export function isImageMode(value: unknown): value is ImageMode {
@@ -40,7 +44,8 @@ export function imageCountOk(mode: ImageMode, count: number): boolean {
   return Number.isInteger(count) && count >= min && count <= max;
 }
 
-export type InputCheck = { ok: true; mime: ProofMime } | { ok: false; code: "bad_type" | "too_large" };
+export type InputCheck =
+  { ok: true; mime: ProofMime } | { ok: false; code: "bad_type" | "too_large" };
 
 /** The type is decided from the file's first bytes, never from its name or declared type. */
 export function checkInputImage(bytes: Uint8Array): InputCheck {
@@ -57,7 +62,11 @@ export function imagePlan(inputs: unknown): { mode: ImageMode; ids: string[] } |
   if (!isImageMode(mode)) return null;
   const raw = rec["images"];
   if (mode === "text") return raw === undefined ? { mode, ids: [] } : null;
-  if (!Array.isArray(raw) || !raw.every((v): v is string => typeof v === "string" && UUID_RE.test(v))) return null;
+  if (
+    !Array.isArray(raw) ||
+    !raw.every((v): v is string => typeof v === "string" && UUID_RE.test(v))
+  )
+    return null;
   if (!imageCountOk(mode, raw.length) || new Set(raw).size !== raw.length) return null;
   return { mode, ids: raw };
 }
@@ -65,7 +74,8 @@ export function imagePlan(inputs: unknown): { mode: ImageMode; ids: string[] } |
 const INPUT_MESSAGES: Record<string, string> = {
   bad_type: "That file isn't a JPEG, PNG or WebP image.",
   too_large: "Each image has to be 8 MB or smaller.",
-  too_many_inputs: "You've uploaded the most images allowed for one day. Remove some or try again tomorrow.",
+  too_many_inputs:
+    "You've uploaded the most images allowed for one day. Remove some or try again tomorrow.",
   in_use: "That image is used by a job in progress, so it's kept for now.",
   not_found: "That image is no longer available.",
 };

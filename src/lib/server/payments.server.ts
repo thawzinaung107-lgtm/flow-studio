@@ -29,7 +29,8 @@ export async function paymentsPublic(
       .select("key, label, account_name, account_number, enabled")
       .order("sort"),
   ]);
-  if (settings.error || !settings.data || methods.error) throw new Error("Payment settings unavailable");
+  if (settings.error || !settings.data || methods.error)
+    throw new Error("Payment settings unavailable");
   const mode = settings.data["payments_mode"] === "live" ? ("live" as const) : ("test" as const);
   return {
     mode,
@@ -71,9 +72,7 @@ export async function createTransferOrder(
 export async function orderInstructions(userId: string, orderId: string) {
   const { data: o } = await supabaseAdmin
     .from("payment_orders")
-    .select(
-      "id, plan_name, credits, mode, method, amount_mmk, status, proof_uploaded_at",
-    )
+    .select("id, plan_name, credits, mode, method, amount_mmk, status, proof_uploaded_at")
     .eq("id", orderId)
     .eq("user_id", userId)
     .maybeSingle();
@@ -129,7 +128,8 @@ export async function submitProof(
   // Only the server derives the receipt identifier. A renamed copy has the same digest.
   const reference = checked.synthetic
     ? `sample:${orderId}`
-    : "receipt:" + Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)))
+    : "receipt:" +
+      Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)))
         .map((byte) => byte.toString(16).padStart(2, "0"))
         .join("");
   const path = `${userId}/${orderId}-${crypto.randomUUID()}.${PROOF_EXT[checked.mime]}`;

@@ -21,7 +21,9 @@ export function cachePublicCatalog<T>(read: () => Promise<T>) {
         if (started === revision) cached = { value, expires: Date.now() + 10_000 };
         return value;
       })
-      .finally(() => { if (started === revision) pending = undefined; });
+      .finally(() => {
+        if (started === revision) pending = undefined;
+      });
     return pending;
   };
 }

@@ -111,5 +111,12 @@ export async function testProviderKey(
 }
 
 export async function vaultStatuses() {
-  return (await Promise.all((["topapi", "jcsdo"] as Provider[]).map(async (p) => ({ provider: p, source: "vault" as const, canStore: true, ...(await providerMetadata(p)) }))));
+  return await Promise.all(
+    (["topapi", "jcsdo"] as Provider[]).map(async (p) => ({
+      provider: p,
+      source: "vault" as const,
+      canStore: true,
+      ...(await providerMetadata(p)),
+    })),
+  );
 }

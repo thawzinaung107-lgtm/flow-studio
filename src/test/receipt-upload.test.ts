@@ -4,11 +4,22 @@ import { submitProof } from "@/lib/server/payments.server";
 import { sampleReceiptBytes } from "@/lib/sample-receipt";
 
 const { rpc, maybeSingle, upload, remove } = vi.hoisted(() => ({
-  rpc: vi.fn(), maybeSingle: vi.fn(), upload: vi.fn(), remove: vi.fn(),
+  rpc: vi.fn(),
+  maybeSingle: vi.fn(),
+  upload: vi.fn(),
+  remove: vi.fn(),
 }));
 vi.mock("@/integrations/supabase/client.server", () => ({
   supabaseAdmin: {
-    from: () => ({ select() { return this; }, eq() { return this; }, maybeSingle }),
+    from: () => ({
+      select() {
+        return this;
+      },
+      eq() {
+        return this;
+      },
+      maybeSingle,
+    }),
     storage: { from: () => ({ upload, remove }) },
     rpc,
   },
@@ -45,7 +56,10 @@ describe("receipt uploads without customer-entered references", () => {
   it("discards only the new file if a replacement is a duplicate", async () => {
     maybeSingle.mockResolvedValue({ data: { ...live, proof_path: "one/old.jpg" } });
     rpc.mockResolvedValue({ data: { ok: false, code: "duplicate_receipt" } });
-    expect(await submitProof("one", "first", receipt())).toEqual({ ok: false, code: "duplicate_receipt" });
+    expect(await submitProof("one", "first", receipt())).toEqual({
+      ok: false,
+      code: "duplicate_receipt",
+    });
     expect(remove).toHaveBeenCalledTimes(1);
     const [uploaded] = upload.mock.calls;
     if (!uploaded) throw new Error("Expected a replacement upload");
@@ -54,9 +68,16 @@ describe("receipt uploads without customer-entered references", () => {
 
   it("only accepts the built-in receipt in test mode and scopes it to the order", async () => {
     maybeSingle.mockResolvedValue({ data: { ...live, mode: "test" } });
-    expect(await submitProof("one", "first", receipt())).toEqual({ ok: false, code: "test_requires_sample" });
+    expect(await submitProof("one", "first", receipt())).toEqual({
+      ok: false,
+      code: "test_requires_sample",
+    });
     expect(upload).not.toHaveBeenCalled();
     expect(await submitProof("one", "first", receipt(sampleReceiptBytes()))).toEqual({ ok: true });
-    expect(rpc).toHaveBeenNthCalledWith(1, "submit_payment_proof", expect.objectContaining({ _reference: "sample:first" }));
+    expect(rpc).toHaveBeenNthCalledWith(
+      1,
+      "submit_payment_proof",
+      expect.objectContaining({ _reference: "sample:first" }),
+    );
   });
 });

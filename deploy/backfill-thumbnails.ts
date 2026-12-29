@@ -5,7 +5,8 @@ import { downloadMedia } from "../src/lib/server/media.server";
 import { savePoster } from "../src/lib/server/thumbnail.server";
 import { thumbnailPath } from "../src/lib/thumbnails";
 
-const output = /^[a-f0-9-]{36}\/(?:[a-f0-9-]{36}|smoke-tests\/[a-z0-9][a-z0-9_.-]{0,99}\/[a-z0-9][a-z0-9_.-]{0,99})\.(mp4|webm|png|jpe?g|webp)$/i;
+const output =
+  /^[a-f0-9-]{36}\/(?:[a-f0-9-]{36}|smoke-tests\/[a-z0-9][a-z0-9_.-]{0,99}\/[a-z0-9][a-z0-9_.-]{0,99})\.(mp4|webm|png|jpe?g|webp)$/i;
 
 async function backfill() {
   const cfg = r2Env();
@@ -20,7 +21,12 @@ async function backfill() {
     if (!last || last === after) throw new Error("Incomplete inventory");
     after = last;
   }
-  let created = 0, total = 0, images = 0, verified = 0, bytes = 0, originalBytes = 0;
+  let created = 0,
+    total = 0,
+    images = 0,
+    verified = 0,
+    bytes = 0,
+    originalBytes = 0;
   const allowedHosts = [cfg.accountId + ".r2.cloudflarestorage.com"];
   for (const path of existing) {
     if (!output.test(path) || path.includes("..") || path.length > 238) continue;
@@ -30,20 +36,38 @@ async function backfill() {
     const poster = thumbnailPath(path);
     try {
       if (!existing.has(poster)) {
-        const source = await downloadMedia(presignGet(cfg, path, 120), { allowedHosts, kind, timeoutMs: 30000 });
+        const source = await downloadMedia(presignGet(cfg, path, 120), {
+          allowedHosts,
+          kind,
+          timeoutMs: 30000,
+        });
         if (!source.ok) continue;
         originalBytes += source.bytes.length;
-        if (!await savePoster(path, source.bytes, (key, data, type) => r2Put(cfg, key, data, type))) continue;
+        if (
+          !(await savePoster(path, source.bytes, (key, data, type) => r2Put(cfg, key, data, type)))
+        )
+          continue;
         created++;
       }
-      const check = await downloadMedia(presignGet(cfg, poster, 120), { allowedHosts, kind: "image", timeoutMs: 10000 });
+      const check = await downloadMedia(presignGet(cfg, poster, 120), {
+        allowedHosts,
+        kind: "image",
+        timeoutMs: 10000,
+      });
       if (check.ok && check.mime === "image/jpeg") {
         bytes += check.bytes.length;
         verified++;
       }
-    } catch { /* Report aggregate counts only. Continue with the next object. */ }
+    } catch {
+      /* Report aggregate counts only. Continue with the next object. */
+    }
   }
-  console.log(`Library thumbnails: images=${images} videos=${total - images} created=${created} verified=${verified} jpegBytes=${bytes} newSourceBytes=${originalBytes}`);
+  console.log(
+    `Library thumbnails: images=${images} videos=${total - images} created=${created} verified=${verified} jpegBytes=${bytes} newSourceBytes=${originalBytes}`,
+  );
   if (!total || verified !== total) process.exitCode = 1;
 }
-backfill().catch(() => { console.error("Library thumbnails: inventory failed"); process.exitCode = 1; });
+backfill().catch(() => {
+  console.error("Library thumbnails: inventory failed");
+  process.exitCode = 1;
+});

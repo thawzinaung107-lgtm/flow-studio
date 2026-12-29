@@ -139,13 +139,18 @@ export function composeScenePromptWithAssets(
     prop: "Prop",
     style: "Style",
   };
-  const restriction = "\nNo text, no letters, no numbers, no watermark, no typography. No Burmese calligraphy or writing on scrolls, books, signs, maps, or banners.";
-  return [
-    scene.visualPrompt || scene.narration,
-    ...sceneAssets(scene, assets).map(
-      (asset) => `${labels[asset.kind]}: ${asset.name} — ${asset.description}`,
-    ),
-  ].join("\n").slice(0, MAX_PROMPT_CHARS - restriction.length) + restriction;
+  const restriction =
+    "\nNo text, no letters, no numbers, no watermark, no typography. No Burmese calligraphy or writing on scrolls, books, signs, maps, or banners.";
+  return (
+    [
+      scene.visualPrompt || scene.narration,
+      ...sceneAssets(scene, assets).map(
+        (asset) => `${labels[asset.kind]}: ${asset.name} — ${asset.description}`,
+      ),
+    ]
+      .join("\n")
+      .slice(0, MAX_PROMPT_CHARS - restriction.length) + restriction
+  );
 }
 
 export function storyboardPrompt(input: {
@@ -166,10 +171,13 @@ export function storyboardPrompt(input: {
     "The transcript below came from speech recognition and may contain errors;",
     "correct obvious recognition mistakes from context, keep the original language,",
     "and never invent claims the narration does not make.",
-    ...(input.scriptDraft ? [
-      "Use the script draft as the authoritative spelling reference for Burmese names, dates, and numbers, correcting recognition errors. Match spoken timestamps and never invent unvoiced lines.",
-      "Script draft:", input.scriptDraft,
-    ] : []),
+    ...(input.scriptDraft
+      ? [
+          "Use the script draft as the authoritative spelling reference for Burmese names, dates, and numbers, correcting recognition errors. Match spoken timestamps and never invent unvoiced lines.",
+          "Script draft:",
+          input.scriptDraft,
+        ]
+      : []),
     "Use at most 60 scenes to cover the ENTIRE recording. Aim for 3-8 seconds per scene, using longer scenes when needed to fit the limit.",
     "Group consecutive whole transcript segments. startSegment is the first segment index for each scene. Start at 0, then use strictly increasing indices. Never split or skip segments.",
     "Match each visual to the words in its group. Keep years and names in narration or short onScreenText only. Describe a full scene without written text, calendar pages, numeric displays or empty title panels.",

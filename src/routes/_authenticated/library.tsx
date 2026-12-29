@@ -340,8 +340,8 @@ function Library() {
                 </span>
               </div>
               <p className="mb-3 text-sm text-muted-foreground">
-                Test files stored privately in your account. They aren't
-                part of your queue or wallet.
+                Test files stored privately in your account. They aren't part of your queue or
+                wallet.
               </p>
               <ul className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-4">
                 {testItems.map((item) => {
@@ -440,13 +440,15 @@ function Library() {
                 <Button onClick={() => open.result_path && void download(open.result_path)}>
                   <Download /> Download
                 </Button>
-                {open.kind === "image" && open.status === "succeeded" && open.result_path?.startsWith(`${owner}/`) && (
-                  <Button asChild variant="outline">
-                    <a href={`/premium?animate=${encodeURIComponent(open.id)}`}>
-                      <Play aria-hidden /> Animate Image
-                    </a>
-                  </Button>
-                )}
+                {open.kind === "image" &&
+                  open.status === "succeeded" &&
+                  open.result_path?.startsWith(`${owner}/`) && (
+                    <Button asChild variant="outline">
+                      <a href={`/premium?animate=${encodeURIComponent(open.id)}`}>
+                        <Play aria-hidden /> Animate Image
+                      </a>
+                    </Button>
+                  )}
                 <Button
                   asChild
                   variant="outline"

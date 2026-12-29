@@ -1,18 +1,30 @@
 import { X } from "lucide-react";
 import { Suspense, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/ui/sheet";
 import { useIsMobile } from "@/hooks/use-mobile";
 
 export function PanelLoading() {
-  return <div role="status" className="p-4 text-sm text-muted-foreground">Loading controls…</div>;
+  return (
+    <div role="status" className="p-4 text-sm text-muted-foreground">
+      Loading controls…
+    </div>
+  );
 }
 
 /** Arrow keys move between the options of a radio group, as people expect from one. */
 export function radioKeys(e: KeyboardEvent<HTMLElement>) {
   const forward = e.key === "ArrowRight" || e.key === "ArrowDown";
   if (!forward && e.key !== "ArrowLeft" && e.key !== "ArrowUp") return;
-  const radios = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('[role="radio"]:not([disabled])'));
+  const radios = Array.from(
+    e.currentTarget.querySelectorAll<HTMLElement>('[role="radio"]:not([disabled])'),
+  );
   const at = radios.indexOf(document.activeElement as HTMLElement);
   if (at < 0) return;
   e.preventDefault();
@@ -21,9 +33,26 @@ export function radioKeys(e: KeyboardEvent<HTMLElement>) {
   next?.click();
 }
 
-export function Segmented<T extends string>({ label, value, options, onChange, className = "" }: { label: string; value: T; options: readonly { value: T; label: ReactNode }[]; onChange: (v: T) => void; className?: string }) {
+export function Segmented<T extends string>({
+  label,
+  value,
+  options,
+  onChange,
+  className = "",
+}: {
+  label: string;
+  value: T;
+  options: readonly { value: T; label: ReactNode }[];
+  onChange: (v: T) => void;
+  className?: string;
+}) {
   return (
-    <div role="radiogroup" aria-label={label} onKeyDown={radioKeys} className={`inline-flex rounded-full bg-secondary p-0.5 ${className}`}>
+    <div
+      role="radiogroup"
+      aria-label={label}
+      onKeyDown={radioKeys}
+      className={`inline-flex rounded-full bg-secondary p-0.5 ${className}`}
+    >
       {options.map((o) => (
         <button
           key={o.value}
@@ -52,18 +81,31 @@ interface PanelProps {
   children: ReactNode;
 }
 
-export function ResponsivePanel({ open, onOpenChange, title, description, anchorRef, align, children }: PanelProps) {
+export function ResponsivePanel({
+  open,
+  onOpenChange,
+  title,
+  description,
+  anchorRef,
+  align,
+  children,
+}: PanelProps) {
   const isMobile = useIsMobile();
   const content = <Suspense fallback={<PanelLoading />}>{children}</Suspense>;
   if (isMobile) {
     return (
       <Sheet open={open} onOpenChange={onOpenChange}>
-        <SheetContent side="bottom" className="flex max-h-[85dvh] flex-col gap-0 rounded-t-3xl border-border bg-popover p-0">
+        <SheetContent
+          side="bottom"
+          className="flex max-h-[85dvh] flex-col gap-0 rounded-t-3xl border-border bg-popover p-0"
+        >
           <SheetHeader className="shrink-0 space-y-0.5 border-b border-border px-4 py-3 pr-12 text-left">
             <SheetTitle className="text-base">{title}</SheetTitle>
             <SheetDescription className="text-xs">{description}</SheetDescription>
           </SheetHeader>
-          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-[calc(1.25rem+env(safe-area-inset-bottom))] pt-4">{content}</div>
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-[calc(1.25rem+env(safe-area-inset-bottom))] pt-4">
+            {content}
+          </div>
         </SheetContent>
       </Sheet>
     );
@@ -89,7 +131,12 @@ export function ResponsivePanel({ open, onOpenChange, title, description, anchor
             <h2 className="text-sm font-semibold">{title}</h2>
             <p className="text-xs text-muted-foreground">{description}</p>
           </div>
-          <button type="button" onClick={() => onOpenChange(false)} aria-label={`Close ${title.toLowerCase()}`} className="focus-ring inline-flex size-7 items-center justify-center rounded-full text-muted-foreground hover:bg-secondary hover:text-foreground">
+          <button
+            type="button"
+            onClick={() => onOpenChange(false)}
+            aria-label={`Close ${title.toLowerCase()}`}
+            className="focus-ring inline-flex size-7 items-center justify-center rounded-full text-muted-foreground hover:bg-secondary hover:text-foreground"
+          >
             <X className="size-4" aria-hidden />
           </button>
         </div>

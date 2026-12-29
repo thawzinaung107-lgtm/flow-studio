@@ -9,13 +9,17 @@ export function startProductionWorker() {
     if (running) return;
     running = true;
     try {
-      const { data, error } = await supabaseAdmin.from("app_settings")
+      const { data, error } = await supabaseAdmin
+        .from("app_settings")
         .select("commercial_terms_verified,image_generation_enabled,video_generation_enabled")
         .eq("id", true)
         .single();
       if (error) throw error;
-      if (!data?.commercial_terms_verified ||
-          !(data.image_generation_enabled || data.video_generation_enabled)) return;
+      if (
+        !data?.commercial_terms_verified ||
+        !(data.image_generation_enabled || data.video_generation_enabled)
+      )
+        return;
       await runWorkerOnce();
     } catch {
       console.error("[worker] Scheduled pass failed");

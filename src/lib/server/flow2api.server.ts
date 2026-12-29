@@ -15,8 +15,7 @@ import {
 } from "./http.server";
 
 export type FlowMedia =
-  | { type: "inline"; mime: string; base64: string }
-  | { type: "url"; url: string };
+  { type: "inline"; mime: string; base64: string } | { type: "url"; url: string };
 
 export type FlowResult =
   | DispatchOutcome<FlowMedia>
@@ -24,13 +23,25 @@ export type FlowResult =
   | { kind: "unrecognized" };
 
 export const FLOW_IMAGES = [
-  "nano-banana-3", "gemini-3.1-flash-image", "gemini-3.1-flash-lite-image", "gemini-3.0-pro-image",
-  "gemini-3.1-flash-image-thinking-low", "gemini-3.1-flash-image-thinking-high",
+  "nano-banana-3",
+  "gemini-3.1-flash-image",
+  "gemini-3.1-flash-lite-image",
+  "gemini-3.0-pro-image",
+  "gemini-3.1-flash-image-thinking-low",
+  "gemini-3.1-flash-image-thinking-high",
 ];
-export interface FlowPicture { mimeType: string; data: string }
+export interface FlowPicture {
+  mimeType: string;
+  data: string;
+}
 export interface FlowOptions {
-  job: string; ratio: string; mode?: string; seconds?: number; size?: string;
-  source?: string; pictures?: FlowPicture[];
+  job: string;
+  ratio: string;
+  mode?: string;
+  seconds?: number;
+  size?: string;
+  source?: string;
+  pictures?: FlowPicture[];
 }
 function allowed(model: string) {
   return isAllowedVideoModel(model) || FLOW_IMAGES.includes(model);
@@ -48,11 +59,16 @@ export function isAllowedVideoModel(model: string): boolean {
 /** Reads model ids from either `{ models: [{ name: "models/x" }] }` or `{ data: [{ id: "x" }] }`. */
 export function parseModelIds(body: unknown): string[] {
   const root = asRecord(body);
-  const list = Array.isArray(root?.["models"]) ? root["models"] : Array.isArray(root?.["data"]) ? root["data"] : [];
+  const list = Array.isArray(root?.["models"])
+    ? root["models"]
+    : Array.isArray(root?.["data"])
+      ? root["data"]
+      : [];
   const ids: string[] = [];
   for (const item of list as unknown[]) {
     const rec = asRecord(item);
-    const raw = typeof item === "string" ? item : (asString(rec?.["id"]) ?? asString(rec?.["name"]));
+    const raw =
+      typeof item === "string" ? item : (asString(rec?.["id"]) ?? asString(rec?.["name"]));
     if (raw) ids.push(raw.replace(/^models\//, ""));
   }
   return ids;
@@ -69,7 +85,11 @@ export function parseFlowMedia(body: unknown): FlowMedia | null {
       const inline = asRecord(rec?.["inlineData"]) ?? asRecord(rec?.["inline_data"]);
       const data = asString(inline?.["data"]);
       if (data) {
-        return { type: "inline", mime: asString(inline?.["mimeType"]) ?? asString(inline?.["mime_type"]) ?? "", base64: data };
+        return {
+          type: "inline",
+          mime: asString(inline?.["mimeType"]) ?? asString(inline?.["mime_type"]) ?? "",
+          base64: data,
+        };
       }
       const file = asRecord(rec?.["fileData"]) ?? asRecord(rec?.["file_data"]);
       const uri = asString(file?.["fileUri"]) ?? asString(file?.["file_uri"]);
@@ -95,16 +115,27 @@ export function createFlowClient(opts: {
 
   return {
     async listModels() {
-      const out = await requestJson(fetchImpl, `${opts.baseUrl}/v1/models`, { method: "GET", headers }, 15_000);
-      if (out.type !== "response") return { ok: false, message: out.type === "timeout" ? "timed out" : "unreachable" };
-      if (out.status < 200 || out.status >= 300) return { ok: false, message: `HTTP ${out.status}` };
+      const out = await requestJson(
+        fetchImpl,
+        `${opts.baseUrl}/v1/models`,
+        { method: "GET", headers },
+        15_000,
+      );
+      if (out.type !== "response")
+        return { ok: false, message: out.type === "timeout" ? "timed out" : "unreachable" };
+      if (out.status < 200 || out.status >= 300)
+        return { ok: false, message: `HTTP ${out.status}` };
       return { ok: true, models: parseModelIds(out.body).filter(allowed) };
     },
 
     async generate(model, prompt, options) {
       const { pictures = [], ...scene } = options ?? {};
       if (!allowed(model)) {
-        return { kind: "rejected", code: "model_not_allowed", message: "This model is not on the allowlist" };
+        return {
+          kind: "rejected",
+          code: "model_not_allowed",
+          message: "This model is not on the allowlist",
+        };
       }
       const out = await requestJson(
         fetchImpl,
@@ -113,7 +144,9 @@ export function createFlowClient(opts: {
           method: "POST",
           headers: { ...headers, "Content-Type": "application/json" },
           body: JSON.stringify({
-            contents: [{ parts: [{ text: prompt }, ...pictures.map((inlineData) => ({ inlineData }))] }],
+            contents: [
+              { parts: [{ text: prompt }, ...pictures.map((inlineData) => ({ inlineData }))] },
+            ],
             ...(options ? { scene } : {}),
           }),
         },

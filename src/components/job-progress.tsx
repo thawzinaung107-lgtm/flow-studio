@@ -8,7 +8,9 @@ const MIN_WAIT_MS = 4_000;
 const MAX_WAIT_MS = 30_000;
 
 /** How long to wait before asking again, or false to stop: nothing is asked while nothing is in progress. */
-export function progressInterval(data: { waiting: number; nextInMs: number | null } | undefined): number | false {
+export function progressInterval(
+  data: { waiting: number; nextInMs: number | null } | undefined,
+): number | false {
   if (!data || data.waiting <= 0) return false;
   return Math.min(Math.max(data.nextInMs ?? 10_000, MIN_WAIT_MS), MAX_WAIT_MS);
 }

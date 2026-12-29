@@ -35,13 +35,25 @@ export type CatalogCheck = "supported" | "service_missing" | "quality_missing";
 const GROK_QUALITIES = ["standard", "medium", "plus", "quality"];
 
 /** Builds exactly the documented request body, or null for a combination we don't offer. */
-export function buildImageBody(req: Omit<ImageRequest, "idempotencyKey">): Record<string, string> | null {
+export function buildImageBody(
+  req: Omit<ImageRequest, "idempotencyKey">,
+): Record<string, string> | null {
   if (!["1:1", "16:9", "9:16", "4:3"].includes(req.aspectRatio)) return null;
   if (req.service === "chatgpt" && req.quality === "medium") {
-    return { prompt: req.prompt, service: "chatgpt", quality: "medium", aspectRatio: req.aspectRatio };
+    return {
+      prompt: req.prompt,
+      service: "chatgpt",
+      quality: "medium",
+      aspectRatio: req.aspectRatio,
+    };
   }
   if (req.service === "grok" && GROK_QUALITIES.includes(req.quality)) {
-    return { prompt: req.prompt, service: "grok", imageQuality: req.quality, aspectRatio: req.aspectRatio };
+    return {
+      prompt: req.prompt,
+      service: "grok",
+      imageQuality: req.quality,
+      aspectRatio: req.aspectRatio,
+    };
   }
   return null;
 }
@@ -62,7 +74,9 @@ function names(value: unknown): string[] {
   if (Array.isArray(value)) return value.flatMap(names);
   const rec = asRecord(value);
   if (!rec) return [];
-  return ["id", "name", "value", "key"].flatMap((k) => (typeof rec[k] === "string" ? [String(rec[k]).toLowerCase()] : []));
+  return ["id", "name", "value", "key"].flatMap((k) =>
+    typeof rec[k] === "string" ? [String(rec[k]).toLowerCase()] : [],
+  );
 }
 
 /**
@@ -71,7 +85,11 @@ function names(value: unknown): string[] {
  * from fields whose name contains "qualit". When either can't be found the answer is "missing",
  * so the caller refuses the job instead of guessing.
  */
-export function checkImageSupport(catalog: unknown, service: string, quality: string): CatalogCheck {
+export function checkImageSupport(
+  catalog: unknown,
+  service: string,
+  quality: string,
+): CatalogCheck {
   if (switchedOff(catalog, "image", service)) return "service_missing";
   const matches: Record<string, unknown>[] = [];
   const visit = (node: unknown, depth: number) => {
@@ -97,7 +115,8 @@ export function checkImageSupport(catalog: unknown, service: string, quality: st
   if (matches.length === 0) return "service_missing";
   for (const rec of matches) {
     for (const [key, value] of Object.entries(rec)) {
-      if (key.toLowerCase().includes("qualit") && names(value).includes(quality)) return "supported";
+      if (key.toLowerCase().includes("qualit") && names(value).includes(quality))
+        return "supported";
     }
   }
   return "quality_missing";
@@ -149,7 +168,9 @@ function httpsLink(raw: string): boolean {
  * only in a documented mode with its exact count (1 start frame, 2 in order for start and end,
  * 1 to 5 references) and are left out entirely for text.
  */
-export function buildVideoBody(req: VideoRequest): Record<string, string | number | string[]> | null {
+export function buildVideoBody(
+  req: VideoRequest,
+): Record<string, string | number | string[]> | null {
   if (req.service !== "veo" || req.modelFamily !== "omniFlash") return null;
   if (req.aspectRatio !== "16:9" && req.aspectRatio !== "9:16") return null;
   const inputs = asRecord(req.inputs);
@@ -160,7 +181,13 @@ export function buildVideoBody(req: VideoRequest): Record<string, string | numbe
   const voice = inputs["voice"];
   const description = inputs["voice_description"];
   if (voice !== undefined && voice !== "aria" && voice !== "helio") return null;
-  if (description !== undefined && (typeof description !== "string" || description.length === 0 || Array.from(description).length > 600)) return null;
+  if (
+    description !== undefined &&
+    (typeof description !== "string" ||
+      description.length === 0 ||
+      Array.from(description).length > 600)
+  )
+    return null;
   return {
     prompt: req.prompt,
     service: "veo",
@@ -181,7 +208,11 @@ const squash = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
  * that entry isn't documented, so any key or text naming it counts; when it can't be found the
  * answer is "missing" and the caller refuses the job instead of guessing.
  */
-export function checkVideoSupport(catalog: unknown, service: string, family: string): VideoCatalogCheck {
+export function checkVideoSupport(
+  catalog: unknown,
+  service: string,
+  family: string,
+): VideoCatalogCheck {
   if (switchedOff(catalog, "video", service)) return "service_missing";
   const root = asRecord(catalog);
   const data = asRecord(root?.["data"]) ?? root;
@@ -194,7 +225,10 @@ export function checkVideoSupport(catalog: unknown, service: string, family: str
     if (Array.isArray(node)) return node.some((n) => found(n, depth + 1));
     const rec = asRecord(node);
     if (!rec) return false;
-    return Object.entries(rec).some(([key, value]) => (squash(key) === want && value !== false && value !== null) || found(value, depth + 1));
+    return Object.entries(rec).some(
+      ([key, value]) =>
+        (squash(key) === want && value !== false && value !== null) || found(value, depth + 1),
+    );
   };
   return found(entry, 0) ? "supported" : "family_missing";
 }
@@ -205,7 +239,8 @@ export function pollDelayMs(headers: Headers, body: unknown, nowMs: number): num
   const data = asRecord(root?.["data"]) ?? root;
   const candidates: number[] = [];
   const job = asRecord(data?.["job"]);
-  for (const v of [job?.["poll_after_ms"], data?.["poll_after_ms"], root?.["poll_after_ms"]]) if (typeof v === "number") candidates.push(v);
+  for (const v of [job?.["poll_after_ms"], data?.["poll_after_ms"], root?.["poll_after_ms"]])
+    if (typeof v === "number") candidates.push(v);
   const header = headers.get("x-poll-after-ms");
   if (header && /^\d+$/.test(header.trim())) candidates.push(Number(header.trim()));
   const retry = headers.get("retry-after")?.trim();
@@ -219,7 +254,18 @@ export function pollDelayMs(headers: Headers, body: unknown, nowMs: number): num
 
 // ───────────── Job status (images and video share GET /public/v1/jobs/{id}) ─────────────
 
-const PENDING_WORDS = ["queued", "pending", "submitted", "accepted", "waiting", "processing", "running", "in_progress", "generating", "started"];
+const PENDING_WORDS = [
+  "queued",
+  "pending",
+  "submitted",
+  "accepted",
+  "waiting",
+  "processing",
+  "running",
+  "in_progress",
+  "generating",
+  "started",
+];
 const SUCCESS_WORDS = ["completed", "succeeded", "success", "done", "finished"];
 const FAILED_WORDS = ["failed", "error", "errored", "canceled", "cancelled"];
 
@@ -235,7 +281,11 @@ function firstLink(scopes: (Record<string, unknown> | null)[], fields: string[])
     if (!scope) continue;
     for (const field of fields) {
       const value = scope[field];
-      const link = asString(value) ?? (Array.isArray(value) ? asString(value.find((v) => typeof v === "string" && v.length > 0)) : null);
+      const link =
+        asString(value) ??
+        (Array.isArray(value)
+          ? asString(value.find((v) => typeof v === "string" && v.length > 0))
+          : null);
       if (link) return link;
     }
   }
@@ -258,23 +308,49 @@ export function readJobStatus(body: unknown, kind: "image" | "video"): JobStatus
   const root = asRecord(body);
   const inner = asRecord(root?.["data"]);
   const holder =
-    [root, inner, asRecord(root?.["job"]), asRecord(inner?.["job"])].find((r) => typeof r?.["status"] === "string" && r["status"].length > 0) ?? null;
+    [root, inner, asRecord(root?.["job"]), asRecord(inner?.["job"])].find(
+      (r) => typeof r?.["status"] === "string" && r["status"].length > 0,
+    ) ?? null;
   if (!holder) return { state: "unrecognized", reason: "answer without a status" };
-  const status = String(holder["status"]).trim().toLowerCase().replace(/[\s-]+/g, "_");
+  const status = String(holder["status"])
+    .trim()
+    .toLowerCase()
+    .replace(/[\s-]+/g, "_");
   const result = asRecord(holder["result"]) ?? asRecord(holder["output"]);
   if (PENDING_WORDS.includes(status)) return { state: "pending" };
   if (SUCCESS_WORDS.includes(status)) {
     const url = firstLink([result, holder], LINK_FIELDS[kind]);
-    return url ? { state: "completed", url } : { state: "unrecognized", reason: `finished without ${kind === "image" ? "an image" : "a video"} link we recognise` };
+    return url
+      ? { state: "completed", url }
+      : {
+          state: "unrecognized",
+          reason: `finished without ${kind === "image" ? "an image" : "a video"} link we recognise`,
+        };
   }
   if (FAILED_WORDS.includes(status)) {
     const error = asRecord(result?.["error"]) ?? asRecord(holder["error"]);
-    const fallback = kind === "image" ? "The provider could not make this image" : "The provider could not make this video";
+    const fallback =
+      kind === "image"
+        ? "The provider could not make this image"
+        : "The provider could not make this video";
     return {
       state: "failed",
-      code: asString(result?.["code"]) ?? asString(error?.["code"]) ?? asString(holder["code"]) ?? "provider_failed",
-      message: (asString(result?.["error"]) ?? asString(error?.["message"]) ?? asString(holder["error"]) ?? asString(result?.["message"]) ?? fallback).slice(0, 300),
-      retryable: result?.["retryable"] === true || error?.["retryable"] === true || holder["retryable"] === true,
+      code:
+        asString(result?.["code"]) ??
+        asString(error?.["code"]) ??
+        asString(holder["code"]) ??
+        "provider_failed",
+      message: (
+        asString(result?.["error"]) ??
+        asString(error?.["message"]) ??
+        asString(holder["error"]) ??
+        asString(result?.["message"]) ??
+        fallback
+      ).slice(0, 300),
+      retryable:
+        result?.["retryable"] === true ||
+        error?.["retryable"] === true ||
+        holder["retryable"] === true,
     };
   }
   return { state: "unrecognized", reason: `unknown status "${status.slice(0, 40)}"` };
@@ -285,61 +361,102 @@ function acceptedJobId(body: unknown): string | null {
   const root = asRecord(body);
   const data = asRecord(root?.["data"]) ?? root;
   const job = asRecord(data?.["job"]);
-  return asString(data?.["job_id"]) ?? asString(data?.["jobId"]) ?? asString(job?.["job_id"]) ?? asString(job?.["id"]);
+  return (
+    asString(data?.["job_id"]) ??
+    asString(data?.["jobId"]) ??
+    asString(job?.["job_id"]) ??
+    asString(job?.["id"])
+  );
 }
 
 export interface TopApi {
   listModels(): Promise<{ ok: true; catalog: unknown } | { ok: false; message: string }>;
-  generate(req: ImageRequest): Promise<DispatchOutcome<{ jobId: string; pollAfterMs: number | null }>>;
+  generate(
+    req: ImageRequest,
+  ): Promise<DispatchOutcome<{ jobId: string; pollAfterMs: number | null }>>;
   getJob(jobId: string): Promise<PollOutcome>;
-  generateVideo(req: VideoRequest): Promise<DispatchOutcome<{ jobId: string; pollAfterMs: number | null }>>;
+  generateVideo(
+    req: VideoRequest,
+  ): Promise<DispatchOutcome<{ jobId: string; pollAfterMs: number | null }>>;
   getVideoJob(jobId: string): Promise<VideoPollOutcome>;
 }
 
-export function createTopApi(opts: { apiKey: string; fetchImpl?: FetchLike; timeoutMs?: number }): TopApi {
+export function createTopApi(opts: {
+  apiKey: string;
+  fetchImpl?: FetchLike;
+  timeoutMs?: number;
+}): TopApi {
   const fetchImpl: FetchLike = opts.fetchImpl ?? ((input, init) => fetch(input, init));
   const timeoutMs = opts.timeoutMs ?? 30_000;
   const headers = { Authorization: `Bearer ${opts.apiKey}`, Accept: "application/json" };
 
   return {
     async listModels() {
-      const out = await requestJson(fetchImpl, `${TOPAPI_BASE}/public/v1/models`, { method: "GET", headers }, timeoutMs);
+      const out = await requestJson(
+        fetchImpl,
+        `${TOPAPI_BASE}/public/v1/models`,
+        { method: "GET", headers },
+        timeoutMs,
+      );
       if (out.type !== "response") return { ok: false, message: "model list unreachable" };
-      if (out.status < 200 || out.status >= 300) return { ok: false, message: `model list HTTP ${out.status}` };
+      if (out.status < 200 || out.status >= 300)
+        return { ok: false, message: `model list HTTP ${out.status}` };
       return { ok: true, catalog: out.body };
     },
 
     async generate(req) {
       const body = buildImageBody(req);
-      if (!body || !UUID.test(req.idempotencyKey)) return { kind: "rejected", code: "unsupported_request", message: "Unsupported service or quality" };
+      if (!body || !UUID.test(req.idempotencyKey))
+        return {
+          kind: "rejected",
+          code: "unsupported_request",
+          message: "Unsupported service or quality",
+        };
       const out = await requestJson(
         fetchImpl,
         `${TOPAPI_BASE}/public/v1/image/generate`,
         {
           method: "POST",
-          headers: { ...headers, "Content-Type": "application/json", "Idempotency-Key": req.idempotencyKey },
+          headers: {
+            ...headers,
+            "Content-Type": "application/json",
+            "Idempotency-Key": req.idempotencyKey,
+          },
           body: JSON.stringify(body),
         },
         timeoutMs,
       );
       // 409: a request with this key is already in progress. Work may exist, so nothing is refunded or resent.
       if (out.type === "response" && out.status === 409) {
-        return { kind: "uncertain", reason: "provider says a request with this key is already in progress" };
+        return {
+          kind: "uncertain",
+          reason: "provider says a request with this key is already in progress",
+        };
       }
       const failure = classifyFailure(out);
       if (failure) return failure;
       if (out.type !== "response") return { kind: "uncertain", reason: "no answer" };
       const jobId = acceptedJobId(out.body);
       // Accepted without an id we can track: work may be running, so it is not safe to resend.
-      if (!jobId) return { kind: "uncertain", reason: "provider accepted the request without a job id" };
-      return { kind: "accepted", value: { jobId, pollAfterMs: pollDelayMs(out.headers, out.body, Date.now()) } };
+      if (!jobId)
+        return { kind: "uncertain", reason: "provider accepted the request without a job id" };
+      return {
+        kind: "accepted",
+        value: { jobId, pollAfterMs: pollDelayMs(out.headers, out.body, Date.now()) },
+      };
     },
 
     async getJob(jobId) {
-      const out = await requestJson(fetchImpl, `${TOPAPI_BASE}/public/v1/jobs/${encodeURIComponent(jobId)}`, { method: "GET", headers }, timeoutMs);
+      const out = await requestJson(
+        fetchImpl,
+        `${TOPAPI_BASE}/public/v1/jobs/${encodeURIComponent(jobId)}`,
+        { method: "GET", headers },
+        timeoutMs,
+      );
       if (out.type !== "response") return { state: "unknown", reason: out.type, pollAfterMs: null };
       const wait = pollDelayMs(out.headers, out.body, Date.now());
-      if (out.status < 200 || out.status >= 300) return { state: "unknown", reason: `HTTP ${out.status}`, pollAfterMs: wait };
+      if (out.status < 200 || out.status >= 300)
+        return { state: "unknown", reason: `HTTP ${out.status}`, pollAfterMs: wait };
       const read = readJobStatus(out.body, "image");
       if (read.state === "pending") return { state: "pending", pollAfterMs: wait };
       if (read.state === "completed") return { state: "completed", imageUrl: read.url };
@@ -349,28 +466,43 @@ export function createTopApi(opts: { apiKey: string; fetchImpl?: FetchLike; time
     async generateVideo(req) {
       const body = buildVideoBody(req);
       if (!body || !UUID.test(req.idempotencyKey)) {
-        return { kind: "rejected", code: "unsupported_request", message: "Unsupported video settings" };
+        return {
+          kind: "rejected",
+          code: "unsupported_request",
+          message: "Unsupported video settings",
+        };
       }
       const out = await requestJson(
         fetchImpl,
         `${TOPAPI_BASE}/public/v1/video/generate`,
         {
           method: "POST",
-          headers: { ...headers, "Content-Type": "application/json", "Idempotency-Key": req.idempotencyKey },
+          headers: {
+            ...headers,
+            "Content-Type": "application/json",
+            "Idempotency-Key": req.idempotencyKey,
+          },
           body: JSON.stringify(body),
         },
         timeoutMs,
       );
       // 409: a request with this key is already in progress. Work may exist, so nothing is refunded or resent.
       if (out.type === "response" && out.status === 409) {
-        return { kind: "uncertain", reason: "provider says a request with this key is already in progress" };
+        return {
+          kind: "uncertain",
+          reason: "provider says a request with this key is already in progress",
+        };
       }
       const failure = classifyFailure(out);
       if (failure) return failure;
       if (out.type !== "response") return { kind: "uncertain", reason: "no answer" };
       const jobId = acceptedJobId(out.body);
-      if (!jobId) return { kind: "uncertain", reason: "provider accepted the request without a job id" };
-      return { kind: "accepted", value: { jobId, pollAfterMs: pollDelayMs(out.headers, out.body, Date.now()) } };
+      if (!jobId)
+        return { kind: "uncertain", reason: "provider accepted the request without a job id" };
+      return {
+        kind: "accepted",
+        value: { jobId, pollAfterMs: pollDelayMs(out.headers, out.body, Date.now()) },
+      };
     },
 
     async getVideoJob(jobId) {
@@ -382,7 +514,8 @@ export function createTopApi(opts: { apiKey: string; fetchImpl?: FetchLike; time
       );
       if (out.type !== "response") return { state: "unknown", reason: out.type, pollAfterMs: null };
       const wait = pollDelayMs(out.headers, out.body, Date.now());
-      if (out.status < 200 || out.status >= 300) return { state: "unknown", reason: `HTTP ${out.status}`, pollAfterMs: wait };
+      if (out.status < 200 || out.status >= 300)
+        return { state: "unknown", reason: `HTTP ${out.status}`, pollAfterMs: wait };
       const read = readJobStatus(out.body, "video");
       if (read.state === "pending") return { state: "pending", pollAfterMs: wait };
       if (read.state === "completed") return { state: "completed", videoUrl: read.url };

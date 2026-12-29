@@ -3,7 +3,12 @@
 // so switching storage never changes a job row. Links are issued here, server-side,
 // only for paths inside the signed-in owner's own folder.
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
-import { providerTestsRoot, testFiles, testRuns, type ProviderTestItem } from "@/lib/provider-tests";
+import {
+  providerTestsRoot,
+  testFiles,
+  testRuns,
+  type ProviderTestItem,
+} from "@/lib/provider-tests";
 import { r2Env } from "./env.server";
 import { presignGet, r2List, r2Put } from "./r2.server";
 
@@ -22,7 +27,9 @@ export async function uploadMedia(path: string, bytes: Uint8Array, mime: string)
       return false;
     }
   }
-  const { error } = await supabaseAdmin.storage.from("media").upload(path, bytes, { contentType: mime, upsert: true });
+  const { error } = await supabaseAdmin.storage
+    .from("media")
+    .upload(path, bytes, { contentType: mime, upsert: true });
   return !error;
 }
 
@@ -34,7 +41,9 @@ export async function mediaLinks(userId: string, paths: string[]): Promise<Recor
   if (r2) return Object.fromEntries(own.map((p) => [p, presignGet(r2, p, 3600)]));
   const { data, error } = await supabaseAdmin.storage.from("media").createSignedUrls(own, 3600);
   if (error || !data) return {};
-  return Object.fromEntries(data.flatMap((d) => (d.path && d.signedUrl ? [[d.path, d.signedUrl]] : [])));
+  return Object.fromEntries(
+    data.flatMap((d) => (d.path && d.signedUrl ? [[d.path, d.signedUrl]] : [])),
+  );
 }
 
 /** A 2-minute download link for one of the owner's own files, or null. */
@@ -43,7 +52,9 @@ export async function mediaDownloadLink(userId: string, path: string): Promise<s
   const name = `flow-studio-${path.split("/").pop() ?? "result"}`;
   const r2 = r2Env();
   if (r2) return presignGet(r2, path, 120, { downloadName: name });
-  const { data, error } = await supabaseAdmin.storage.from("media").createSignedUrl(path, 120, { download: name });
+  const { data, error } = await supabaseAdmin.storage
+    .from("media")
+    .createSignedUrl(path, 120, { download: name });
   return error || !data ? null : data.signedUrl;
 }
 
@@ -54,7 +65,10 @@ export async function listProviderTests(userId: string): Promise<ProviderTestIte
   const r2 = r2Env();
   if (r2) {
     const objects = await r2List(r2, `${root}/`);
-    const byRun = new Map<string, { name: string; id: string; created_at: string | null; metadata: { size: number | null } }[]>();
+    const byRun = new Map<
+      string,
+      { name: string; id: string; created_at: string | null; metadata: { size: number | null } }[]
+    >();
     for (const o of objects) {
       const rest = o.key.slice(root.length + 1);
       const [run, name, extra] = rest.split("/");
@@ -63,7 +77,9 @@ export async function listProviderTests(userId: string): Promise<ProviderTestIte
       list.push({ name, id: o.key, created_at: o.lastModified, metadata: { size: o.size } });
       byRun.set(run, list);
     }
-    return [...byRun.keys()].sort((a, b) => b.localeCompare(a)).slice(0, 20)
+    return [...byRun.keys()]
+      .sort((a, b) => b.localeCompare(a))
+      .slice(0, 20)
       .flatMap((run) => testFiles(root, run, byRun.get(run) ?? []));
   }
   const bucket = supabaseAdmin.storage.from("media");
@@ -71,7 +87,10 @@ export async function listProviderTests(userId: string): Promise<ProviderTestIte
   if (top.error) throw new Error("Provider test files could not be loaded");
   const found: ProviderTestItem[] = [];
   for (const run of testRuns(top.data)) {
-    const files = await bucket.list(`${root}/${run}`, { limit: 50, sortBy: { column: "name", order: "asc" } });
+    const files = await bucket.list(`${root}/${run}`, {
+      limit: 50,
+      sortBy: { column: "name", order: "asc" },
+    });
     if (files.error) throw new Error("Provider test files could not be loaded");
     found.push(...testFiles(root, run, files.data));
   }

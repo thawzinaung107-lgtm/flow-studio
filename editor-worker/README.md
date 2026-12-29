@@ -24,17 +24,16 @@ upload) only.
 
 ## Render backend
 
-Editor rendering uses Docker Cloud Sandbox by default. Set `RENDER_BACKEND=cpanel`
-only as an operational fallback; it runs the same `render.py` and FFmpeg in the
-cPanel process and therefore uses cPanel memory. The Docker credentials remain
-required for editor analysis/transcription.
+Editor rendering runs only in Docker Cloud Sandboxes. The web host coordinates
+jobs and never runs the renderer. Legacy RENDER_BACKEND values are ignored.
+Missing Docker or R2 configuration prevents a render from being claimed.
+Docker errors never trigger a local retry.
 
 Required server environment variables:
 
 - `DOCKER_ID`
 - `DOCKER_PAT`
 - `EDITOR_WORKER_SNAPSHOT` (optional; the existing snapshot is the default)
-- `RENDER_BACKEND` (`docker` by default, or `cpanel` for the local fallback)
 - `R2_ACCOUNT_ID`
 - `R2_ACCESS_KEY_ID`
 - `R2_SECRET_ACCESS_KEY`

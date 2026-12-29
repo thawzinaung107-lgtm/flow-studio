@@ -10,7 +10,9 @@ const PREVIEW_SECONDS = 120;
 export const DISPATCH_LINK_SECONDS = 900;
 
 function field<T>(obj: unknown, key: string): T | undefined {
-  return obj && typeof obj === "object" ? ((obj as Record<string, unknown>)[key] as T | undefined) : undefined;
+  return obj && typeof obj === "object"
+    ? ((obj as Record<string, unknown>)[key] as T | undefined)
+    : undefined;
 }
 
 export type UploadResult = { ok: true; id: string } | { ok: false; code: string };
@@ -22,9 +24,16 @@ export async function uploadInput(userId: string, file: File): Promise<UploadRes
   if (!checked.ok) return checked;
 
   const path = `${userId}/${crypto.randomUUID()}.${INPUT_EXT[checked.mime]}`;
-  const up = await supabaseAdmin.storage.from(BUCKET).upload(path, bytes, { contentType: checked.mime, upsert: false });
+  const up = await supabaseAdmin.storage
+    .from(BUCKET)
+    .upload(path, bytes, { contentType: checked.mime, upsert: false });
   if (up.error) throw new Error("The image could not be stored");
-  const res = await supabaseAdmin.rpc("register_video_input", { _user: userId, _path: path, _mime: checked.mime, _bytes: bytes.length });
+  const res = await supabaseAdmin.rpc("register_video_input", {
+    _user: userId,
+    _path: path,
+    _mime: checked.mime,
+    _bytes: bytes.length,
+  });
   const id = field<string>(res.data, "id");
   if (res.error || field<boolean>(res.data, "ok") !== true || !id) {
     await supabaseAdmin.storage.from(BUCKET).remove([path]);
@@ -39,16 +48,27 @@ async function sign(paths: string[], seconds: number): Promise<Map<string, strin
   const { data, error } = await supabaseAdmin.storage.from(BUCKET).createSignedUrls(paths, seconds);
   if (error || !data) return null;
   const out = new Map<string, string>();
-  for (const row of data) if (row.path && row.signedUrl && !row.error) out.set(row.path, row.signedUrl);
+  for (const row of data)
+    if (row.path && row.signedUrl && !row.error) out.set(row.path, row.signedUrl);
   return out;
 }
 
 /** Thumbnails for the caller's own images. Ids that are gone or belong to someone else are left out. */
-export async function inputLinks(userId: string, ids: string[]): Promise<{ id: string; url: string }[]> {
+export async function inputLinks(
+  userId: string,
+  ids: string[],
+): Promise<{ id: string; url: string }[]> {
   if (ids.length === 0) return [];
-  const { data, error } = await supabaseAdmin.from("video_inputs").select("id, path").eq("user_id", userId).in("id", ids);
+  const { data, error } = await supabaseAdmin
+    .from("video_inputs")
+    .select("id, path")
+    .eq("user_id", userId)
+    .in("id", ids);
   if (error) throw new Error("Could not load your images");
-  const links = await sign(data.map((r) => r.path), PREVIEW_SECONDS);
+  const links = await sign(
+    data.map((r) => r.path),
+    PREVIEW_SECONDS,
+  );
   if (!links) throw new Error("Could not load your images");
   return data.flatMap((r) => {
     const url = links.get(r.path);
@@ -56,23 +76,32 @@ export async function inputLinks(userId: string, ids: string[]): Promise<{ id: s
   });
 }
 
-export async function removeInput(userId: string, id: string): Promise<{ ok: true } | { ok: false; code: string }> {
+export async function removeInput(
+  userId: string,
+  id: string,
+): Promise<{ ok: true } | { ok: false; code: string }> {
   const res = await supabaseAdmin.rpc("delete_video_input", { _user: userId, _id: id });
   if (res.error) throw new Error("The image could not be removed");
   const path = field<string>(res.data, "path");
-  if (field<boolean>(res.data, "ok") !== true || !path) return { ok: false, code: field<string>(res.data, "code") ?? "not_found" };
+  if (field<boolean>(res.data, "ok") !== true || !path)
+    return { ok: false, code: field<string>(res.data, "code") ?? "not_found" };
   await supabaseAdmin.storage.from(BUCKET).remove([path]);
   return { ok: true };
 }
 
-export type DispatchLinks = { ok: true; urls: string[] } | { ok: false; reason: "missing" | "unavailable" };
+export type DispatchLinks =
+  { ok: true; urls: string[] } | { ok: false; reason: "missing" | "unavailable" };
 
 /**
  * Fresh links for one job's images, in the stored order, only for files owned by the job's owner.
  * "missing" means a file is gone for good; "unavailable" means signing failed and may work later.
  */
 export async function dispatchLinks(ownerId: string, ids: string[]): Promise<DispatchLinks> {
-  const { data, error } = await supabaseAdmin.from("video_inputs").select("id, path").eq("user_id", ownerId).in("id", ids);
+  const { data, error } = await supabaseAdmin
+    .from("video_inputs")
+    .select("id, path")
+    .eq("user_id", ownerId)
+    .in("id", ids);
   if (error) return { ok: false, reason: "unavailable" };
   const pathById = new Map(data.map((r) => [r.id, r.path]));
   const paths = ids.map((id) => pathById.get(id));
@@ -87,18 +116,23 @@ export async function dispatchLinks(ownerId: string, ids: string[]): Promise<Dis
 /** Inline only the caller's own files in the exact requested order. */
 export async function inlineInputs(user: string, ids: string[]) {
   if (ids.length > 3 || new Set(ids).size !== ids.length) throw new Error("Invalid inputs");
-  const {data,error} = await supabaseAdmin.from("video_inputs").select("id,path").eq("user_id",user).in("id",ids);
+  const { data, error } = await supabaseAdmin
+    .from("video_inputs")
+    .select("id,path")
+    .eq("user_id", user)
+    .in("id", ids);
   if (error || data.length !== ids.length) throw new Error("Missing input");
   const result = [];
   for (const id of ids) {
-    const path = data.find(r => r.id === id)?.path;
-    if (!path?.startsWith(user+"/")) throw new Error("Invalid input");
+    const path = data.find((r) => r.id === id)?.path;
+    if (!path?.startsWith(user + "/")) throw new Error("Invalid input");
     const blob = await supabaseAdmin.storage.from(BUCKET).download(path);
-    if (blob.error || !blob.data || blob.data.size > MAX_INPUT_BYTES) throw new Error("Missing input");
+    if (blob.error || !blob.data || blob.data.size > MAX_INPUT_BYTES)
+      throw new Error("Missing input");
     const bytes = Buffer.from(await blob.data.arrayBuffer());
     const check = checkInputImage(bytes);
     if (!check.ok) throw new Error("Invalid input");
-    result.push({mimeType:check.mime,data:bytes.toString("base64")});
+    result.push({ mimeType: check.mime, data: bytes.toString("base64") });
   }
   return result;
 }

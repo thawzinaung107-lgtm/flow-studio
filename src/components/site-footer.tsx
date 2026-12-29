@@ -9,9 +9,16 @@ const pages = [
 export function SiteFooter() {
   return (
     <footer className="mx-auto w-full max-w-6xl px-3 sm:px-5">
-      <nav aria-label="Resources" className="flex flex-wrap items-center justify-center gap-x-5 border-t py-3 text-sm text-muted-foreground">
+      <nav
+        aria-label="Resources"
+        className="flex flex-wrap items-center justify-center gap-x-5 border-t py-3 text-sm text-muted-foreground"
+      >
         {pages.map(({ to, label }) => (
-          <Link key={to} to={to} className="focus-ring inline-flex min-h-10 items-center rounded hover:text-primary data-[status=active]:text-primary">
+          <Link
+            key={to}
+            to={to}
+            className="focus-ring inline-flex min-h-10 items-center rounded hover:text-primary data-[status=active]:text-primary"
+          >
             {label}
           </Link>
         ))}

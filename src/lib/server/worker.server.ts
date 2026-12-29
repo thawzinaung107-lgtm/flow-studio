@@ -55,13 +55,22 @@ export interface WorkerStore {
    * The same atomic claim, limited to one person's own due TopAPI jobs. Used when that person's
    * open, signed-in app moves their work forward; it can never hand out anyone else's job.
    */
-  claimOwn(userId: string, workerId: string, limit: number, leaseSeconds: number): Promise<JobRow[]>;
+  claimOwn(
+    userId: string,
+    workerId: string,
+    limit: number,
+    leaseSeconds: number,
+  ): Promise<JobRow[]>;
   getSettings(): Promise<WorkerSettings>;
   /** Compare-and-set queued → dispatching. True for exactly one caller, once, per job. */
   markDispatching(jobId: string, workerId: string, sandboxId: string | null): Promise<boolean>;
   markRunning(jobId: string, providerJobId: string, nextRunAt: Date): Promise<void>;
   /** Put the job back for a later look. Never used after a dispatch whose outcome is unknown. */
-  reschedule(jobId: string, nextRunAt: Date, patch: { attempts?: number; poll_count?: number; note?: string }): Promise<void>;
+  reschedule(
+    jobId: string,
+    nextRunAt: Date,
+    patch: { attempts?: number; poll_count?: number; note?: string },
+  ): Promise<void>;
   holdForReview(jobId: string, code: string, message: string, uncertain: boolean): Promise<void>;
   finalize(
     jobId: string,
@@ -85,7 +94,10 @@ export interface MediaSink {
  */
 export interface InputSigner {
   inlineFor?(job: JobRow, ids: string[]): Promise<FlowPicture[]>;
-  linksFor(job: JobRow, ids: string[]): Promise<{ ok: true; urls: string[] } | { ok: false; reason: "missing" | "unavailable" }>;
+  linksFor(
+    job: JobRow,
+    ids: string[],
+  ): Promise<{ ok: true; urls: string[] } | { ok: false; reason: "missing" | "unavailable" }>;
 }
 
 export interface WorkerDeps {
@@ -128,23 +140,42 @@ export async function runTick(deps: WorkerDeps, limit = 5): Promise<TickReport> 
  * compare-and-set rules as the background worker, so the two (or two open tabs) can never send
  * or settle the same job twice. Flow2API work and other people's jobs are never touched here.
  */
-export async function runOwnerTick(deps: WorkerDeps, userId: string, limit = LIMITS.ownerBatch): Promise<TickReport> {
-  const claimed = await deps.store.claimOwn(userId, deps.workerId, Math.min(Math.max(limit, 1), LIMITS.ownerBatch), LIMITS.leaseSeconds);
+export async function runOwnerTick(
+  deps: WorkerDeps,
+  userId: string,
+  limit = LIMITS.ownerBatch,
+): Promise<TickReport> {
+  const claimed = await deps.store.claimOwn(
+    userId,
+    deps.workerId,
+    Math.min(Math.max(limit, 1), LIMITS.ownerBatch),
+    LIMITS.leaseSeconds,
+  );
   const own = claimed.filter((job) => job.user_id === userId && job.provider === "topapi");
   // The database already limits the claim; anything else is handed straight back, untouched.
-  for (const job of claimed) if (!own.includes(job)) await deps.store.reschedule(job.id, deps.now(), {});
+  for (const job of claimed)
+    if (!own.includes(job)) await deps.store.reschedule(job.id, deps.now(), {});
   return { recovered: 0, ...(await processClaimed(deps, own)) };
 }
 
-async function processClaimed(deps: WorkerDeps, jobs: JobRow[]): Promise<{ claimed: number; results: Record<string, number> }> {
+async function processClaimed(
+  deps: WorkerDeps,
+  jobs: JobRow[],
+): Promise<{ claimed: number; results: Record<string, number> }> {
   const results: Record<string, number> = {};
   if (jobs.length === 0) return { claimed: 0, results };
 
   const settings = await deps.store.getSettings();
-  let catalog: Promise<{ ok: true; catalog: unknown } | { ok: false; message: string }> | null = null;
-  const getCatalog = () => (catalog ??= deps.topapi ? deps.topapi.listModels() : Promise.resolve({ ok: false as const, message: "not configured" }));
+  let catalog: Promise<{ ok: true; catalog: unknown } | { ok: false; message: string }> | null =
+    null;
+  const getCatalog = () =>
+    (catalog ??= deps.topapi
+      ? deps.topapi.listModels()
+      : Promise.resolve({ ok: false as const, message: "not configured" }));
 
-  const settled = await Promise.allSettled(jobs.map((job) => processJob(deps, settings, job, getCatalog)));
+  const settled = await Promise.allSettled(
+    jobs.map((job) => processJob(deps, settings, job, getCatalog)),
+  );
   for (const outcome of settled) {
     const key = outcome.status === "fulfilled" ? outcome.value : "worker_error";
     results[key] = (results[key] ?? 0) + 1;
@@ -164,25 +195,38 @@ async function processJob(
     if (route === "premium_video" || route === "premium_image") return processPremium(deps, job);
     if (route === "topapi_image") return pollImage(deps, job);
     if (route === "topapi_video") return pollTopapiVideo(deps, job);
-    await deps.store.holdForReview(job.id, "unexpected_state", "This job is marked running but its provider has nothing to check.", false);
+    await deps.store.holdForReview(
+      job.id,
+      "unexpected_state",
+      "This job is marked running but its provider has nothing to check.",
+      false,
+    );
     return "needs_review";
   }
   if (job.status !== "queued" || job.dispatch_state !== "none") return "skipped";
   if (!route) {
     // Nothing was sent, so the credits go back. It is never handed to a different provider.
-    await deps.store.finalize(job.id, "failed", { code: "unknown_provider", message: "This job's provider is not supported" });
+    await deps.store.finalize(job.id, "failed", {
+      code: "unknown_provider",
+      message: "This job's provider is not supported",
+    });
     return "failed_refunded";
   }
 
   const switchOn =
-    (route === "topapi_image" || route === "flow_image" || route === "jcsdo_image" || route === "premium_image")
+    route === "topapi_image" ||
+    route === "flow_image" ||
+    route === "jcsdo_image" ||
+    route === "premium_image"
       ? settings.image_generation_enabled
       : route === "flow_video" || route === "premium_video"
         ? settings.video_generation_enabled
         : settings.video_generation_enabled && settings.topapi_video_enabled;
   if (!settings.commercial_terms_verified || !switchOn) {
     // Switched off after the job was queued: wait, call nothing. The owner can still cancel.
-    await deps.store.reschedule(job.id, later(deps.now(), 120), { note: "Waiting: generation is switched off" });
+    await deps.store.reschedule(job.id, later(deps.now(), 120), {
+      note: "Waiting: generation is switched off",
+    });
     return "held_disabled";
   }
   if (route === "premium_video" || route === "premium_image") return processPremium(deps, job);
@@ -192,10 +236,22 @@ async function processJob(
   return dispatchVideo(deps, job);
 }
 
-type Route = "premium_image" | "premium_video" | "jcsdo_image" | "flow_image" | "topapi_image" | "topapi_video" | "flow_video";
-export function routeOf(job: Pick<JobRow, "kind" | "provider"> & {provider_model?: string|null}): Route | null {
+type Route =
+  | "premium_image"
+  | "premium_video"
+  | "jcsdo_image"
+  | "flow_image"
+  | "topapi_image"
+  | "topapi_video"
+  | "flow_video";
+export function routeOf(
+  job: Pick<JobRow, "kind" | "provider"> & { provider_model?: string | null },
+): Route | null {
   if (job.provider === "jcsdo" && job.kind === "video") return "premium_video";
-  if (job.provider === "jcsdo" && job.kind === "image") return MODELS.some(m=>m.kind==="image" && m.id===job.provider_model) ? "premium_image" : "jcsdo_image";
+  if (job.provider === "jcsdo" && job.kind === "image")
+    return MODELS.some((m) => m.kind === "image" && m.id === job.provider_model)
+      ? "premium_image"
+      : "jcsdo_image";
   if (job.provider === "topapi" && job.kind === "image") return "topapi_image";
   if (job.provider === "topapi" && job.kind === "video") return "topapi_video";
   if (job.provider === "flow2api" && job.kind === "image") return "flow_image";
@@ -205,8 +261,16 @@ export function routeOf(job: Pick<JobRow, "kind" | "provider"> & {provider_model
 
 async function dispatchJcsdo(deps: WorkerDeps, job: JobRow): Promise<string> {
   const { store, jcsdo } = deps;
-  if (!jcsdo || job.provider_model !== JPI_MODEL || job.provider_quality !== JPI_QUALITY || !job.aspect_ratio) {
-    await store.finalize(job.id, "failed", { code: "jpi_disabled", message: "Image recovery is unavailable." });
+  if (
+    !jcsdo ||
+    job.provider_model !== JPI_MODEL ||
+    job.provider_quality !== JPI_QUALITY ||
+    !job.aspect_ratio
+  ) {
+    await store.finalize(job.id, "failed", {
+      code: "jpi_disabled",
+      message: "Image recovery is unavailable.",
+    });
     return "failed_refunded";
   }
   if (!(await store.markDispatching(job.id, deps.workerId, null))) return "skipped";
@@ -219,14 +283,23 @@ async function dispatchJcsdo(deps: WorkerDeps, job: JobRow): Promise<string> {
     if (response.kind === "accepted") {
       const media = await deps.media.saveFromUrl(job, response.value, []);
       if (media.ok) {
-        await store.finalize(job.id, "succeeded", { path: media.path, mime: media.mime, bytes: media.bytes });
+        await store.finalize(job.id, "succeeded", {
+          path: media.path,
+          mime: media.mime,
+          bytes: media.bytes,
+        });
         return "succeeded";
       }
     }
   } catch {
     // A lost response or failed media save may still have spent provider credits.
   }
-  await store.holdForReview(job.id, "jpi_unconfirmed", "Check the provider result before any retry.", true);
+  await store.holdForReview(
+    job.id,
+    "jpi_unconfirmed",
+    "Check the provider result before any retry.",
+    true,
+  );
   return "needs_review";
 }
 
@@ -243,7 +316,9 @@ async function dispatchImage(
 ): Promise<string> {
   const { store, topapi } = deps;
   if (!topapi) {
-    await store.reschedule(job.id, later(deps.now(), 300), { note: "Waiting: image provider is not connected" });
+    await store.reschedule(job.id, later(deps.now(), 300), {
+      note: "Waiting: image provider is not connected",
+    });
     return "held_unconfigured";
   }
   const service = job.provider_service ?? "";
@@ -253,10 +328,15 @@ async function dispatchImage(
   const catalog = await getCatalog();
   if (!catalog.ok) {
     if (job.attempts + 1 >= LIMITS.maxCatalogAttempts) {
-      await store.finalize(job.id, "failed", { code: "catalog_unavailable", message: "The image provider's model list could not be read" });
+      await store.finalize(job.id, "failed", {
+        code: "catalog_unavailable",
+        message: "The image provider's model list could not be read",
+      });
       return "failed_refunded";
     }
-    await store.reschedule(job.id, later(deps.now(), 20 * (job.attempts + 1)), { attempts: job.attempts + 1 });
+    await store.reschedule(job.id, later(deps.now(), 20 * (job.attempts + 1)), {
+      attempts: job.attempts + 1,
+    });
     return "retry_catalog";
   }
   const support = checkImageSupport(catalog.catalog, service, quality);
@@ -270,16 +350,31 @@ async function dispatchImage(
 
   if (!(await store.markDispatching(job.id, deps.workerId, null))) return "skipped";
   // One request, keyed by the job's own id, built only from what was stored at submit.
-  const sent = await topapi.generate({ idempotencyKey: job.id, prompt: job.prompt, service, quality, aspectRatio: job.aspect_ratio ?? "1:1" });
+  const sent = await topapi.generate({
+    idempotencyKey: job.id,
+    prompt: job.prompt,
+    service,
+    quality,
+    aspectRatio: job.aspect_ratio ?? "1:1",
+  });
   if (sent.kind === "accepted") {
-    await store.markRunning(job.id, sent.value.jobId, later(deps.now(), pollSeconds(sent.value.pollAfterMs, 5)));
+    await store.markRunning(
+      job.id,
+      sent.value.jobId,
+      later(deps.now(), pollSeconds(sent.value.pollAfterMs, 5)),
+    );
     return "dispatched";
   }
   if (sent.kind === "rejected") {
     await store.finalize(job.id, "failed", { code: sent.code, message: sent.message });
     return "failed_refunded";
   }
-  await store.holdForReview(job.id, "dispatch_uncertain", `Image request outcome unknown: ${sent.reason}. Not resent.`, true);
+  await store.holdForReview(
+    job.id,
+    "dispatch_uncertain",
+    `Image request outcome unknown: ${sent.reason}. Not resent.`,
+    true,
+  );
   return "needs_review";
 }
 
@@ -301,14 +396,23 @@ async function pollImage(deps: WorkerDeps, job: JobRow): Promise<string> {
   }
   if (state.state === "unrecognized") {
     // Finished or answered in a way we can't read: no refund, no resend, no endless waiting.
-    await store.holdForReview(job.id, "unrecognized_response", `TopAPI answered in a way we don't recognise: ${state.reason}.`, false);
+    await store.holdForReview(
+      job.id,
+      "unrecognized_response",
+      `TopAPI answered in a way we don't recognise: ${state.reason}.`,
+      false,
+    );
     return "needs_review";
   }
 
   if (state.state === "completed") {
     const saved = await deps.media.saveFromUrl(job, state.imageUrl, []);
     if (saved.ok) {
-      await store.finalize(job.id, "succeeded", { path: saved.path, mime: saved.mime, bytes: saved.bytes });
+      await store.finalize(job.id, "succeeded", {
+        path: saved.path,
+        mime: saved.mime,
+        bytes: saved.bytes,
+      });
       return "succeeded";
     }
     if (saved.transient && job.attempts + 1 < LIMITS.maxMediaAttempts) {
@@ -322,10 +426,19 @@ async function pollImage(deps: WorkerDeps, job: JobRow): Promise<string> {
 
   const startedAt = new Date(job.dispatched_at ?? job.created_at).getTime();
   if (now.getTime() - startedAt > LIMITS.maxPollMs) {
-    await store.holdForReview(job.id, "poll_timeout", "The provider did not finish in time. Held for review.", false);
+    await store.holdForReview(
+      job.id,
+      "poll_timeout",
+      "The provider did not finish in time. Held for review.",
+      false,
+    );
     return "needs_review";
   }
-  await store.reschedule(job.id, later(now, pollSeconds(state.pollAfterMs, Math.min(5 + job.poll_count * 3, 30))), { poll_count: job.poll_count + 1 });
+  await store.reschedule(
+    job.id,
+    later(now, pollSeconds(state.pollAfterMs, Math.min(5 + job.poll_count * 3, 30))),
+    { poll_count: job.poll_count + 1 },
+  );
   return "polling";
 }
 
@@ -336,7 +449,9 @@ async function dispatchTopapiVideo(
 ): Promise<string> {
   const { store, topapi } = deps;
   if (!topapi) {
-    await store.reschedule(job.id, later(deps.now(), 300), { note: "Waiting: TopAPI is not connected" });
+    await store.reschedule(job.id, later(deps.now(), 300), {
+      note: "Waiting: TopAPI is not connected",
+    });
     return "held_unconfigured";
   }
   const service = job.provider_service ?? "";
@@ -346,10 +461,15 @@ async function dispatchTopapiVideo(
   const catalog = await getCatalog();
   if (!catalog.ok) {
     if (job.attempts + 1 >= LIMITS.maxCatalogAttempts) {
-      await store.finalize(job.id, "failed", { code: "catalog_unavailable", message: "TopAPI's model list could not be read" });
+      await store.finalize(job.id, "failed", {
+        code: "catalog_unavailable",
+        message: "TopAPI's model list could not be read",
+      });
       return "failed_refunded";
     }
-    await store.reschedule(job.id, later(deps.now(), 20 * (job.attempts + 1)), { attempts: job.attempts + 1 });
+    await store.reschedule(job.id, later(deps.now(), 20 * (job.attempts + 1)), {
+      attempts: job.attempts + 1,
+    });
     return "retry_catalog";
   }
   const support = checkVideoSupport(catalog.catalog, service, family);
@@ -365,7 +485,10 @@ async function dispatchTopapiVideo(
   // request, and only while nothing has been sent, so a failure at this step is safe to retry.
   const plan = imagePlan(job.provider_inputs);
   if (!plan) {
-    await store.finalize(job.id, "failed", { code: "unsupported_request", message: "This clip's image settings are not supported" });
+    await store.finalize(job.id, "failed", {
+      code: "unsupported_request",
+      message: "This clip's image settings are not supported",
+    });
     return "failed_refunded";
   }
   let images: string[] = [];
@@ -373,14 +496,22 @@ async function dispatchTopapiVideo(
     const links = await deps.inputs.linksFor(job, plan.ids);
     if (!links.ok) {
       if (links.reason === "missing") {
-        await store.finalize(job.id, "failed", { code: "inputs_missing", message: "An image this clip needs is no longer available" });
+        await store.finalize(job.id, "failed", {
+          code: "inputs_missing",
+          message: "An image this clip needs is no longer available",
+        });
         return "failed_refunded";
       }
       if (job.attempts + 1 >= LIMITS.maxCatalogAttempts) {
-        await store.finalize(job.id, "failed", { code: "inputs_unavailable", message: "This clip's images could not be prepared" });
+        await store.finalize(job.id, "failed", {
+          code: "inputs_unavailable",
+          message: "This clip's images could not be prepared",
+        });
         return "failed_refunded";
       }
-      await store.reschedule(job.id, later(deps.now(), 20 * (job.attempts + 1)), { attempts: job.attempts + 1 });
+      await store.reschedule(job.id, later(deps.now(), 20 * (job.attempts + 1)), {
+        attempts: job.attempts + 1,
+      });
       return "retry_inputs";
     }
     images = links.urls;
@@ -398,16 +529,26 @@ async function dispatchTopapiVideo(
     ...(images.length > 0 ? { images } : {}),
   });
   if (sent.kind === "accepted") {
-    await store.markRunning(job.id, sent.value.jobId, later(deps.now(), pollSeconds(sent.value.pollAfterMs, 10)));
+    await store.markRunning(
+      job.id,
+      sent.value.jobId,
+      later(deps.now(), pollSeconds(sent.value.pollAfterMs, 10)),
+    );
     return "dispatched";
   }
   // A provider message could quote a private link back; links never go into a stored message.
-  const clean = (text: string) => (images.length > 0 ? text.replace(/https?:\/\/\S+/gi, "[private link removed]") : text);
+  const clean = (text: string) =>
+    images.length > 0 ? text.replace(/https?:\/\/\S+/gi, "[private link removed]") : text;
   if (sent.kind === "rejected") {
     await store.finalize(job.id, "failed", { code: sent.code, message: clean(sent.message) });
     return "failed_refunded";
   }
-  await store.holdForReview(job.id, "dispatch_uncertain", `TopAPI video request outcome unknown: ${clean(sent.reason)}. Not resent.`, true);
+  await store.holdForReview(
+    job.id,
+    "dispatch_uncertain",
+    `TopAPI video request outcome unknown: ${clean(sent.reason)}. Not resent.`,
+    true,
+  );
   return "needs_review";
 }
 
@@ -428,13 +569,22 @@ async function pollTopapiVideo(deps: WorkerDeps, job: JobRow): Promise<string> {
     return "failed_refunded";
   }
   if (state.state === "unrecognized") {
-    await store.holdForReview(job.id, "unrecognized_response", `TopAPI answered in a way we don't recognise: ${state.reason}.`, false);
+    await store.holdForReview(
+      job.id,
+      "unrecognized_response",
+      `TopAPI answered in a way we don't recognise: ${state.reason}.`,
+      false,
+    );
     return "needs_review";
   }
   if (state.state === "completed") {
     const saved = await deps.media.saveFromUrl(job, state.videoUrl, []);
     if (saved.ok) {
-      await store.finalize(job.id, "succeeded", { path: saved.path, mime: saved.mime, bytes: saved.bytes });
+      await store.finalize(job.id, "succeeded", {
+        path: saved.path,
+        mime: saved.mime,
+        bytes: saved.bytes,
+      });
       return "succeeded";
     }
     if (saved.transient && job.attempts + 1 < LIMITS.maxMediaAttempts) {
@@ -447,10 +597,19 @@ async function pollTopapiVideo(deps: WorkerDeps, job: JobRow): Promise<string> {
 
   const startedAt = new Date(job.dispatched_at ?? job.created_at).getTime();
   if (now.getTime() - startedAt > LIMITS.maxPollMs) {
-    await store.holdForReview(job.id, "poll_timeout", "The provider did not finish in time. Held for review.", false);
+    await store.holdForReview(
+      job.id,
+      "poll_timeout",
+      "The provider did not finish in time. Held for review.",
+      false,
+    );
     return "needs_review";
   }
-  await store.reschedule(job.id, later(now, pollSeconds(state.pollAfterMs, Math.min(10 + job.poll_count * 5, 60))), { poll_count: job.poll_count + 1 });
+  await store.reschedule(
+    job.id,
+    later(now, pollSeconds(state.pollAfterMs, Math.min(10 + job.poll_count * 5, 60))),
+    { poll_count: job.poll_count + 1 },
+  );
   return "polling";
 }
 
@@ -462,7 +621,10 @@ async function dispatchVideo(deps: WorkerDeps, job: JobRow): Promise<string> {
   const lease = await store.acquireSandbox(job.id, model, LIMITS.sandboxLeaseSeconds);
   if (!lease) {
     if (now.getTime() - new Date(job.created_at).getTime() > LIMITS.maxCapacityWaitMs) {
-      await store.finalize(job.id, "failed", { code: "no_capacity", message: "No generation capacity became available in time" });
+      await store.finalize(job.id, "failed", {
+        code: "no_capacity",
+        message: "No generation capacity became available in time",
+      });
       return "failed_refunded";
     }
     await store.reschedule(job.id, later(now, 30), { note: "Waiting for generation capacity" });
@@ -473,31 +635,43 @@ async function dispatchVideo(deps: WorkerDeps, job: JobRow): Promise<string> {
   if (!flow) {
     // Fail closed: registered but its server env is missing. Nothing was sent.
     await store.releaseSandbox(job.id, false);
-    await store.reportSandbox(lease.sandboxId, false, "Server configuration for this sandbox is missing");
+    await store.reportSandbox(
+      lease.sandboxId,
+      false,
+      "Server configuration for this sandbox is missing",
+    );
     await store.reschedule(job.id, later(now, 30), { note: "Waiting for generation capacity" });
     return "waiting_capacity";
   }
 
   let options: FlowOptions | undefined;
   if (job.aspect_ratio) {
-    options = {job:job.id,ratio:job.aspect_ratio};
+    options = { job: job.id, ratio: job.aspect_ratio };
     if (job.kind === "video") {
       try {
         const plan = imagePlan(job.provider_inputs);
-        const input = job.provider_inputs as Record<string,unknown>;
-        if (!plan || typeof input["duration"] !== "number" || typeof input["resolution"] !== "string") throw new Error();
+        const input = job.provider_inputs as Record<string, unknown>;
+        if (
+          !plan ||
+          typeof input["duration"] !== "number" ||
+          typeof input["resolution"] !== "string"
+        )
+          throw new Error();
         options.mode = plan.mode;
         options.seconds = input["duration"];
         options.size = input["resolution"];
         if (typeof input["source_job"] === "string") options.source = input["source_job"];
         if (plan.ids.length) {
           if (!deps.inputs.inlineFor) throw new Error();
-          options.pictures = await deps.inputs.inlineFor(job,plan.ids);
+          options.pictures = await deps.inputs.inlineFor(job, plan.ids);
           if (options.pictures.length !== plan.ids.length) throw new Error();
         }
       } catch {
-        await store.releaseSandbox(job.id,false);
-        await store.finalize(job.id,"failed",{code:"bad_images",message:"Check your inputs and attach the images again."});
+        await store.releaseSandbox(job.id, false);
+        await store.finalize(job.id, "failed", {
+          code: "bad_images",
+          message: "Check your inputs and attach the images again.",
+        });
         return "failed_refunded";
       }
     }
@@ -507,19 +681,31 @@ async function dispatchVideo(deps: WorkerDeps, job: JobRow): Promise<string> {
     return "skipped";
   }
 
-  const result = options ? await flow.client.generate(model,job.prompt,options) : await flow.client.generate(model, job.prompt);
+  const result = options
+    ? await flow.client.generate(model, job.prompt, options)
+    : await flow.client.generate(model, job.prompt);
   if (result.kind === "rejected") {
     await store.finalize(job.id, "failed", { code: result.code, message: result.message });
     return "failed_refunded";
   }
   if (result.kind === "uncertain") {
     await store.reportSandbox(lease.sandboxId, false, result.reason);
-    await store.holdForReview(job.id, "dispatch_uncertain", `Generation request outcome unknown: ${result.reason}. Not resent.`, true);
+    await store.holdForReview(
+      job.id,
+      "dispatch_uncertain",
+      `Generation request outcome unknown: ${result.reason}. Not resent.`,
+      true,
+    );
     await store.releaseSandbox(job.id, true);
     return "needs_review";
   }
   if (result.kind === "unrecognized") {
-    await store.holdForReview(job.id, "unrecognized_response", "The sandbox answered but no media was found in the answer.", false);
+    await store.holdForReview(
+      job.id,
+      "unrecognized_response",
+      "The sandbox answered but no media was found in the answer.",
+      false,
+    );
     await store.releaseSandbox(job.id, true);
     return "needs_review";
   }
@@ -529,7 +715,11 @@ async function dispatchVideo(deps: WorkerDeps, job: JobRow): Promise<string> {
       ? await deps.media.saveInline(job, result.value.base64)
       : await deps.media.saveFromUrl(job, result.value.url, [flow.host]);
   if (saved.ok) {
-    await store.finalize(job.id, "succeeded", { path: saved.path, mime: saved.mime, bytes: saved.bytes });
+    await store.finalize(job.id, "succeeded", {
+      path: saved.path,
+      mime: saved.mime,
+      bytes: saved.bytes,
+    });
     return "succeeded";
   }
   await store.holdForReview(job.id, saved.code, saved.message, false);
@@ -543,7 +733,10 @@ export const OWN_PROGRESS_WAIT = { minMs: 4_000, maxMs: 30_000 };
 export function nextProgressWait(dueAt: string[], nowMs: number): number | null {
   const times = dueAt.map((t) => Date.parse(t)).filter((t) => Number.isFinite(t));
   if (times.length === 0) return null;
-  return Math.min(Math.max(Math.min(...times) - nowMs, OWN_PROGRESS_WAIT.minMs), OWN_PROGRESS_WAIT.maxMs);
+  return Math.min(
+    Math.max(Math.min(...times) - nowMs, OWN_PROGRESS_WAIT.minMs),
+    OWN_PROGRESS_WAIT.maxMs,
+  );
 }
 
 /** Sandbox heartbeat: one harmless GET /v1/models per registered, non-offline sandbox. */
@@ -554,16 +747,28 @@ export interface HeartbeatTarget {
 export async function heartbeat(
   targets: HeartbeatTarget[],
   flowFor: WorkerDeps["flowFor"],
-  record: (id: string, result: { ok: boolean; error: string | null; models: string[] | null }) => Promise<void>,
+  record: (
+    id: string,
+    result: { ok: boolean; error: string | null; models: string[] | null },
+  ) => Promise<void>,
 ): Promise<number> {
   await Promise.all(
     targets.map(async (sandbox) => {
       const flow = flowFor(sandbox.env_key);
-      if (!flow) return record(sandbox.id, { ok: false, error: "Server configuration for this sandbox is missing", models: null });
+      if (!flow)
+        return record(sandbox.id, {
+          ok: false,
+          error: "Server configuration for this sandbox is missing",
+          models: null,
+        });
       const res = await flow.client.listModels();
       return res.ok
         ? record(sandbox.id, { ok: true, error: null, models: res.models })
-        : record(sandbox.id, { ok: false, error: `Health check failed: ${res.message}`, models: null });
+        : record(sandbox.id, {
+            ok: false,
+            error: `Health check failed: ${res.message}`,
+            models: null,
+          });
     }),
   );
   return targets.length;

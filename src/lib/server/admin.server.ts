@@ -265,10 +265,21 @@ export async function updateModel(adminId: string, input: z.infer<typeof modelPr
   const { modelKey, active, credits, videoRates } = input;
   if (!videoRates && credits === undefined) throw new Error("Missing model price");
   const patch = credits !== undefined ? { credits, active } : { video_rates: videoRates!, active };
-  ok(await pricingClient(supabaseAdmin).from("model_prices").update(patch)
-    .eq("model_key", modelKey).select("model_key").single());
+  ok(
+    await pricingClient(supabaseAdmin)
+      .from("model_prices")
+      .update(patch)
+      .eq("model_key", modelKey)
+      .select("model_key")
+      .single(),
+  );
   invalidatePublicCatalog();
-  await audit(adminId, "model.update", modelKey, videoRates ? { ...videoRates, active } : { credits: credits!, active });
+  await audit(
+    adminId,
+    "model.update",
+    modelKey,
+    videoRates ? { ...videoRates, active } : { credits: credits!, active },
+  );
 }
 
 const LIVE_GUARD = "Live payments are on and need this. Switch payments back to test mode first.";

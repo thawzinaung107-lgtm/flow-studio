@@ -22,12 +22,21 @@ afterEach(() => {
 describe("cPanel production", () => {
   it("skips closed gates, survives an error and never overlaps a slow pass", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
-    single.mockResolvedValueOnce({ data: { commercial_terms_verified: false, image_generation_enabled: true } })
+    single
+      .mockResolvedValueOnce({
+        data: { commercial_terms_verified: false, image_generation_enabled: true },
+      })
       .mockResolvedValueOnce({ data: { commercial_terms_verified: true } })
       .mockResolvedValueOnce({ error: new Error("offline") })
-      .mockResolvedValue({ data: { commercial_terms_verified: true, video_generation_enabled: true } });
+      .mockResolvedValue({
+        data: { commercial_terms_verified: true, video_generation_enabled: true },
+      });
     let release!: () => void;
-    run.mockReturnValueOnce(new Promise<void>((resolve) => { release = resolve; }));
+    run.mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+    );
     const stop = startProductionWorker();
     await vi.advanceTimersByTimeAsync(120_000);
     expect(run).not.toHaveBeenCalled();
@@ -44,7 +53,8 @@ describe("cPanel production", () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     vi.stubEnv("FLOW_STUDIO_WORKER", "internal");
     vi.stubEnv("TOPAPI_API_KEY", "synthetic-key");
-    const request = vi.fn()
+    const request = vi
+      .fn()
       .mockResolvedValueOnce(new Response("", { status: 401 }))
       .mockResolvedValueOnce(Response.json({ models: [{ id: "example" }] }));
     vi.stubGlobal("fetch", request);

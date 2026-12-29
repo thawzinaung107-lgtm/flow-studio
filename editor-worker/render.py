@@ -325,7 +325,7 @@ def main():
     manifest = json.load(open(sys.argv[1]))
     output = sys.argv[2]
     w, h = manifest["width"], manifest["height"]
-    work = manifest.get("workDir") or "/tmp/render"
+    work = "/tmp/render"
     os.makedirs(work, exist_ok=True)
     try:
         font_dir = ensure_font()

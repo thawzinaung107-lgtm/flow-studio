@@ -38,7 +38,9 @@ describe("Studio examples", () => {
     fireEvent.error(images[1]!);
     expect(screen.getByText("Preview unavailable")).toBeInTheDocument();
     expect(pending()).toBe(EXAMPLES.length - 2);
-    images.forEach((image, i) => { if (i > 1) fireEvent.load(image); });
+    images.forEach((image, i) => {
+      if (i > 1) fireEvent.load(image);
+    });
     expect(pending()).toBe(0);
   });
 
@@ -50,7 +52,8 @@ describe("Studio examples", () => {
     for (const example of EXAMPLES) {
       const card = screen.getByRole("button", { name: `Use example prompt: ${example.title}` });
       expect(card).toHaveAccessibleDescription(example.prompt);
-      if (example.lang) expect(screen.getByText(example.prompt)).toHaveAttribute("lang", example.lang);
+      if (example.lang)
+        expect(screen.getByText(example.prompt)).toHaveAttribute("lang", example.lang);
       fireEvent.click(card);
       expect(onUse).toHaveBeenLastCalledWith(example);
     }

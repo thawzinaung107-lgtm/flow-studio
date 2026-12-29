@@ -106,15 +106,19 @@ export const removeVideoInputFn = createServerFn({ method: "POST" })
 
 export const listOmniSources = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
-  .handler(async ({context}) => {
-    const {data,error} = await context.supabase.from("jobs")
+  .handler(async ({ context }) => {
+    const { data, error } = await context.supabase
+      .from("jobs")
       .select("id,prompt,aspect_ratio,created_at")
-      .eq("user_id",context.userId).eq("provider","flow2api").eq("status","succeeded")
-      .in("provider_model", ["omni-1.2-flash","omni-1.2-flash-extend"])
-      .not("provider_inputs->duration","is",null)
-      .order("created_at",{ascending:false}).limit(100);
+      .eq("user_id", context.userId)
+      .eq("provider", "flow2api")
+      .eq("status", "succeeded")
+      .in("provider_model", ["omni-1.2-flash", "omni-1.2-flash-extend"])
+      .not("provider_inputs->duration", "is", null)
+      .order("created_at", { ascending: false })
+      .limit(100);
     if (error) throw new Error("Could not load source clips");
-    return data.map(r => ({...r,prompt:r.prompt.slice(0,70)}));
+    return data.map((r) => ({ ...r, prompt: r.prompt.slice(0, 70) }));
   });
 
 function customerJob<
@@ -124,10 +128,15 @@ function customerJob<
   return {
     ...fields,
     isPremium: model_key.startsWith("premium."),
-    model_label: model_key.startsWith("premium.") ? job.model_label : customerModelLabel(
-      job.model_label,
-      (job.kind === "image" && !model_key.startsWith("image.fpi.")) || model_key.startsWith("video.topapi.") ? "topapi" : "flow2api",
-    ),
+    model_label: model_key.startsWith("premium.")
+      ? job.model_label
+      : customerModelLabel(
+          job.model_label,
+          (job.kind === "image" && !model_key.startsWith("image.fpi.")) ||
+            model_key.startsWith("video.topapi.")
+            ? "topapi"
+            : "flow2api",
+        ),
     error_message: null,
     error_code: null,
   };
@@ -267,9 +276,7 @@ export const submitProofFn = createServerFn({ method: "POST" })
     const orderId = z.string().uuid().parse(d.get("orderId"));
     return { orderId, file };
   })
-  .handler(async ({ data, context }) =>
-    submitProof(context.userId, data.orderId, data.file),
-  );
+  .handler(async ({ data, context }) => submitProof(context.userId, data.orderId, data.file));
 
 /** A link to the caller's own receipt that stops working after a minute. */
 export const getMyProofLink = createServerFn({ method: "POST" })

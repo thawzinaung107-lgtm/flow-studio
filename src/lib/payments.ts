@@ -1,7 +1,11 @@
 // Client-safe payment rules shared by the pages, the server and the tests.
 export const PAYMENT_METHOD_KEYS = ["kbzpay", "wavepay", "ayapay"] as const;
 export type PaymentMethodKey = (typeof PAYMENT_METHOD_KEYS)[number];
-export const METHOD_LABEL: Record<string, string> = { kbzpay: "KBZPay", wavepay: "WavePay", ayapay: "AYA Pay" };
+export const METHOD_LABEL: Record<string, string> = {
+  kbzpay: "KBZPay",
+  wavepay: "WavePay",
+  ayapay: "AYA Pay",
+};
 
 export function isPaymentMethod(key: string): key is PaymentMethodKey {
   return PAYMENT_METHOD_KEYS.some((method) => method === key);
@@ -10,7 +14,11 @@ export function isPaymentMethod(key: string): key is PaymentMethodKey {
 export const MAX_PROOF_BYTES = 5 * 1024 * 1024;
 export const PROOF_ACCEPT = "image/jpeg,image/png,image/webp";
 export type ProofMime = "image/jpeg" | "image/png" | "image/webp";
-export const PROOF_EXT: Record<ProofMime, string> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" };
+export const PROOF_EXT: Record<ProofMime, string> = {
+  "image/jpeg": "jpg",
+  "image/png": "png",
+  "image/webp": "webp",
+};
 
 /** Prices are whole kyat: no decimals anywhere. */
 export function formatMmk(amount: number): string {
@@ -27,7 +35,14 @@ export function purchaseUrl(channel: "telegram" | "messenger", value: unknown): 
   }
   try {
     const url = new URL(raw.startsWith(host + "/") ? "https://" + raw : raw);
-    if (url.protocol !== "https:" || url.host !== host || url.username || url.password || url.pathname === "/") return "";
+    if (
+      url.protocol !== "https:" ||
+      url.host !== host ||
+      url.username ||
+      url.password ||
+      url.pathname === "/"
+    )
+      return "";
     return url.href;
   } catch {
     return "";
@@ -40,18 +55,24 @@ export function sniffImageType(b: Uint8Array): ProofMime | null {
   if (at(0) === 0xff && at(1) === 0xd8 && at(2) === 0xff) return "image/jpeg";
   const png = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
   if (png.every((v, i) => at(i) === v)) return "image/png";
-  const ascii = (from: number, text: string) => [...text].every((ch, i) => at(from + i) === ch.charCodeAt(0));
+  const ascii = (from: number, text: string) =>
+    [...text].every((ch, i) => at(from + i) === ch.charCodeAt(0));
   if (b.length >= 12 && ascii(0, "RIFF") && ascii(8, "WEBP")) return "image/webp";
   return null;
 }
 
-export type ProofCheck = { ok: true; mime: ProofMime; synthetic: boolean } | { ok: false; code: string };
+export type ProofCheck =
+  { ok: true; mime: ProofMime; synthetic: boolean } | { ok: false; code: string };
 
 /**
  * Test orders accept only the built-in sample image, so no real receipt or personal detail
  * is ever stored for a simulation. Live orders never accept the sample.
  */
-export function checkProof(bytes: Uint8Array, mode: "test" | "live", sample: Uint8Array): ProofCheck {
+export function checkProof(
+  bytes: Uint8Array,
+  mode: "test" | "live",
+  sample: Uint8Array,
+): ProofCheck {
   if (bytes.length === 0) return { ok: false, code: "bad_type" };
   if (bytes.length > MAX_PROOF_BYTES) return { ok: false, code: "too_large" };
   const mime = sniffImageType(bytes);
@@ -71,7 +92,8 @@ const ORDER_MESSAGES: Record<string, string> = {
   not_found: "That order wasn't found.",
   not_pending: "This order is already closed.",
   legacy_order: "This older order can't be continued. Cancel it and start a new one.",
-  duplicate_receipt: "This receipt is already attached to another order. Check your orders before paying again.",
+  duplicate_receipt:
+    "This receipt is already attached to another order. Check your orders before paying again.",
   bad_type: "The receipt has to be a JPEG, PNG or WebP image.",
   too_large: "The receipt image has to be 5 MB or smaller.",
   bad_proof: "The receipt couldn't be accepted. Try another image.",

@@ -26,7 +26,12 @@ describe("provider test files in the library", () => {
   it("keeps images and videos, labels their kind, and builds paths inside the owner's folder", () => {
     const root = `${OWNER}/smoke-tests`;
     const items = testFiles(root, "run-20260101", [
-      { name: "sample-image.png", id: "1", created_at: "2026-01-01T00:00:00Z", metadata: { size: 2_400_000, mimetype: "image/png" } },
+      {
+        name: "sample-image.png",
+        id: "1",
+        created_at: "2026-01-01T00:00:00Z",
+        metadata: { size: 2_400_000, mimetype: "image/png" },
+      },
       { name: "sample-video.mp4", id: "2", metadata: { size: 7_700_000 } },
       { name: "notes.txt", id: "3" },
       { name: "nested", id: null },

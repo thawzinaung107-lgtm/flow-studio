@@ -24,7 +24,10 @@ function signingKey(secret: string, date: string): Buffer {
 }
 /** RFC3986 encoding as S3 expects (encodeURIComponent leaves !'()* unescaped). */
 export function s3Encode(value: string): string {
-  return encodeURIComponent(value).replace(/[!'()*]/g, (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase());
+  return encodeURIComponent(value).replace(
+    /[!'()*]/g,
+    (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase(),
+  );
 }
 function canonicalUri(key: string): string {
   return "/" + key.split("/").map(s3Encode).join("/");
@@ -39,12 +42,20 @@ function host(cfg: R2Config): string {
   return `${cfg.accountId}.r2.cloudflarestorage.com`;
 }
 function amzDate(now: Date): { date: string; stamp: string } {
-  const stamp = now.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
+  const stamp = now
+    .toISOString()
+    .replace(/[-:]/g, "")
+    .replace(/\.\d{3}/, "");
   return { date: stamp.slice(0, 8), stamp };
 }
 
 /** Presigned GET link for one private object. */
-export function presignGet(cfg: R2Config, key: string, expiresSeconds: number, opts: { downloadName?: string; now?: Date } = {}): string {
+export function presignGet(
+  cfg: R2Config,
+  key: string,
+  expiresSeconds: number,
+  opts: { downloadName?: string; now?: Date } = {},
+): string {
   const now = opts.now ?? new Date();
   const { date, stamp } = amzDate(now);
   const scope = `${date}/${REGION}/${SERVICE}/aws4_request`;
@@ -55,16 +66,27 @@ export function presignGet(cfg: R2Config, key: string, expiresSeconds: number, o
     "X-Amz-Expires": String(Math.min(Math.max(expiresSeconds, 1), 604800)),
     "X-Amz-SignedHeaders": "host",
   };
-  if (opts.downloadName) params["response-content-disposition"] = `attachment; filename="${opts.downloadName.replace(/"/g, "")}"`;
+  if (opts.downloadName)
+    params["response-content-disposition"] =
+      `attachment; filename="${opts.downloadName.replace(/"/g, "")}"`;
   const query = canonicalQuery(params);
   const uri = `/${cfg.bucket}${canonicalUri(key)}`;
-  const canonical = ["GET", uri, query, `host:${host(cfg)}\n`, "host", "UNSIGNED-PAYLOAD"].join("\n");
+  const canonical = ["GET", uri, query, `host:${host(cfg)}\n`, "host", "UNSIGNED-PAYLOAD"].join(
+    "\n",
+  );
   const toSign = ["AWS4-HMAC-SHA256", stamp, scope, sha256Hex(canonical)].join("\n");
-  const signature = createHmac("sha256", signingKey(cfg.secretAccessKey, date)).update(toSign).digest("hex");
+  const signature = createHmac("sha256", signingKey(cfg.secretAccessKey, date))
+    .update(toSign)
+    .digest("hex");
   return `https://${host(cfg)}${uri}?${query}&X-Amz-Signature=${signature}`;
 }
 
-async function signedFetch(cfg: R2Config, method: string, key: string, init: { body?: Uint8Array; contentType?: string; query?: Record<string, string> } = {}): Promise<Response> {
+async function signedFetch(
+  cfg: R2Config,
+  method: string,
+  key: string,
+  init: { body?: Uint8Array; contentType?: string; query?: Record<string, string> } = {},
+): Promise<Response> {
   const { date, stamp } = amzDate(new Date());
   const scope = `${date}/${REGION}/${SERVICE}/aws4_request`;
   const payloadHash = sha256Hex(init.body ?? "");
@@ -77,10 +99,15 @@ async function signedFetch(cfg: R2Config, method: string, key: string, init: { b
   };
   if (init.contentType) headers["content-type"] = init.contentType;
   const signedHeaders = Object.keys(headers).sort().join(";");
-  const canonicalHeaders = Object.keys(headers).sort().map((k) => `${k}:${headers[k]}\n`).join("");
+  const canonicalHeaders = Object.keys(headers)
+    .sort()
+    .map((k) => `${k}:${headers[k]}\n`)
+    .join("");
   const canonical = [method, uri, query, canonicalHeaders, signedHeaders, payloadHash].join("\n");
   const toSign = ["AWS4-HMAC-SHA256", stamp, scope, sha256Hex(canonical)].join("\n");
-  const signature = createHmac("sha256", signingKey(cfg.secretAccessKey, date)).update(toSign).digest("hex");
+  const signature = createHmac("sha256", signingKey(cfg.secretAccessKey, date))
+    .update(toSign)
+    .digest("hex");
   const { host: _host, ...sendHeaders } = headers;
   return fetch(`https://${host(cfg)}${uri}${query ? "?" + query : ""}`, {
     method,
@@ -92,7 +119,12 @@ async function signedFetch(cfg: R2Config, method: string, key: string, init: { b
   });
 }
 
-export async function r2Put(cfg: R2Config, key: string, bytes: Uint8Array, contentType: string): Promise<boolean> {
+export async function r2Put(
+  cfg: R2Config,
+  key: string,
+  bytes: Uint8Array,
+  contentType: string,
+): Promise<boolean> {
   const res = await signedFetch(cfg, "PUT", key, { body: bytes, contentType });
   return res.ok;
 }
@@ -111,9 +143,13 @@ export function presignPut(cfg: R2Config, key: string, expiresSeconds: number): 
   };
   const query = canonicalQuery(params);
   const uri = `/${cfg.bucket}${canonicalUri(key)}`;
-  const canonical = ["PUT", uri, query, `host:${host(cfg)}\n`, "host", "UNSIGNED-PAYLOAD"].join("\n");
+  const canonical = ["PUT", uri, query, `host:${host(cfg)}\n`, "host", "UNSIGNED-PAYLOAD"].join(
+    "\n",
+  );
   const toSign = ["AWS4-HMAC-SHA256", stamp, scope, sha256Hex(canonical)].join("\n");
-  const signature = createHmac("sha256", signingKey(cfg.secretAccessKey, date)).update(toSign).digest("hex");
+  const signature = createHmac("sha256", signingKey(cfg.secretAccessKey, date))
+    .update(toSign)
+    .digest("hex");
   return `https://${host(cfg)}${uri}?${query}&X-Amz-Signature=${signature}`;
 }
 
@@ -125,10 +161,21 @@ export async function r2Head(cfg: R2Config, key: string): Promise<number | null>
   return Number.isFinite(size) ? size : null;
 }
 
-export interface R2Object { key: string; size: number | null; lastModified: string | null }
+export interface R2Object {
+  key: string;
+  size: number | null;
+  lastModified: string | null;
+}
 
 export async function r2List(cfg: R2Config, prefix: string, startAfter = ""): Promise<R2Object[]> {
-  const res = await signedFetch(cfg, "GET", "", { query: { "list-type": "2", prefix, "max-keys": "200", ...(startAfter ? { "start-after": startAfter } : {}) } });
+  const res = await signedFetch(cfg, "GET", "", {
+    query: {
+      "list-type": "2",
+      prefix,
+      "max-keys": "200",
+      ...(startAfter ? { "start-after": startAfter } : {}),
+    },
+  });
   if (!res.ok) throw new Error(`R2 list failed (${res.status})`);
   const xml = await res.text();
   const out: R2Object[] = [];
