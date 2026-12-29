@@ -45,3 +45,23 @@ export interface HarnessProject {
     capabilities?: { extractAssets?: boolean; polishPrompt?: boolean };
   };
 }
+
+export interface StudioModelQuote {
+  modelKey: string;
+  label: string;
+  perScene: number;
+  credits: number;
+  free?: number;
+  singleCredits?: number;
+}
+export interface StudioModeQuote {
+  credits: number;
+  count?: number;
+  perScene?: number;
+  free?: number;
+  singleCredits?: number;
+  modelKey?: string;
+  label?: string;
+  models?: StudioModelQuote[];
+}
+export type StudioQuote = Record<"image" | "video", StudioModeQuote | null>;

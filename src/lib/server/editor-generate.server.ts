@@ -22,7 +22,14 @@ import { submitJobs } from "./jobs.server";
 import { presignGet, presignPut } from "./r2.server";
 import type { R2Config } from "./r2.server";
 
-import { MAX_PROMPT_CHARS, modelReady, STARTER, unitCost, walletAllowance } from "../catalog";
+import {
+  customerModelLabel,
+  MAX_PROMPT_CHARS,
+  modelReady,
+  STARTER,
+  unitCost,
+  walletAllowance,
+} from "../catalog";
 import { IMAGE_MODE_LIMITS } from "../video-inputs";
 import { capabilityOf } from "../studio-options";
 import { loadCatalog } from "./public.server";
@@ -69,8 +76,8 @@ async function pricing(userId: string) {
   ]);
   if (wallet.error) throw new Error("Cannot load credits");
   const free = catalog.starterEnabled ? (walletAllowance(wallet.data) ?? STARTER) : null;
-  function offer(kind: SceneMode) {
-    const model = catalog.models
+  function offers(kind: SceneMode) {
+    return catalog.models
       .filter((m) => {
         if (m.kind !== kind || !modelReady(m, catalog.ready)) return false;
         const cap = capabilityOf(m);
@@ -78,43 +85,53 @@ async function pricing(userId: string) {
           !cap.extend && (kind === "image" || m.provider === "topapi" || cap.durations?.includes(8))
         );
       })
-      .sort(
-        (a, b) =>
-          unitCost(a, { seconds: 8, resolution: "720p" }) -
-          unitCost(b, { seconds: 8, resolution: "720p" }),
-      )[0];
-    return model
-      ? {
-          modelKey: model.model_key,
-          perScene: unitCost(model, { seconds: 8, resolution: "720p" }),
-          free: free?.[kind] ?? 0,
-        }
-      : null;
+      .map((model) => ({
+        modelKey: model.model_key,
+        label: customerModelLabel(model.label ?? model.model_key, model.provider),
+        perScene: unitCost(model, {
+          seconds: model.kind === "video" && model.provider === "topapi" ? 10 : 8,
+          resolution: "720p",
+        }),
+        free: free?.[kind] ?? 0,
+      }))
+      .sort((a, b) => a.perScene - b.perScene || a.modelKey.localeCompare(b.modelKey));
   }
-  return { image: offer("image"), video: offer("video"), balance: wallet.data?.balance ?? 0 };
+  return { image: offers("image"), video: offers("video"), balance: wallet.data?.balance ?? 0 };
 }
 
-type Offer = Awaited<ReturnType<typeof pricing>>["image"];
+type Offer = Awaited<ReturnType<typeof pricing>>["image"][number];
 function quote(offer: Offer, count: number) {
-  return offer
-    ? {
-        count,
-        credits: Math.max(0, count - offer.free) * offer.perScene,
-        perScene: offer.perScene,
-        free: Math.min(count, offer.free),
-        singleCredits: Math.max(0, 1 - offer.free) * offer.perScene,
-      }
-    : null;
+  return {
+    count,
+    credits: Math.max(0, count - offer.free) * offer.perScene,
+    perScene: offer.perScene,
+    free: Math.min(count, offer.free),
+    singleCredits: Math.max(0, 1 - offer.free) * offer.perScene,
+  };
 }
 
 export async function sceneQuote(project: Project, progress: SceneProgress | null) {
   const offers = await pricing(project.user_id);
   const count = project.storyboard!.scenes.length;
   const reuse = progress && !progress.ready ? progress.done : 0;
-  return {
-    image: quote(offers.image, count - (project.scene_mode === "image" ? reuse : 0)),
-    video: quote(offers.video, count - (project.scene_mode === "video" ? reuse : 0)),
-  };
+  function modeQuote(mode: SceneMode) {
+    const models = offers[mode].map((offer) => ({
+      modelKey: offer.modelKey,
+      label: offer.label,
+      ...quote(offer, count - (project.scene_mode === mode ? reuse : 0)),
+    }));
+    return models.length ? { ...models[0]!, models } : null;
+  }
+  return { image: modeQuote("image"), video: modeQuote("video") };
+}
+
+// Existing runs retain their chosen route. A retired model is never silently
+// replaced during regeneration; legacy arrays can recover it from jobs.
+function storedModel(project: Project, rows: SceneJobRow[]) {
+  const run = project.scene_jobs;
+  if (run && !Array.isArray(run)) return run.modelKey;
+  const keys = [...new Set(rows.map((row) => row.model_key).filter(Boolean))];
+  return keys.length === 1 ? keys[0] : undefined;
 }
 
 export interface SceneJobRow {
@@ -183,6 +200,7 @@ export async function generateScenes(
   mode: SceneMode,
   revision: string,
   expected: number,
+  modelKey?: string,
 ): Promise<
   | { ok: true; total: number; count: number }
   | { ok: false; code: string; needed?: number; balance?: number }
@@ -204,7 +222,8 @@ export async function generateScenes(
   });
   const count = next.filter((id) => !id).length;
   const offers = await pricing(userId);
-  const offer = offers[mode];
+  const offer =
+    modelKey === undefined ? offers[mode][0] : offers[mode].find((m) => m.modelKey === modelKey);
   if (!offer) return { ok: false, code: "unknown_model" };
   const total = quote(offer, count)!.credits;
   if (total !== expected) return { ok: false, code: "quote_changed" };
@@ -254,7 +273,9 @@ export async function regenerateScene(
   const mode = project.scene_mode;
   if (mode !== "image" && mode !== "video") return { ok: false, code: "unknown_model" };
   const offers = await pricing(userId);
-  const offer = offers[mode];
+  const selected = storedModel(project, rows);
+  const offer =
+    selected === undefined ? offers[mode][0] : offers[mode].find((m) => m.modelKey === selected);
   if (!offer) return { ok: false, code: "unknown_model" };
 
   const total = quote(offer, 1)!.credits;
@@ -383,7 +404,9 @@ export async function feedScenes(userId: string, projectId: string) {
       }
       if (!run || Array.isArray(run)) {
         // Migrate an interrupted legacy queue before reserving more work.
-        const offer = (await pricing(userId))[mode];
+        const available = (await pricing(userId))[mode];
+        const selected = storedModel(project, rows);
+        const offer = selected ? available.find((m) => m.modelKey === selected) : available[0];
         if (!offer || rows.some((row) => row.model_key !== offer.modelKey)) {
           await changeProject(project, {
             status: "failed",
@@ -416,10 +439,13 @@ export async function feedScenes(userId: string, projectId: string) {
       const base = composeScenePromptWithAssets(scene, project.assets ?? []);
       const prompt = `${base.slice(0, MAX_PROMPT_CHARS - direction.length - 1)}\n${direction}`;
       let imageIds: string[] = [];
+      const model =
+        mode === "video"
+          ? (await loadCatalog()).models.find((m) => m.model_key === run.modelKey)
+          : undefined;
       if (mode === "video") {
         const selected = sceneAssets(scene, project.assets ?? []);
         if (selected.some((asset) => asset.imageInputId)) {
-          const model = (await loadCatalog()).models.find((m) => m.model_key === run.modelKey);
           const cap = capabilityOf(model, "reference");
           if (cap.imageModes.includes("reference")) {
             const owned = await ownedEditorImages(userId, selected);
@@ -436,7 +462,11 @@ export async function feedScenes(userId: string, projectId: string) {
             prompt,
             aspectRatio: sourceRatio(mode, project.aspect_ratio),
             ...(imageIds.length ? { imageMode: "reference" as const, imageIds } : {}),
-            ...(mode === "video" ? { seconds: 8, size: "720p" as const } : {}),
+            ...(mode === "video"
+              ? model?.provider === "topapi"
+                ? { seconds: 10 }
+                : { seconds: 8, size: "720p" as const }
+              : {}),
           },
         ],
         1,

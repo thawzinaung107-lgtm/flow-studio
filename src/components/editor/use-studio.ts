@@ -19,7 +19,15 @@ import {
 import type { EditorAsset, Storyboard } from "@/lib/editor-storyboard";
 import type { HarnessMode, Stage } from "./studio-types";
 import { initialSetup, type Setup } from "./stage-setup";
-import { applyText, check, create, outline, upload, type Detail } from "./studio-actions";
+import {
+  applyText,
+  check,
+  create,
+  outline,
+  upload,
+  type Detail,
+  selectedModelOffer,
+} from "./studio-actions";
 export const resumeKey = "flow:editor:active-render";
 export const load = async (projectId: string) => {
   const p = await getEditorProjectFn({ data: { projectId } });
@@ -38,7 +46,19 @@ export function useStudio(initial: Detail | null) {
   const [data, setData] = useState(initial);
   const [stage, setStage] = useState(() => initialStage(initial));
   const [drawer, show] = useState<"projects" | "assets" | "preview" | "audio" | null>(null);
-  const [mode, setMode] = useState<"image" | "video">(initial?.sceneMode ?? "image");
+  const [mode, changeMode] = useState<"image" | "video">(initial?.sceneMode ?? "image");
+  const [selectedModelKey, selectModel] = useState<string | undefined>();
+  const modelKey = selectedModelOffer(data?.quote?.[mode], selectedModelKey)?.modelKey;
+  useEffect(() => {
+    selectModel(modelKey);
+  }, [modelKey]);
+  function setMode(next: "image" | "video") {
+    if (next !== mode) selectModel(undefined);
+    changeMode(next);
+  }
+  function setModelKey(key: string) {
+    selectModel(selectedModelOffer(data?.quote?.[mode], key)?.modelKey);
+  }
   const [voice, setVoice] = useState<HarnessMode>(
     initial?.voiceoverMode ?? (initial ? "upload" : "ai"),
   );
@@ -360,7 +380,7 @@ export function useStudio(initial: Detail | null) {
     });
   }
   function approve() {
-    const offer = data?.quote?.[mode];
+    const offer = selectedModelOffer(data?.quote?.[mode], modelKey);
     if (!data || !offer || dirty || !project.storyboard) {
       toast.error("Save your storyboard and review the current estimate first.");
       return;
@@ -368,7 +388,13 @@ export function useStudio(initial: Detail | null) {
     run(async () => {
       check(
         await generateEditorScenesFn({
-          data: { projectId: data.id, revision: data.revision, expected: offer.credits, mode },
+          data: {
+            projectId: data.id,
+            revision: data.revision,
+            expected: offer.credits,
+            mode,
+            ...(offer.modelKey ? { modelKey: offer.modelKey } : {}),
+          },
         }),
       );
       setStage("produce");
@@ -376,7 +402,12 @@ export function useStudio(initial: Detail | null) {
     }, "Starting production");
   }
   function regenerate(sceneIndex: number) {
-    const offer = data?.sceneMode && data.quote?.[data.sceneMode];
+    const modeOffer = data?.sceneMode ? data.quote?.[data.sceneMode] : null;
+    // Regeneration stays on the production model, never the storyboard selector.
+    // Old quote mocks/responses have only the top-level price.
+    const offer = modeOffer?.models
+      ? modeOffer.models.find((model) => model.modelKey === data?.sceneModelKey)
+      : modeOffer;
     if (!data || !offer || dirty) {
       toast.error("Save edits and check scene availability first.");
       return;
@@ -449,6 +480,8 @@ export function useStudio(initial: Detail | null) {
     show,
     mode,
     setMode,
+    modelKey,
+    setModelKey,
     setup,
     edit,
     project,

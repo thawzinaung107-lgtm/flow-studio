@@ -14,7 +14,6 @@ import { StageStoryboard } from "@/components/editor/stage-storyboard";
 import { StageProduce } from "@/components/editor/stage-produce";
 import { StageExport } from "@/components/editor/stage-export";
 import { MobileActionBar } from "@/components/editor/mobile-action-bar";
-import { LegacyEditor } from "@/components/editor/legacy-editor";
 import { load, resumeKey, useStudio } from "@/components/editor/use-studio";
 import type { Detail } from "@/components/editor/studio-actions";
 
@@ -26,7 +25,6 @@ export const Route = createFileRoute("/_authenticated/editor")({
   component: Editor,
 });
 function Editor() {
-  const [classic, setClassic] = useState(false);
   const [selection, select] = useState({ id: "", key: 0 });
   useEffect(() => {
     try {
@@ -43,15 +41,6 @@ function Editor() {
     retry: 1,
     gcTime: 0,
   });
-  if (classic)
-    return (
-      <>
-        <button className="m-2 text-xs" onClick={() => setClassic(false)}>
-          Back to Studio
-        </button>
-        <LegacyEditor />
-      </>
-    );
   if (selection.id && !detail.data)
     return (
       <main className="p-4">
@@ -69,19 +58,10 @@ function Editor() {
       key={selection.key}
       initial={detail.data ?? null}
       open={(id) => select({ id, key: selection.key + 1 })}
-      classic={() => setClassic(true)}
     />
   );
 }
-function Studio({
-  initial,
-  open,
-  classic,
-}: {
-  initial: Detail | null;
-  open: (id: string) => void;
-  classic: () => void;
-}) {
+function Studio({ initial, open }: { initial: Detail | null; open: (id: string) => void }) {
   const s = useStudio(initial);
   const { project, stage, show, busy, primary, label } = s;
   const projects = useQuery({
@@ -150,6 +130,8 @@ function Studio({
               project={project}
               mode={s.mode}
               onMode={s.setMode}
+              modelKey={s.modelKey}
+              onModel={s.setModelKey}
               onBoard={s.board}
               onAssets={cast}
               onSave={s.saveBoard}
@@ -195,7 +177,6 @@ function Studio({
         activeId={project.id}
         onClose={close}
         onNew={() => leave(() => open(""))}
-        onClassic={() => leave(classic)}
         onOpen={(id) => leave(() => open(id))}
       />
       <AssetBibleDrawer

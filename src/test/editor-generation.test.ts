@@ -6,6 +6,7 @@ import {
   renderDiagnostic,
   renderTiming,
   sceneSlots,
+  sceneQuote,
   sourceRatio,
   startRender,
   summarizeScenes,
@@ -596,3 +597,275 @@ it.each([
     expect(mocks.submit).not.toHaveBeenCalled();
   },
 );
+
+describe("Editor model selection and quotes", () => {
+  const models = [
+    {
+      model_key: "image.expensive",
+      kind: "image",
+      provider: "topapi",
+      label: "TopAPI · Premium",
+      credits: 9,
+    },
+    {
+      model_key: "video.omni-1.2-flash",
+      kind: "video",
+      provider: "flow2api",
+      label: "Flow2API · Omni Flash",
+      credits: 999,
+      video_rates: { low: 1, high: 2, lowExtra: 3, highExtra: 4 },
+    },
+    {
+      model_key: "video.top",
+      kind: "video",
+      provider: "topapi",
+      label: "TopAPI · Clip",
+      credits: 18,
+    },
+    {
+      model_key: "video.omni-1.2-flash-extend",
+      kind: "video",
+      provider: "flow2api",
+      label: "Extend",
+      credits: 1,
+    },
+    {
+      model_key: "video.unsupported",
+      kind: "video",
+      provider: "flow2api",
+      label: "Unsupported",
+      credits: 1,
+    },
+    {
+      model_key: "image.demo",
+      kind: "image",
+      provider: "topapi",
+      label: "Basic · TopAPI",
+      credits: 3,
+    },
+  ];
+  function setup() {
+    mocks.catalog.mockResolvedValue({
+      starterEnabled: false,
+      ready: { image: true, topapiVideo: true, flowVideo: true },
+      models,
+    });
+    mocks.wallet.mockResolvedValue({ data: { balance: 1000 } });
+    mocks.jobs.mockResolvedValue({ data: [] });
+    mocks.load.mockResolvedValue({ ...project, status: "storyboard", scene_jobs: null });
+    mocks.change.mockResolvedValue(null);
+  }
+  it("returns every eligible model sorted by authoritative cost and customer labels", async () => {
+    setup();
+    const result = await sceneQuote(
+      { ...project, storyboard: { ...storyboard, scenes: [scene, scene] } } as Project,
+      null,
+    );
+    expect(result.image).toMatchObject({
+      modelKey: "image.demo",
+      credits: 6,
+      perScene: 3,
+      count: 2,
+      free: 0,
+      singleCredits: 3,
+    });
+    expect(result.image?.models.map((m) => [m.modelKey, m.label, m.credits])).toEqual([
+      ["image.demo", "Basic", 6],
+      ["image.expensive", "Premium", 18],
+    ]);
+    expect(result.video?.models.map((m) => [m.modelKey, m.perScene, m.credits])).toEqual([
+      ["video.omni-1.2-flash", 16, 32],
+      ["video.top", 18, 36],
+    ]);
+    expect(result.video?.models[0]?.label).toBe("Omni Flash");
+    // TopAPI's same per-second model is priced for its fixed 10s, not Flow's 8s.
+    mocks.catalog.mockResolvedValue({
+      starterEnabled: false,
+      ready: { topapiVideo: true },
+      models: [{ ...models[1], provider: "topapi" }],
+    });
+    expect((await sceneQuote(project as Project, null)).video?.perScene).toBe(20);
+  });
+  it("quotes and reserves the exact ready TopAPI Omni key at its 10-second price", async () => {
+    setup();
+    mocks.catalog.mockResolvedValue({
+      starterEnabled: false,
+      ready: { topapiVideo: true, flowVideo: true },
+      models: [
+        { ...models[1], model_key: "omni-1.2-flash", provider: "topapi", credits: 20, label: "TopAPI · Omni 1.2 Flash" },
+        { ...models[1], model_key: "video.omni-1.2-flash", label: "Flow2API · Omni Flash" },
+      ],
+    });
+    const quotes = await sceneQuote(project as Project, null);
+    expect(quotes.video?.models.map((model) => model.modelKey)).toEqual([
+      "video.omni-1.2-flash", "omni-1.2-flash",
+    ]);
+    expect(quotes.video?.models[1]).toMatchObject({
+      modelKey: "omni-1.2-flash", label: "Omni 1.2 Flash", perScene: 20, credits: 20,
+    });
+    const original = { ...project, status: "storyboard", scene_jobs: null };
+    mocks.load.mockResolvedValueOnce(original).mockResolvedValue(null);
+    mocks.change.mockResolvedValue(original);
+    expect(await generateScenes("owner", "project", "video", "rev1", 20, "omni-1.2-flash"))
+      .toMatchObject({ ok: true, total: 20 });
+    expect(mocks.change).toHaveBeenCalledWith(original, expect.objectContaining({
+      scene_jobs: expect.objectContaining({ modelKey: "omni-1.2-flash", perScene: 20 }),
+    }));
+  });
+  it("applies allowance and reusable scene counts to each model quote", async () => {
+    setup();
+    mocks.catalog.mockResolvedValue({ starterEnabled: true, ready: { image: true }, models });
+    mocks.wallet.mockResolvedValue({ data: { balance: 1000, free_images: 1, free_videos: 0 } });
+    const result = await sceneQuote(
+      { ...project, storyboard: { ...storyboard, scenes: [scene, scene, scene] } } as Project,
+      { total: 3, done: 1, failed: 2, active: 0, review: 0, ready: false },
+    );
+    expect(result.image?.models.map((m) => [m.count, m.free, m.credits, m.singleCredits])).toEqual([
+      [2, 1, 3, 0],
+      [2, 1, 9, 0],
+    ]);
+  });
+  it.each(["missing", "video.top", "video.omni-1.2-flash-extend", ""])(
+    "rejects invalid/wrong-kind selection %s",
+    async (key) => {
+      setup();
+      expect(await generateScenes("owner", "project", "image", "rev1", 3, key)).toEqual({
+        ok: false,
+        code: "unknown_model",
+      });
+      expect(mocks.change).not.toHaveBeenCalled();
+    },
+  );
+  it("rejects disabled routes and non-editor video models", async () => {
+    setup();
+    mocks.catalog.mockResolvedValue({
+      starterEnabled: false,
+      ready: { image: true, flowVideo: false, topapiVideo: false },
+      models,
+    });
+    expect(
+      await generateScenes("owner", "project", "video", "rev1", 16, "video.omni-1.2-flash"),
+    ).toMatchObject({ code: "unknown_model" });
+    setup();
+    expect(
+      await generateScenes("owner", "project", "video", "rev1", 1, "video.unsupported"),
+    ).toMatchObject({ code: "unknown_model" });
+  });
+  it.each([
+    [undefined, "image.demo", 3],
+    ["image.expensive", "image.expensive", 9],
+  ] as const)("reserves selected/default model %s", async (key, selected, price) => {
+    setup();
+    const original = { ...project, status: "storyboard", scene_jobs: null };
+    mocks.load.mockResolvedValueOnce(original).mockResolvedValue(null);
+    mocks.change.mockResolvedValue(original);
+    expect(await generateScenes("owner", "project", "image", "rev1", price, key)).toMatchObject({
+      ok: true,
+      total: price,
+    });
+    expect(mocks.change).toHaveBeenCalledWith(
+      original,
+      expect.objectContaining({
+        scene_jobs: expect.objectContaining({ modelKey: selected, perScene: price }),
+      }),
+    );
+  });
+  it("defaults omitted selection to cheapest even when an older run chose another model", async () => {
+    setup();
+    const original = {
+      ...project,
+      status: "failed",
+      scene_jobs: { ...project.scene_jobs, modelKey: "image.expensive" },
+    };
+    mocks.load.mockResolvedValueOnce(original).mockResolvedValue(null);
+    mocks.change.mockResolvedValue(original);
+    expect(await generateScenes("owner", "project", "image", "rev1", 3)).toMatchObject({
+      ok: true,
+      total: 3,
+    });
+    expect(mocks.change).toHaveBeenCalledWith(
+      original,
+      expect.objectContaining({ scene_jobs: expect.objectContaining({ modelKey: "image.demo" }) }),
+    );
+  });
+  it("rechecks authoritative price rather than accepting a selected model's client quote", async () => {
+    setup();
+    expect(
+      await generateScenes("owner", "project", "video", "rev1", 999, "video.omni-1.2-flash"),
+    ).toMatchObject({ code: "quote_changed" });
+    expect(mocks.change).not.toHaveBeenCalled();
+  });
+  it.each(["retry", "regenerate"])("retains an expensive stored model on %s", async (action) => {
+    setup();
+    const original = {
+      ...project,
+      status: "failed",
+      scene_jobs: { ...project.scene_jobs, modelKey: "image.expensive", slots: ["old"] },
+    };
+    mocks.load.mockResolvedValueOnce(original).mockResolvedValue(null);
+    mocks.jobs.mockResolvedValue({
+      data: [{ id: "old", status: "failed", model_key: "image.expensive" }],
+    });
+    mocks.change.mockResolvedValue(original);
+    const result =
+      action === "retry"
+        ? await generateScenes("owner", "project", "image", "rev1", 9, "image.expensive")
+        : await regenerateScene("owner", "project", 0, "rev1", 9);
+    expect(result).toMatchObject({ ok: true, total: 9 });
+    expect(mocks.change).toHaveBeenCalledWith(
+      original,
+      expect.objectContaining({
+        scene_jobs: expect.objectContaining({ modelKey: "image.expensive" }),
+      }),
+    );
+  });
+  it("does not replace a disabled stored model during regeneration or explicit retry", async () => {
+    setup();
+    mocks.load.mockResolvedValue({
+      ...project,
+      status: "failed",
+      scene_jobs: { ...project.scene_jobs, modelKey: "retired" },
+    });
+    expect(await generateScenes("owner", "project", "image", "rev1", 3, "retired")).toMatchObject({
+      code: "unknown_model",
+    });
+    expect(await regenerateScene("owner", "project", 0, "rev1", 3)).toMatchObject({
+      code: "unknown_model",
+    });
+    expect(mocks.change).not.toHaveBeenCalled();
+  });
+  it.each(["topapi", "flow2api"])(
+    "dispatches exact %s video settings and retains stored route",
+    async (provider) => {
+      setup();
+      mocks.catalog.mockResolvedValue({ models: [{ ...models[1], provider }] });
+      const assets = Array.from({ length: 6 }, (_, i) => ({
+        id: `a${i}`,
+        kind: "character",
+        name: `Actor ${i}`,
+        description: "look",
+        imageInputId: `input-${i}`,
+      }));
+      mocks.owned.mockResolvedValue(assets.map((a) => a.imageInputId));
+      mocks.load.mockResolvedValue({
+        ...project,
+        scene_mode: "video",
+        assets,
+        storyboard: { ...storyboard, scenes: [{ ...scene, assetIds: assets.map((a) => a.id) }] },
+        scene_jobs: { ...project.scene_jobs, modelKey: "video.omni-1.2-flash" },
+      });
+      mocks.submit.mockResolvedValue({ ok: true, jobIds: ["new"] });
+      await feedScenes("owner", "project");
+      const item = mocks.submit.mock.calls[0]?.[2][0];
+      expect(item).toMatchObject({
+        modelKey: "video.omni-1.2-flash",
+        aspectRatio: "9:16",
+        seconds: provider === "topapi" ? 10 : 8,
+        imageMode: "reference",
+        imageIds: assets.slice(0, provider === "topapi" ? 5 : 3).map((a) => a.imageInputId),
+      });
+      if (provider === "topapi") expect(item).not.toHaveProperty("size");
+      else expect(item.size).toBe("720p");
+    },
+  );
+});

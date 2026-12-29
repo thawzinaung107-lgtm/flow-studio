@@ -9,7 +9,6 @@ export function ProjectsDrawer({
   onClose,
   onOpen,
   onNew,
-  onClassic,
 }: {
   open: boolean;
   projects: EditorProjectSummary[];
@@ -17,7 +16,6 @@ export function ProjectsDrawer({
   onClose: () => void;
   onOpen: (id: string) => void;
   onNew: () => void;
-  onClassic?: () => void;
 }) {
   if (!open) return null;
   return (
@@ -25,11 +23,6 @@ export function ProjectsDrawer({
       <Button className="mb-3 w-full" onClick={onNew}>
         <Plus /> New Project
       </Button>
-      {onClassic && (
-        <Button className="mb-3 w-full" variant="outline" onClick={onClassic}>
-          Classic Editor
-        </Button>
-      )}
       <div className="space-y-2">
         {projects.map((project) => (
           <button

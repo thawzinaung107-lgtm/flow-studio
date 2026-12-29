@@ -5,13 +5,16 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { MAX_AUDIO_SECONDS } from "@/lib/editor";
 import type { Storyboard, StoryboardScene } from "@/lib/editor-storyboard";
-import type { HarnessProject } from "./studio-types";
+import type { HarnessProject, StudioQuote } from "./studio-types";
+import { selectedModelOffer } from "./studio-actions";
 
 type Mode = "image" | "video";
 type Props = {
-  project: HarnessProject & { quote?: Record<Mode, { credits: number } | null> | null };
+  project: HarnessProject & { quote?: StudioQuote | null };
   mode: Mode;
   onMode: (mode: Mode) => void;
+  modelKey?: string | undefined;
+  onModel?: (modelKey: string) => void;
   onBoard: (board: Storyboard) => void;
   onAssets: () => void;
   onExtract?: (() => void) | undefined;
@@ -81,6 +84,8 @@ export function StageStoryboard({
   project,
   mode,
   onMode,
+  modelKey,
+  onModel,
   onBoard,
   onAssets,
   onExtract,
@@ -96,7 +101,8 @@ export function StageStoryboard({
   const scenes = board?.scenes ?? [];
   const total = scenes.at(-1)?.end ?? 0;
   const fixed = project.voiceoverMode !== "off" && !!project.audioSeconds;
-  const offer = project.quote?.[mode];
+  const modeOffer = project.quote?.[mode];
+  const offer = selectedModelOffer(modeOffer, modelKey);
   const valid = scenes.length > 0 && scenes.every((scene) => scene.visualPrompt.trim());
   function change(next: StoryboardScene[]) {
     if (board) onBoard({ ...board, scenes: next });
@@ -317,6 +323,28 @@ export function StageStoryboard({
             </button>
           ))}
         </div>
+        {!!modeOffer?.models?.length && (
+          <label className="flex min-w-0 items-center gap-2 text-slate-300">
+            <span>Model</span>
+            <select
+              className="min-h-11 min-w-0 max-w-64 rounded-md border border-[#272d38] bg-[#0b0d10] px-2 text-xs outline-none focus:ring-1 focus:ring-[#b8f229] disabled:opacity-50 md:min-h-8"
+              value={offer?.modelKey ?? ""}
+              disabled={!onModel}
+              onChange={(event) => onModel?.(event.target.value)}
+            >
+              {modeOffer.models.map((model) => (
+                <option key={model.modelKey} value={model.modelKey}>
+                  {model.label} · {model.perScene} credits/scene
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {offer?.perScene !== undefined && (
+          <span className="rounded-full border border-[#272d38] px-2 py-1 tabular-nums text-slate-300">
+            {offer.perScene} credits/scene
+          </span>
+        )}
         <span className="tabular-nums text-slate-300" aria-live="polite">
           {dirty
             ? "Save to refresh estimate"

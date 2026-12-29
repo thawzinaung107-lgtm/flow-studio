@@ -49,408 +49,10 @@ const board = {
     { start: 0, end: 2, narration: "Hello", visualPrompt: "Sky", motion: "", onScreenText: "" },
   ],
 };
-async function mount(configured = false) {
-  api.listEditorProjectsFn.mockResolvedValue({ projects, analysisConfigured: true });
-  api.getEditorProjectFn.mockImplementation(async ({ data: { projectId } }) => ({
-    ...projects[Number(projectId)],
-    revision: "rev1",
-    assets: [],
-    scriptDraft: null,
-    llm: {
-      configured,
-      capabilities: {
-        extractAssets: configured,
-        planFromScript: configured,
-        polishPrompt: configured,
-      },
-    },
-    errorMessage: projectId === "4" ? "TopAPI SECRET_ERROR" : null,
-    storyboard: projectId === "4" ? null : board,
-    quote: { image: { credits: 1, count: 1, singleCredits: 1 }, video: null },
-    ...(projectId === "3"
-      ? { scenes: { done: 1, total: 1, ready: true, active: 0, review: 0 } }
-      : {}),
-    sceneItems: [
-      {
-        index: 0,
-        jobId: "job-0",
-        status: "succeeded",
-        kind: "image",
-        previewUrl: "https://example.org/scene.png",
-        previewType: "image",
-      },
-    ],
-    downloadUrl: projectId === "3" ? "https://example.org/video" : null,
-  }));
-  const Page = Route.options.component as ComponentType;
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
-  render(
-    <QueryClientProvider client={client}>
-      <Page />
-    </QueryClientProvider>,
-  );
-  fireEvent.click(screen.getByRole("button", { name: "Projects" }));
-  fireEvent.click(await screen.findByRole("button", { name: "Classic Editor" }));
-  fireEvent.click(screen.getByText("Projects"));
-  await screen.findByText("Project 0");
-}
 afterEach(() => {
   cleanup();
+  sessionStorage.clear();
   vi.resetAllMocks();
-});
-
-it("keeps one workbench across the mobile tabs and desktop columns", async () => {
-  await mount();
-  fireEvent.click(screen.getAllByText("Storyboard").at(-1)!);
-  const tabs = await screen.findByRole("tablist", { name: "Workbench" });
-  expect(tabs).toHaveClass("lg:hidden");
-  expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
-    "Scenes",
-    "Assets",
-    "Script",
-    "Render",
-  ]);
-  expect(
-    screen.getByRole("heading", { name: "Project 0" }).parentElement?.parentElement,
-  ).toHaveClass("sticky", "top-0");
-  const scenes = screen.getByRole("tabpanel", { name: "Scenes" });
-  expect(scenes.parentElement).toHaveClass("lg:grid-cols-[minmax(16rem,32%)_minmax(0,1fr)]");
-  for (const name of ["Assets", "Script", "Render", "Scenes"]) {
-    const tab = screen.getByRole("tab", { name });
-    fireEvent.mouseDown(tab, { button: 0 });
-    expect(tab).toHaveAttribute("aria-selected", "true");
-    const panel = screen.getByRole("tabpanel", { name });
-    expect(panel).toHaveAttribute("data-state", "active");
-    expect(panel).toHaveClass("data-[state=inactive]:hidden", "lg:data-[state=inactive]:block");
-  }
-  expect(screen.getByText("Beat #1")).toBeInTheDocument();
-  expect(screen.getByLabelText("Scene 1 Narration")).toHaveClass("leading-relaxed");
-  for (const name of ["Auto-extract with AI", "AI Plan Scenes", "Polish with AI"]) {
-    expect(screen.getByRole("button", { name })).toBeDisabled();
-  }
-});
-
-it("extracts unique draft assets, plans scenes and polishes only the selected beat before review and save", async () => {
-  await mount(true);
-  fireEvent.click(screen.getAllByText("Storyboard").at(-1)!);
-  fireEvent.click(await screen.findByLabelText("Add character"));
-  fireEvent.change(screen.getByLabelText("character 1 name"), { target: { value: "Nwe" } });
-  fireEvent.change(screen.getByLabelText("Script draft"), { target: { value: "A flight" } });
-  const prop = { kind: "prop", name: "Plane", description: "Blue" };
-  api.editorLlmExtractAssetsFn.mockResolvedValue({
-    ok: true,
-    assets: [{ ...prop, kind: "character", name: " nwe " }, prop, prop],
-  });
-  fireEvent.click(screen.getByText("Auto-extract with AI"));
-  expect(await screen.findByLabelText("prop 1 name")).toHaveValue("Plane");
-  expect(screen.queryByLabelText("prop 2 name")).toBeNull();
-  expect(screen.queryByLabelText("character 2 name")).toBeNull();
-  expect(api.editorLlmExtractAssetsFn).toHaveBeenCalledWith({
-    data: { script: "A flight", transcript: "Hello", style: "educational" },
-  });
-  const planned = { ...board.scenes[0], visualPrompt: "Runway", motion: "Pan" };
-  api.editorLlmPlanScriptFn.mockResolvedValue({
-    ok: true,
-    storyboard: { ...board, scenes: [planned] },
-  });
-  fireEvent.click(screen.getByText("AI Plan Scenes"));
-  await screen.findByDisplayValue("Runway");
-  const request = api.editorLlmPlanScriptFn.mock.calls[0]?.[0].data;
-  expect(request).toMatchObject({
-    script: "A flight",
-    aspectRatio: "4:5",
-    style: "educational",
-    timings: [{ start: 0, end: 2 }],
-  });
-  expect(request.assets[1].id).toMatch(/^[a-f0-9-]{36}$/);
-  expect(request.assets[1].id).not.toBe(request.assets[0].id);
-  fireEvent.click(screen.getByText("Plane"));
-  api.editorLlmPolishSceneFn
-    .mockResolvedValueOnce({ ok: true, visualPrompt: "Blue plane" })
-    .mockResolvedValueOnce({ ok: true, visualPrompt: "Blue plane in sky", motion: "Zoom" });
-  fireEvent.click(screen.getByText("Polish with AI"));
-  await screen.findByDisplayValue("Blue plane");
-  expect(screen.getByLabelText("Scene 1 Motion")).toHaveValue("Pan");
-  expect(api.editorLlmPolishSceneFn.mock.calls[0]?.[0].data.scene.assetIds).toEqual([
-    request.assets[1].id,
-  ]);
-  fireEvent.click(screen.getByText("Polish with AI"));
-  await screen.findByDisplayValue("Zoom");
-  fireEvent.change(screen.getByLabelText("Scene 1 Narration"), { target: { value: "မင်္ဂလာပါ" } });
-  expect(api.saveEditorAssetsFn).not.toHaveBeenCalled();
-  expect(api.saveEditorStoryboardFn).not.toHaveBeenCalled();
-  api.saveEditorAssetsFn.mockResolvedValue({ ok: true, revision: "rev2" });
-  fireEvent.click(screen.getByText("Save changes"));
-  await waitFor(() => expect(api.saveEditorAssetsFn).toHaveBeenCalledOnce());
-  expect(api.saveEditorAssetsFn.mock.calls[0]?.[0].data).toMatchObject({
-    assets: request.assets,
-    scriptDraft: "A flight",
-    storyboard: {
-      scenes: [
-        { ...planned, visualPrompt: "Blue plane in sky", motion: "Zoom", narration: "မင်္ဂလာပါ" },
-      ],
-    },
-  });
-  expect(api.generateEditorScenesFn).not.toHaveBeenCalled();
-});
-
-it("creates a first storyboard from the script and audio duration, then saves both together", async () => {
-  await mount(true);
-  fireEvent.click(screen.getByText("Open project"));
-  const script = await screen.findByLabelText("Script draft");
-  fireEvent.change(script, { target: { value: "Fly over the city" } });
-  const storyboard = { ...board, scenes: [{ ...board.scenes[0], end: 59.9 }] };
-  api.editorLlmPlanScriptFn.mockResolvedValue({ ok: true, storyboard });
-  api.saveEditorAssetsFn.mockResolvedValue({ ok: true, revision: "rev2" });
-  fireEvent.click(screen.getByText("AI Plan Scenes"));
-  await screen.findByDisplayValue("Sky");
-  expect(api.editorLlmPlanScriptFn.mock.calls[0]?.[0].data).toMatchObject({
-    durationSeconds: 59.9,
-    timings: undefined,
-  });
-  fireEvent.click(screen.getByText("Save changes"));
-  await waitFor(() =>
-    expect(api.saveEditorAssetsFn).toHaveBeenCalledWith({
-      data: {
-        projectId: "4",
-        revision: "rev1",
-        assets: [],
-        scriptDraft: "Fly over the city",
-        storyboard,
-      },
-    }),
-  );
-});
-
-it("keeps edits and only shows a safe toast on an AI failure", async () => {
-  await mount(true);
-  api.editorLlmPolishSceneFn.mockResolvedValue({
-    ok: false,
-    code: "llm_unavailable",
-    detail: "SECRET_ERROR",
-  });
-  fireEvent.click(screen.getAllByText("Storyboard").at(-1)!);
-  fireEvent.click(await screen.findByText("Polish with AI"));
-  await waitFor(() =>
-    expect(toast.error).toHaveBeenCalledWith("AI Assist is unavailable. Please try again later."),
-  );
-  expect(screen.getByDisplayValue("Sky")).toBeEnabled();
-  expect(screen.getByText("Save changes")).toBeDisabled();
-});
-
-it("uploads an asset, tags a beat and saves the script and beat before regenerating", async () => {
-  await mount();
-  api.uploadVideoInputFn.mockResolvedValue({ ok: true, id: "private-image" });
-  api.saveEditorAssetsFn.mockResolvedValue({ ok: true, revision: "rev2" });
-  api.regenerateEditorSceneFn.mockResolvedValue({ ok: true, total: 1 });
-  fireEvent.click(screen.getAllByText("Storyboard").at(-1)!);
-  await screen.findByText("Asset Bible");
-  for (const name of ["Characters", "Locations", "Props", "Style"])
-    expect(screen.getByRole("heading", { name })).toBeInTheDocument();
-  fireEvent.click(screen.getByLabelText("Add character"));
-  fireEvent.change(screen.getByLabelText("character 1 name"), { target: { value: "Nwe" } });
-  fireEvent.change(screen.getByLabelText("character 1 description"), {
-    target: { value: "Pilot" },
-  });
-  const file = new File(["image"], "hero.png", { type: "image/png" });
-  fireEvent.change(screen.getByLabelText("character 1 reference image"), {
-    target: { files: [file] },
-  });
-  await screen.findByText("Remove image");
-  expect(api.uploadVideoInputFn.mock.calls[0]?.[0].data.get("file").name).toBe("hero.png");
-  fireEvent.change(screen.getByLabelText("Script draft"), { target: { value: "A flight" } });
-  const chip = screen.getByRole("button", { name: "Nwe" });
-  fireEvent.click(chip);
-  expect(chip).toHaveAttribute("aria-pressed", "true");
-  fireEvent.change(screen.getByDisplayValue("Hello"), { target: { value: "မင်္ဂလာပါ" } });
-  fireEvent.click(screen.getByText("Regenerate scene · 1 credits"));
-  await waitFor(() =>
-    expect(api.regenerateEditorSceneFn).toHaveBeenCalledWith({
-      data: { projectId: "0", sceneIndex: 0, revision: "rev2", expected: 1 },
-    }),
-  );
-  const saved = api.saveEditorAssetsFn.mock.calls[0]?.[0].data;
-  expect(saved).toMatchObject({
-    revision: "rev1",
-    scriptDraft: "A flight",
-    assets: [{ name: "Nwe", description: "Pilot", imageInputId: "private-image" }],
-  });
-  expect(saved.storyboard.scenes[0]).toMatchObject({
-    assetIds: [saved.assets[0].id],
-    narration: "မင်္ဂလာပါ",
-  });
-  expect(api.saveEditorStoryboardFn).not.toHaveBeenCalled();
-});
-
-it("removes deleted tags and keeps edits if asset validation prevents generation", async () => {
-  await mount();
-  api.saveEditorAssetsFn.mockResolvedValue({ ok: false, code: "bad_images" });
-  fireEvent.click(screen.getAllByText("Storyboard").at(-1)!);
-  fireEvent.click(await screen.findByLabelText("Add prop"));
-  fireEvent.change(screen.getByLabelText("prop 1 name"), { target: { value: "Compass" } });
-  fireEvent.click(screen.getByText("Compass"));
-  fireEvent.click(screen.getByLabelText("Remove prop 1"));
-  expect(screen.queryByText("Compass")).toBeNull();
-  fireEvent.change(screen.getByLabelText("Script draft"), { target: { value: "Keep this" } });
-  fireEvent.click(screen.getByText("Generate scenes"));
-  await waitFor(() => expect(api.saveEditorAssetsFn).toHaveBeenCalledOnce());
-  expect(api.saveEditorAssetsFn.mock.calls[0]?.[0].data.storyboard.scenes[0].assetIds).toEqual([]);
-  expect(api.generateEditorScenesFn).not.toHaveBeenCalled();
-  expect(screen.getByLabelText("Script draft")).toHaveValue("Keep this");
-});
-
-it("reopens completed downloads and does not leak the board into a failed analysis", async () => {
-  await mount();
-  fireEvent.click(screen.getByText("View & download"));
-  expect(await screen.findByRole("link", { name: "Download MP4" })).toHaveAttribute(
-    "href",
-    "https://example.org/video",
-  );
-  const desktop = screen
-    .getAllByRole("button", { name: "Re-render MP4" })
-    .find((button) => button.classList.contains("lg:inline-flex"))!;
-  expect(desktop).toBeEnabled();
-  expect(desktop).toHaveClass("hidden", "lg:inline-flex", "border");
-  fireEvent.mouseDown(screen.getByRole("tab", { name: "Render" }), { button: 0 });
-  const buttons = screen.getAllByRole("button", { name: "Re-render MP4" });
-  expect(buttons).toHaveLength(2);
-  const mobile = buttons.find((button) => button.classList.contains("lg:hidden"))!;
-  expect(mobile).toBeEnabled();
-  expect(mobile).toHaveClass("border");
-  api.renderEditorProjectFn.mockResolvedValue({ ok: true });
-  fireEvent.click(mobile);
-  await waitFor(() =>
-    expect(api.renderEditorProjectFn).toHaveBeenCalledWith({
-      data: { projectId: "3", revision: "rev1" },
-    }),
-  );
-  fireEvent.click(screen.getByText("Projects"));
-  fireEvent.click(screen.getByText("Open project"));
-  await screen.findByText("Retry analysis");
-  expect(screen.getAllByText("Could not complete. Please try again.")).toHaveLength(1);
-  expect(document.body).not.toHaveTextContent("SECRET_ERROR");
-  expect(screen.queryByDisplayValue("Hello")).toBeNull();
-  expect(screen.queryByText("Save storyboard")).toBeNull();
-});
-
-it("does not submit a paid request after a rejected storyboard save", async () => {
-  await mount();
-  api.saveEditorStoryboardFn.mockResolvedValue({ ok: false });
-  fireEvent.click(screen.getAllByText("Storyboard").at(-1)!);
-  const input = await screen.findByDisplayValue("Hello");
-  fireEvent.change(input, { target: { value: "Preserve me" } });
-  fireEvent.click(screen.getByText("Generate scenes"));
-  await waitFor(() => expect(api.saveEditorStoryboardFn).toHaveBeenCalledOnce());
-  await waitFor(() => expect(screen.getByText("Generate scenes")).toBeEnabled());
-  expect(api.generateEditorScenesFn).not.toHaveBeenCalled();
-  expect(input).toHaveValue("Preserve me");
-});
-
-it("uses the saved revision and displayed credit quote for generation", async () => {
-  await mount();
-  api.saveEditorStoryboardFn.mockResolvedValue({ ok: true, revision: "rev2" });
-  api.generateEditorScenesFn.mockResolvedValue({ ok: true, count: 1, total: 1 });
-  fireEvent.click(screen.getAllByText("Storyboard").at(-1)!);
-  fireEvent.change(await screen.findByDisplayValue("Hello"), { target: { value: "Edited" } });
-  fireEvent.click(screen.getByText("Generate scenes"));
-  await waitFor(() =>
-    expect(api.generateEditorScenesFn).toHaveBeenCalledWith({
-      data: { projectId: "0", mode: "image", revision: "rev2", expected: 1 },
-    }),
-  );
-});
-
-it("shows progress without allowing edits or new reservations during generation", async () => {
-  await mount();
-  fireEvent.click(screen.getAllByText("View progress")[0]!);
-  expect(await screen.findByDisplayValue("Hello")).toBeDisabled();
-  expect(screen.getByText("Generate scenes")).toBeDisabled();
-});
-
-it("uses Radix Select controls and shows a scene preview with its regeneration quote", async () => {
-  await mount();
-  fireEvent.click(screen.getAllByText("Storyboard").at(-1)!);
-  expect(await screen.findByRole("combobox", { name: "Scene type" })).toBeInTheDocument();
-  expect(screen.getByText("Done")).toBeInTheDocument();
-  expect(screen.getByAltText("Scene 1 preview")).toHaveAttribute(
-    "src",
-    "https://example.org/scene.png",
-  );
-  expect(screen.getByRole("button", { name: "Regenerate scene · 1 credits" })).toBeEnabled();
-  expect(screen.getByLabelText("Editor progress")).toBeInTheDocument();
-});
-
-it("keeps a video fallback preview inside a video element", async () => {
-  api.getEditorProjectFn.mockImplementation(async () => ({
-    ...projects[0],
-    revision: "rev1",
-    storyboard: board,
-    quote: { image: { credits: 1, count: 1, singleCredits: 1 }, video: null },
-    sceneItems: [
-      {
-        index: 0,
-        jobId: "job-0",
-        status: "succeeded",
-        kind: "video",
-        previewUrl: "https://example.org/scene.mp4",
-        previewType: "video",
-      },
-    ],
-  }));
-  api.listEditorProjectsFn.mockResolvedValue({ projects, analysisConfigured: true });
-  const Page = Route.options.component as ComponentType;
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
-  render(
-    <QueryClientProvider client={client}>
-      <Page />
-    </QueryClientProvider>,
-  );
-  fireEvent.click(screen.getByRole("button", { name: "Projects" }));
-  fireEvent.click(await screen.findByRole("button", { name: "Classic Editor" }));
-  fireEvent.click(screen.getByText("Projects"));
-  fireEvent.click(await screen.findByText("Open project"));
-  expect(await screen.findByLabelText("Scene 1 preview")).toHaveProperty("tagName", "VIDEO");
-});
-
-it("requires an AlertDialog confirmation before switching away from dirty storyboard edits", async () => {
-  await mount();
-  fireEvent.click(screen.getAllByText("Storyboard").at(-1)!);
-  fireEvent.change(await screen.findByDisplayValue("Hello"), { target: { value: "Edited" } });
-  fireEvent.click(screen.getByText("Projects"));
-  fireEvent.click(screen.getByText("Open project"));
-  expect(await screen.findByRole("alertdialog")).toBeInTheDocument();
-  expect(screen.getByText("Discard unsaved edits?")).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-  expect(screen.queryByRole("alertdialog")).toBeNull();
-});
-
-it("restores the active project on reload and waits for measured progress", async () => {
-  sessionStorage.setItem("flow:editor:active-render", "2");
-  try {
-    api.listEditorProjectsFn.mockResolvedValue({ projects, analysisConfigured: true });
-    api.getEditorProjectFn.mockResolvedValue({
-      ...projects[2],
-      revision: "rev2",
-      storyboard: board,
-      sceneItems: [],
-      assets: [],
-      llm: { configured: false },
-      updatedAt: new Date().toISOString(),
-    });
-    const Page = Route.options.component as ComponentType;
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
-    render(
-      <QueryClientProvider client={client}>
-        <Page />
-      </QueryClientProvider>,
-    );
-    expect(
-      await screen.findByRole("progressbar", { name: "Waiting for render worker" }),
-    ).not.toHaveAttribute("aria-valuenow");
-    expect(api.getEditorProjectFn).toHaveBeenCalledWith({ data: { projectId: "2" } });
-  } finally {
-    sessionStorage.removeItem("flow:editor:active-render");
-  }
 });
 
 function studio() {
@@ -624,4 +226,403 @@ it("browses neutral voice labels, selects a voice and generates in the selected 
       data: { projectId: "abc", voiceId: "b", languageCode: "my", script: "မင်္ဂလာပါ" },
     }),
   );
+});
+
+function detail(overrides: Record<string, unknown> = {}) {
+  return {
+    ...projects[0],
+    revision: "rev1",
+    assets: [],
+    storyboard: structuredClone(board),
+    voiceoverMode: "off",
+    bgmMode: "off",
+    sceneMode: "image",
+    scriptDraft: "A flight",
+    llm: { configured: true, capabilities: { extractAssets: true, polishPrompt: true } },
+    quote: { image: { credits: 1, count: 1, singleCredits: 1 }, video: null },
+    sceneItems: [],
+    ...overrides,
+  };
+}
+async function openProject(p = detail()) {
+  api.listEditorProjectsFn.mockResolvedValue({ projects });
+  api.getEditorProjectFn.mockResolvedValue(p);
+  const Page = Route.options.component as ComponentType;
+  render(
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })}
+    >
+      <Page />
+    </QueryClientProvider>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Projects" }));
+  fireEvent.click(await screen.findByRole("button", { name: /Project 0/ }));
+  await waitFor(() =>
+    expect(api.getEditorProjectFn).toHaveBeenCalledWith({ data: { projectId: "0" } }),
+  );
+  return p;
+}
+const primary = (name: RegExp) => screen.getAllByRole("button", { name })[0]!;
+
+it("opens projects directly in the four-stage Studio and switches storyboard layouts", async () => {
+  await openProject();
+  await screen.findByLabelText("Visual prompt 1");
+  expect(screen.getByRole("navigation", { name: "Editor stages" }).textContent).toBe(
+    "1Setup2Storyboard3Produce4Export",
+  );
+  expect(screen.getByRole("button", { name: /2\s*Storyboard/ })).toHaveAttribute(
+    "aria-current",
+    "step",
+  );
+  fireEvent.click(screen.getByRole("button", { name: "List" }));
+  expect(screen.getByRole("button", { name: "List" })).toHaveAttribute("aria-pressed", "true");
+  fireEvent.click(screen.getByRole("button", { name: "Grid" }));
+  expect(screen.getByRole("button", { name: "Grid" })).toHaveAttribute("aria-pressed", "true");
+});
+
+it("preserves storyboard edits and prevents production after a rejected save", async () => {
+  await openProject();
+  const input = await screen.findByLabelText("Visual prompt 1");
+  fireEvent.change(input, { target: { value: "Preserve me" } });
+  expect(primary(/Approve & Produce/)).toBeDisabled();
+  expect(screen.getByText(/Save to refresh estimate/)).toBeInTheDocument();
+  api.saveEditorStoryboardFn.mockResolvedValue({ ok: false, detail: "TopAPI SECRET_ERROR" });
+  fireEvent.click(primary(/Save Storyboard/));
+  await waitFor(() => expect(api.saveEditorStoryboardFn).toHaveBeenCalledOnce());
+  await waitFor(() => expect(primary(/Save Storyboard/)).toBeEnabled());
+  expect(input).toHaveValue("Preserve me");
+  expect(api.generateEditorScenesFn).not.toHaveBeenCalled();
+  expect(toast.error).toHaveBeenCalledWith(
+    "Could not complete that action. Check your project and try again.",
+  );
+  expect(document.body.textContent).not.toMatch(/TopAPI|SECRET_ERROR/);
+});
+
+it("uses the saved revision and displayed backward-compatible quote for production", async () => {
+  const p = await openProject();
+  fireEvent.change(await screen.findByLabelText("Visual prompt 1"), {
+    target: { value: "Edited sky" },
+  });
+  api.saveEditorStoryboardFn.mockImplementation(async ({ data }) => {
+    p.storyboard = data.storyboard;
+    p.revision = "rev2";
+    return { ok: true, revision: "rev2" };
+  });
+  api.generateEditorScenesFn.mockResolvedValue({ ok: true });
+  fireEvent.click(primary(/Save Storyboard/));
+  await screen.findByText(/Est. 1 credits/);
+  fireEvent.click(primary(/Approve & Produce/));
+  await waitFor(() =>
+    expect(api.generateEditorScenesFn).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        projectId: "0",
+        mode: "image",
+        revision: "rev2",
+        expected: 1,
+      }),
+    }),
+  );
+});
+
+it("polishes the selected scene without overwriting motion and saves only after review", async () => {
+  const p = detail({ storyboard: { ...board, scenes: [{ ...board.scenes[0], motion: "Pan" }] } });
+  await openProject(p);
+  api.editorLlmPolishSceneFn.mockResolvedValue({ ok: true, visualPrompt: "Blue plane" });
+  fireEvent.click(await screen.findByRole("button", { name: /Polish/ }));
+  await screen.findByDisplayValue("Blue plane");
+  expect(api.editorLlmPolishSceneFn).toHaveBeenCalledWith({
+    data: { scene: p.storyboard.scenes[0], assets: [], style: "educational" },
+  });
+  expect(api.saveEditorStoryboardFn).not.toHaveBeenCalled();
+  expect(primary(/Approve & Produce/)).toBeDisabled();
+});
+
+it("uploads an asset reference and tags the storyboard before saving", async () => {
+  await openProject();
+  await screen.findByLabelText("Visual prompt 1");
+  fireEvent.click(screen.getByRole("button", { name: /Cast & Assets/ }));
+  fireEvent.click(await screen.findByLabelText("Add character"));
+  fireEvent.change(screen.getByLabelText("character 1 name"), { target: { value: "Nwe" } });
+  fireEvent.change(screen.getByLabelText("character 1 description"), {
+    target: { value: "Pilot" },
+  });
+  api.uploadVideoInputFn.mockResolvedValue({ ok: true, id: "private-image" });
+  fireEvent.change(screen.getByLabelText("character 1 reference image"), {
+    target: { files: [new File(["image"], "hero.png", { type: "image/png" })] },
+  });
+  await screen.findByText("Remove image");
+  expect(api.uploadVideoInputFn.mock.calls[0]?.[0].data.get("file").name).toBe("hero.png");
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  fireEvent.click(screen.getByRole("button", { name: "Nwe" }));
+  expect(screen.getByRole("button", { name: "Nwe" })).toHaveAttribute("aria-pressed", "true");
+  api.saveEditorAssetsFn.mockResolvedValue({ ok: false, code: "bad_images" });
+  fireEvent.click(primary(/Save Storyboard/));
+  await waitFor(() => expect(api.saveEditorAssetsFn).toHaveBeenCalledOnce());
+  expect(api.saveEditorAssetsFn.mock.calls[0]?.[0].data).toMatchObject({
+    assets: [{ name: "Nwe", description: "Pilot", imageInputId: "private-image" }],
+  });
+  expect(api.saveEditorStoryboardFn).not.toHaveBeenCalled();
+  expect(api.generateEditorScenesFn).not.toHaveBeenCalled();
+  expect(screen.getByRole("button", { name: "Nwe" })).toHaveAttribute("aria-pressed", "true");
+});
+
+it("locks storyboard editing and new reservations while production is active", async () => {
+  await openProject(detail({ status: "generating" }));
+  fireEvent.click(await screen.findByRole("button", { name: /2\s*Storyboard/ }));
+  expect(await screen.findByLabelText("Visual prompt 1")).toBeDisabled();
+  expect(primary(/Approve & Produce/)).toBeDisabled();
+  expect(primary(/Save Storyboard/)).toBeDisabled();
+});
+
+it("keeps video previews as video media and shows the regeneration quote", async () => {
+  await openProject(
+    detail({
+      sceneMode: "image",
+      sceneItems: [
+        {
+          index: 0,
+          jobId: "job-0",
+          status: "succeeded",
+          kind: "video",
+          previewUrl: "https://example.org/scene.mp4",
+          previewType: "video",
+        },
+      ],
+    }),
+  );
+  const video = await screen.findByLabelText("Scene 1 preview");
+  expect(video).toHaveProperty("tagName", "VIDEO");
+  expect(video).toHaveAttribute("src", "https://example.org/scene.mp4");
+  expect(screen.getByRole("button", { name: /Regenerate/ })).toBeEnabled();
+});
+
+it("confirms before discarding dirty storyboard edits when opening another project", async () => {
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  await openProject();
+  fireEvent.change(await screen.findByLabelText("Visual prompt 1"), {
+    target: { value: "Keep this" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Projects" }));
+  fireEvent.click(await screen.findByRole("button", { name: /Project 4/ }));
+  expect(confirm).toHaveBeenCalledWith("Discard unsaved changes?");
+  expect(api.getEditorProjectFn).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  expect(screen.getByLabelText("Visual prompt 1")).toHaveValue("Keep this");
+  confirm.mockRestore();
+});
+
+it("reopens completed downloads and never exposes provider failures", async () => {
+  await openProject(
+    detail({
+      status: "done",
+      scenes: { ready: true, done: 1, total: 1 },
+      downloadUrl: "https://example.org/video",
+      errorMessage: "TopAPI SECRET_ERROR",
+    }),
+  );
+  expect(await screen.findByRole("link", { name: "Download MP4" })).toHaveAttribute(
+    "href",
+    "https://example.org/video",
+  );
+  expect(document.body.textContent).not.toMatch(/TopAPI|SECRET_ERROR/);
+});
+
+it("restores the active render and waits for measured progress", async () => {
+  sessionStorage.setItem("flow:editor:active-render", "2");
+  api.getEditorProjectFn.mockResolvedValue(
+    detail({ id: "2", status: "rendering", updatedAt: new Date().toISOString() }),
+  );
+  studio();
+  expect(
+    await screen.findByRole("progressbar", { name: "Waiting for render worker" }),
+  ).not.toHaveAttribute("aria-valuenow");
+  expect(api.getEditorProjectFn).toHaveBeenCalledWith({ data: { projectId: "2" } });
+});
+
+const imageModels = [
+  {
+    modelKey: "image-standard",
+    label: "Image Standard",
+    perScene: 2,
+    credits: 4,
+    free: 0,
+    singleCredits: 2,
+  },
+];
+const videoModels = [
+  {
+    modelKey: "video-cinema",
+    label: "Cinema",
+    perScene: 12,
+    credits: 24,
+    free: 0,
+    singleCredits: 12,
+  },
+  {
+    modelKey: "video-omni-flash",
+    label: "Omni 1.2 Flash",
+    perScene: 3,
+    credits: 6,
+    free: 0,
+    singleCredits: 3,
+  },
+  {
+    modelKey: "video-motion",
+    label: "Motion",
+    perScene: 8,
+    credits: 16,
+    free: 0,
+    singleCredits: 8,
+  },
+];
+function modelProject() {
+  return detail({
+    errorMessage: "Flow2API TopAPI Vibi MySandbox private",
+    quote: {
+      image: { ...imageModels[0], count: 2, models: imageModels },
+      video: { ...videoModels[1], count: 2, models: videoModels },
+    },
+  });
+}
+
+it("offers only active video model options with neutral labels and switches the quote immediately", async () => {
+  await openProject(modelProject());
+  await screen.findByLabelText("Visual prompt 1");
+  expect(screen.getByRole("combobox", { name: "Model" })).toHaveValue("image-standard");
+  fireEvent.click(screen.getByRole("button", { name: "Video" }));
+  const selector = screen.getByRole("combobox", { name: "Model" });
+  expect(
+    [...selector.querySelectorAll("option")].map((option) => [option.value, option.textContent]),
+  ).toEqual([
+    ["video-cinema", "Cinema · 12 credits/scene"],
+    ["video-omni-flash", "Omni 1.2 Flash · 3 credits/scene"],
+    ["video-motion", "Motion · 8 credits/scene"],
+  ]);
+  expect(selector).toHaveValue("video-omni-flash");
+  expect(screen.getByText(/Est. 6 credits/)).toBeInTheDocument();
+  const requests = api.getEditorProjectFn.mock.calls.length;
+  fireEvent.change(selector, { target: { value: "video-cinema" } });
+  expect(screen.getByText(/Est. 24 credits/)).toBeInTheDocument();
+  expect(screen.getByText("12 credits/scene")).toBeInTheDocument();
+  expect(api.getEditorProjectFn).toHaveBeenCalledTimes(requests);
+  expect(api.generateEditorScenesFn).not.toHaveBeenCalled();
+  expect(document.body.textContent).not.toMatch(
+    /Flow2API|TopAPI|Vibi|MySandbox|Suno|ElevenLabs|MiniMax|SECRET_ERROR/i,
+  );
+});
+
+it("sends the selected video model and its matching quote when approved", async () => {
+  await openProject(modelProject());
+  await screen.findByLabelText("Visual prompt 1");
+  fireEvent.click(screen.getByRole("button", { name: "Video" }));
+  fireEvent.change(screen.getByRole("combobox", { name: "Model" }), {
+    target: { value: "video-motion" },
+  });
+  expect(screen.getByText(/Est. 16 credits/)).toBeInTheDocument();
+  api.generateEditorScenesFn.mockResolvedValue({ ok: true });
+  fireEvent.click(primary(/Approve & Produce/));
+  await waitFor(() =>
+    expect(api.generateEditorScenesFn).toHaveBeenCalledWith({
+      data: {
+        projectId: "0",
+        mode: "video",
+        modelKey: "video-motion",
+        revision: "rev1",
+        expected: 16,
+      },
+    }),
+  );
+});
+
+it("resets model selection to the current mode's cheapest active option when switching modes", async () => {
+  await openProject(modelProject());
+  await screen.findByLabelText("Visual prompt 1");
+  fireEvent.click(screen.getByRole("button", { name: "Video" }));
+  fireEvent.change(screen.getByRole("combobox", { name: "Model" }), {
+    target: { value: "video-cinema" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Image" }));
+  expect(screen.getByRole("combobox", { name: "Model" })).toHaveValue("image-standard");
+  expect(screen.getByText(/Est. 4 credits/)).toBeInTheDocument();
+  expect(screen.queryByRole("option", { name: /Cinema/ })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Video" }));
+  expect(screen.getByRole("combobox", { name: "Model" })).toHaveValue("video-omni-flash");
+  expect(screen.getByText(/Est. 6 credits/)).toBeInTheDocument();
+});
+
+it("does not reuse the previous storyboard after opening a failed analysis", async () => {
+  await openProject();
+  await screen.findByLabelText("Visual prompt 1");
+  api.getEditorProjectFn.mockResolvedValue(
+    detail({ id: "4", status: "failed", storyboard: null, errorMessage: "TopAPI SECRET_ERROR" }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Projects" }));
+  fireEvent.click(await screen.findByRole("button", { name: /Project 4/ }));
+  await screen.findByLabelText("Topic / idea");
+  expect(screen.getByRole("button", { name: /1\s*Setup/ })).toHaveAttribute("aria-current", "step");
+  expect(screen.queryByLabelText("Visual prompt 1")).not.toBeInTheDocument();
+  expect(document.body.textContent).not.toMatch(/TopAPI|SECRET_ERROR/);
+});
+
+it("keeps current edits and shows only a safe message after an AI failure", async () => {
+  await openProject();
+  const prompt = await screen.findByLabelText("Visual prompt 1");
+  fireEvent.change(prompt, { target: { value: "Keep these clouds" } });
+  api.editorLlmPolishSceneFn.mockResolvedValue({
+    ok: false,
+    code: "llm_unavailable",
+    detail: "TopAPI SECRET_ERROR",
+  });
+  fireEvent.click(screen.getByRole("button", { name: /Polish scene 1/ }));
+  await waitFor(() =>
+    expect(toast.error).toHaveBeenCalledWith(
+      "Could not complete that action. Check your project and try again.",
+    ),
+  );
+  expect(prompt).toHaveValue("Keep these clouds");
+  expect(prompt).toBeEnabled();
+  expect(api.saveEditorStoryboardFn).not.toHaveBeenCalled();
+  expect(document.body.textContent).not.toMatch(/TopAPI|SECRET_ERROR/);
+});
+
+it("disables an unavailable video mode while keeping the default image quote usable", async () => {
+  await openProject();
+  await screen.findByLabelText("Visual prompt 1");
+  expect(screen.getByRole("button", { name: "Video" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Image" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.queryByRole("combobox", { name: "Model" })).not.toBeInTheDocument();
+  expect(screen.getByText(/Est. 1 credits/)).toBeInTheDocument();
+  expect(primary(/Approve & Produce/)).toBeEnabled();
+});
+
+it("confirms the single-scene credit quote before regenerating a produced scene", async () => {
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+  await openProject(
+    detail({
+      sceneItems: [
+        {
+          index: 0,
+          jobId: "job-0",
+          status: "succeeded",
+          kind: "image",
+          previewUrl: "https://example.org/scene.png",
+          previewType: "image",
+        },
+      ],
+    }),
+  );
+  const button = await screen.findByRole("button", { name: "Regenerate scene 1" });
+  api.regenerateEditorSceneFn.mockResolvedValue({ ok: true });
+  fireEvent.click(button);
+  await waitFor(() =>
+    expect(api.regenerateEditorSceneFn).toHaveBeenCalledWith({
+      data: { projectId: "0", revision: "rev1", sceneIndex: 0, expected: 1 },
+    }),
+  );
+  expect(confirm).toHaveBeenCalledWith("Regenerate scene 1 for 1 credits?");
+  expect(screen.getByAltText("Scene 1 preview")).toHaveAttribute(
+    "src",
+    "https://example.org/scene.png",
+  );
+  confirm.mockRestore();
 });

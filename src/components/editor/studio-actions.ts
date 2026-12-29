@@ -10,7 +10,7 @@ import {
 } from "@/lib/editor.functions";
 import type { Storyboard } from "@/lib/editor-storyboard";
 import type { Setup } from "./stage-setup";
-import type { HarnessMode } from "./studio-types";
+import type { HarnessMode, StudioModeQuote } from "./studio-types";
 export type Detail = NonNullable<Awaited<ReturnType<typeof getEditorProjectFn>>>;
 export function check<T extends { ok: boolean }>(result: T): asserts result is T & { ok: true } {
   if (!result.ok) throw new Error("action");
@@ -160,4 +160,20 @@ export function applyText(
       narration: units.slice(at(i), at(i + 1)).join(units === words ? " " : ""),
     })),
   };
+}
+
+// Resolve on every render/action: a stale catalog key must never be submitted
+// with another model's estimate. Older quote responses need no model selection.
+export function selectedModelOffer(
+  offer: StudioModeQuote | null | undefined,
+  modelKey?: string,
+): StudioModeQuote | null | undefined {
+  if (!offer?.models) return offer;
+  const selected = offer.models.find((model) => model.modelKey === modelKey);
+  const cheapest = offer.models.reduce<(typeof offer.models)[number] | undefined>(
+    (best, model) => (!best || model.perScene < best.perScene ? model : best),
+    undefined,
+  );
+  const model = selected ?? cheapest;
+  return model ? { ...offer, ...model } : null;
 }

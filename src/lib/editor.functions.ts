@@ -183,13 +183,14 @@ export const generateEditorScenesFn = createServerFn({ method: "POST" })
       .object({
         projectId: z.string().uuid(),
         mode: z.enum(["image", "video"]),
+        modelKey: z.string().min(1).max(200).optional(),
         revision: z.string(),
         expected: z.number().int().nonnegative(),
       })
       .parse(d),
   )
   .handler(async ({ data, context }) =>
-    generateScenes(context.userId, data.projectId, data.mode, data.revision, data.expected),
+    generateScenes(context.userId, data.projectId, data.mode, data.revision, data.expected, data.modelKey),
   );
 
 export const regenerateEditorSceneFn = createServerFn({ method: "POST" })

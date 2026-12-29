@@ -265,6 +265,7 @@ export interface EditorProjectDetail {
   transcript: { duration: number; segments: TranscriptSegment[] } | null;
   storyboard: Storyboard | null;
   sceneMode: Project["scene_mode"];
+  sceneModelKey?: string | null;
   scenes: SceneProgress | null;
   sceneItems: Array<{
     index: number;
@@ -382,6 +383,7 @@ export async function getEditorProject(
     scriptDraft: row.script_draft ?? null,
     storyboard: row.storyboard,
     sceneMode: row.scene_mode,
+    sceneModelKey: row.scene_jobs && !Array.isArray(row.scene_jobs) ? row.scene_jobs.modelKey : null,
     scenes,
     sceneItems,
     quote:
