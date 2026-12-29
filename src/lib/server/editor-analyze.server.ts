@@ -147,6 +147,20 @@ async function storyboardWithAstra(input: {
 }
 
 async function runAnalysis(row: Project): Promise<void> {
+  if (row.voiceover_mode === "off" || !row.audio_path) {
+    const duration = Math.max(10, Math.min(300, Number(row.audio_seconds ?? 60)));
+    const count = Math.max(1, Math.min(60, Math.ceil(duration / 5)));
+    const each = duration / count;
+    const scenes = Array.from({ length: count }, (_, i) => ({
+      start: Math.round(i * each * 100) / 100,
+      end: i === count - 1 ? duration : Math.round((i + 1) * each * 100) / 100,
+      narration: "", visualPrompt: `${row.topic_prompt ?? row.title ?? "Create a coherent visual scene"}; shot ${i + 1} of ${count}`,
+      onScreenText: "", motion: "", assetIds: [],
+    }));
+    const storyboard: Storyboard = { title: row.title, summary: row.topic_prompt ?? "", scenes };
+    await changeProject(row, { status: "storyboard", storyboard, transcript: null, audio_seconds: duration, error_message: null, harness_stage: "storyboard" });
+    return;
+  }
   const r2 = r2Env();
   if (!r2) throw new Error("Storage is not configured");
   const audioUrl = presignGet(r2, projectFile(row, "voice-over"), AUDIO_LINK_SECONDS);
@@ -178,9 +192,10 @@ export async function startEditorAnalysis(
   userId: string,
   projectId: string,
 ): Promise<StartAnalysisResult> {
-  if (!dockerSandboxCreds() || !editorAiKey()) return { ok: false, code: "not_configured" };
   const project = await loadProject(userId, projectId);
   if (!project) return { ok: false, code: "not_found" };
+  if (project.voiceover_mode !== "off" && project.audio_path && !dockerSandboxCreds()) return { ok: false, code: "not_configured" };
+  if (project.voiceover_mode !== "off" && project.audio_path && !editorAiKey()) return { ok: false, code: "not_configured" };
   const status = project.status;
   if (status === "queued" || status === "analyzing") return { ok: true, status };
   if (project.storyboard || !["uploaded", "failed"].includes(status))

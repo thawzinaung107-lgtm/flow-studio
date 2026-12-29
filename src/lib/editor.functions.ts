@@ -18,6 +18,7 @@ import { generateScenes, regenerateScene, startRender } from "./server/editor-ge
 import {
   editorLlmStatus,
   extractProjectAssetsWithLlm,
+  generateHarnessPlan,
   planStoryboardFromScriptWithLlm,
   polishScenePromptWithLlm,
 } from "./server/editor-llm.server";
@@ -211,3 +212,17 @@ export const renderEditorProjectFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d) => z.object({ projectId: z.string().uuid(), revision: z.string() }).parse(d))
   .handler(async ({ data, context }) => startRender(context.userId, data.projectId, data.revision));
+
+const harnessMode = z.enum(["ai", "upload", "off"]);
+const harnessCreateSchema = z.object({
+  style: z.enum(EDITOR_STYLE_IDS), customStyle: z.string().trim().max(500).optional(), aspectRatio: z.enum(EDITOR_RATIO_IDS), brandColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
+  voiceoverMode: harnessMode, bgmMode: harnessMode, topicPrompt: z.string().max(2000).optional(), bgmPrompt: z.string().max(300).optional(),
+  audio: uploadFile.extend({seconds:z.number().positive().max(3600).optional()}).optional(), logo: uploadFile.optional(), references:z.array(uploadFile).max(8).optional(),
+}).refine(x=>x.style!=="custom"||!!x.customStyle).refine(x=>x.voiceoverMode!=="upload"||!!x.audio);
+export const createHarnessProjectFn=createServerFn({method:"POST"}).middleware([requireSupabaseAuth]).inputValidator(d=>harnessCreateSchema.parse(d)).handler(async({data,context})=>{const {createHarnessProject}=await import("./server/editor.server");return createHarnessProject(context.userId,data);});
+export const generateHarnessPlanFn=createServerFn({method:"POST"}).middleware([requireSupabaseAuth]).inputValidator(d=>z.object({topic:z.string().max(2000),language:z.enum(["my","en"]),targetSeconds:z.number(),style:z.string().max(500),tone:z.string().max(500).optional(),voiceoverMode:harnessMode,bgmMode:harnessMode}).parse(d)).handler(async({data})=>generateHarnessPlan(data));
+export const generateProjectBgmFn=createServerFn({method:"POST"}).middleware([requireSupabaseAuth]).inputValidator(d=>z.object({projectId:z.string().uuid(),prompt:z.string().trim().min(1).max(3000)}).parse(d)).handler(async({data,context})=>{const {generateProjectBgm}=await import("./server/music-router.server");return generateProjectBgm(context.userId,data.projectId,data.prompt);});
+export const uploadProjectBgmFn=createServerFn({method:"POST"}).middleware([requireSupabaseAuth]).inputValidator(d=>z.object({projectId:z.string().uuid(),file:uploadFile}).parse(d)).handler(async({data,context})=>{const {uploadProjectBgm}=await import("./server/editor.server");return uploadProjectBgm(context.userId,data.projectId,data.file);});
+export const confirmProjectBgmUploadFn=createServerFn({method:"POST"}).middleware([requireSupabaseAuth]).inputValidator(d=>z.object({projectId:z.string().uuid(),bytes:z.number().int().positive()}).parse(d)).handler(async({data,context})=>{const {confirmProjectBgmUpload}=await import("./server/editor.server");return confirmProjectBgmUpload(context.userId,data.projectId,data.bytes);});
+export const updateProjectAudioMixFn=createServerFn({method:"POST"}).middleware([requireSupabaseAuth]).inputValidator(d=>z.object({projectId:z.string().uuid(),voiceoverMode:harnessMode,bgmMode:harnessMode,bgmVolumeDb:z.number().min(-36).max(0),bgmPrompt:z.string().max(300).nullable().optional()}).parse(d)).handler(async({data,context})=>{const {loadProject,changeProject}=await import("./server/editor-project.server");const project=await loadProject(context.userId,data.projectId);if(!project)return {ok:false,code:"not_found"};const updated=await changeProject(project,{voiceover_mode:data.voiceoverMode,bgm_mode:data.bgmMode,bgm_volume_db:data.bgmVolumeDb,bgm_prompt:data.bgmPrompt??project.bgm_prompt});return updated?{ok:true}:{ok:false,code:"project_changed"};});
+export const generateProjectVoiceoverFn=createServerFn({method:"POST"}).middleware([requireSupabaseAuth]).inputValidator(d=>z.object({projectId:z.string().uuid(),script:z.string().trim().min(1).max(20000)}).parse(d)).handler(async({data,context})=>{const {generateProjectVoiceover}=await import("./server/editor.server");return generateProjectVoiceover(context.userId,data.projectId,data.script);});

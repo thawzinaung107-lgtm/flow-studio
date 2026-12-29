@@ -1,5 +1,6 @@
 import shutil
 import json
+import sys
 import subprocess
 import tempfile
 import unittest
@@ -7,15 +8,44 @@ import unicodedata
 from contextlib import redirect_stderr
 from io import StringIO
 from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from unittest.mock import patch
 
 from render import (ass_text, caption_filter, caption_pages, ink_for, write_captions,
                     ensure_font, timed_caption_pages, motion_filter, scene_plan, join_scenes,
-                    audio_duration, run, OVERLAP, Progress)
+                    audio_duration, run, OVERLAP, Progress, audio_filter_plan)
 from transcribe import piece_boundaries
 
 
 class EditorTests(unittest.TestCase):
+    def test_audio_matrix_filters(self):
+        both, label = audio_filter_plan(True, True, 12, -22)
+        self.assertEqual(label, "[aout]")
+        self.assertIn("amix=inputs=2:duration=first:dropout_transition=2:normalize=0", both)
+        self.assertIn("volume=-22.0dB", both)
+        self.assertIn("afade=t=in:st=0:d=1", both)
+        self.assertIn("afade=t=out:st=10.000000:d=2", both)
+        voice, _ = audio_filter_plan(True, False, 8)
+        self.assertNotIn("amix", voice)
+        self.assertIn("atrim=duration=8.000000", voice)
+        music, _ = audio_filter_plan(False, True, 8, -4)
+        self.assertIn("volume=-4.0dB", music)
+        silent, mode = audio_filter_plan(False, False, 8)
+        self.assertIsNone(silent)
+        self.assertEqual(mode, "silent")
+
+    def test_scene_frames_are_exact_at_30fps(self):
+        scenes = [{"start": 0, "end": 1.1}, {"start": 1.1, "end": 2.37}, {"start": 2.37, "end": 4.0}]
+        lengths, _ = scene_plan(scenes, 4.0)
+        self.assertEqual(sum(lengths), round(4.0 * 30))
+
+    def test_myanmar_ascii_caption_keeps_digits_punctuation(self):
+        text = ass_text("မြန်မာ 123: 45, - ABC.")
+        self.assertIn("123: 45, - ABC.", text)
+        pages = list(caption_pages(text, 80, 0, 4))
+        self.assertTrue(pages)
+        self.assertIn("မြန်မာ", "".join(page for _, _, page in pages))
+
     @unittest.skipUnless(shutil.which("ffmpeg"), "requires ffmpeg")
     def test_truncated_png_cannot_loop_or_silently_replace_a_scene(self):
         import render

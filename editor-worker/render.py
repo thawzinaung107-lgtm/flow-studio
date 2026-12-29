@@ -343,6 +343,24 @@ def scene_plan(scenes, duration):
     return lengths, transitions
 
 
+def audio_filter_plan(has_voiceover, has_bgm, duration, bgm_volume_db=-22):
+    """Return the bounded FFmpeg audio graph and output label for the four mix modes."""
+    duration = max(1 / FPS, float(duration))
+    if has_voiceover and has_bgm:
+        volume = max(-36.0, min(0.0, float(bgm_volume_db)))
+        return (f"[1:a]atrim=duration={duration:.6f},asetpts=PTS-STARTPTS[vo];"
+                f"[2:a]atrim=duration={duration:.6f},asetpts=PTS-STARTPTS,volume={volume}dB,"
+                f"afade=t=in:st=0:d=1,afade=t=out:st={max(0,duration-2):.6f}:d={min(2,duration):.6f}[music];"
+                "[vo][music]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[aout]", "[aout]")
+    if has_voiceover:
+        return f"[1:a]atrim=duration={duration:.6f},asetpts=PTS-STARTPTS[aout]", "[aout]"
+    if has_bgm:
+        volume = max(-36.0, min(0.0, float(bgm_volume_db)))
+        return (f"[1:a]atrim=duration={duration:.6f},asetpts=PTS-STARTPTS,volume={volume}dB,"
+                f"afade=t=in:st=0:d=1,afade=t=out:st={max(0,duration-2):.6f}:d={min(2,duration):.6f}[aout]", "[aout]")
+    return None, "silent"
+
+
 def motion_filter(w, h, frames, index, hint=""):
     hint = (hint or "").lower()
     choices = ("zoom in", "pan right", "zoom out", "pan left")
@@ -452,12 +470,26 @@ def main():
     except Exception as e:
         font_dir = FONT_DIR
         print("font setup failed", e)
-    audio = f"{work}/audio"
-    download(manifest["audioUrl"], audio)
     scenes = manifest["scenes"]
-    fallback = manifest.get("duration") or scenes[-1]["end"]
-    duration = max(fallback, audio_duration(audio, fallback), scenes[-1]["end"])
+    if not scenes:
+        raise ValueError("Project has no scenes")
+    scene_duration = max(float(scenes[-1]["end"]), 1 / FPS)
+    audio_url = manifest.get("audioUrl")
+    bgm_url = manifest.get("bgmUrl")
+    audio = None
+    if audio_url:
+        audio = f"{work}/audio"
+        download(audio_url, audio)
+        duration = max(scene_duration, audio_duration(audio, scene_duration))
+    else:
+        duration = scene_duration
     lengths, transitions = scene_plan(scenes, duration)
+    total_frames = sum(lengths)
+    total = total_frames / FPS
+    bgm = None
+    if bgm_url:
+        bgm = f"{work}/bgm"
+        download(bgm_url, bgm)
     logo = None
     if manifest.get("logoUrl"):
         logo = f"{work}/logo"
@@ -486,21 +518,34 @@ def main():
     joined = join_scenes(segments, lengths, transitions, work, progress)
     ass = f"{work}/subs.ass"
     write_captions(manifest, ass)
-    inputs = ["-i", joined, "-i", audio]
-    total = sum(lengths)/FPS + 0.5
-    filters = [f"[0:v]{caption_filter(ass, font_dir)},tpad=stop_mode=clone:stop_duration=0.5[v0]"]
+    inputs = ["-i", joined]
+    filters = [f"[0:v]{caption_filter(ass, font_dir)},trim=end_frame={total_frames},setpts=N/30/TB,tpad=stop_mode=clone:stop_duration=0.5[v0]"]
     last = "[v0]"
+    if audio:
+        inputs += ["-i", audio]
+    if bgm:
+        inputs += ["-stream_loop", "-1", "-i", bgm]
     if logo:
         inputs += ["-i", logo]
         logo_w = max(64, min(w, h) // 10)
-        # Distance from the inner rectangle gives circular corners; alpha retains PNG transparency.
         alpha = "if(lte(pow(max(abs(X-W/2)-(W/2-min(W,H)*0.16),0),2)+pow(max(abs(Y-H/2)-(H/2-min(W,H)*0.16),0),2),pow(min(W,H)*0.16,2)),alpha(X,Y),0)"
-        filters.append(f"[2:v]scale={logo_w}:{logo_w}:force_original_aspect_ratio=decrease,format=rgba,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='{alpha}'[logo]")
+        logo_idx = 1 + int(bool(audio)) + int(bool(bgm))
+        filters.append(f"[{logo_idx}:v]scale={logo_w}:{logo_w}:force_original_aspect_ratio=decrease,format=rgba,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='{alpha}'[logo]")
         filters.append(f"{last}[logo]overlay=W-w-32:32[vlogo]")
         last = "[vlogo]"
-    filters.append(f"{last}fade=t=out:st={total-0.35:.6f}:d=0.35[vout]")
-    run(["ffmpeg", "-y", "-filter_complex_threads", "1", *inputs, "-filter_complex", ";".join(filters), "-map", "[vout]", "-map", "1:a", "-c:v", "libx264", "-threads", "2", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", output],
-        progress.frames("encode", round(total * FPS)))
+    filters.append(f"{last}fade=t=out:st={max(0,total-0.35):.6f}:d={min(0.35,total):.6f}[vout]")
+    audio_maps = []
+    audio_graph, audio_label = audio_filter_plan(bool(audio), bool(bgm), total,
+        float(manifest.get("bgmVolumeDb", -22 if audio else -4)))
+    if audio_graph:
+        filters.extend(audio_graph.split(";"))
+        audio_maps = ["-map", audio_label]
+    else:
+        # Preserve native scene audio if present; generated scene segments have none, so use silent AAC.
+        inputs += ["-f", "lavfi", "-i", f"anullsrc=channel_layout=stereo:sample_rate=48000:d={total:.6f}"]
+        audio_maps = ["-map", f"{len(inputs)//2-1}:a"]
+    run(["ffmpeg", "-y", "-filter_complex_threads", "1", *inputs, "-filter_complex", ";".join(filters), "-map", "[vout]", *audio_maps, "-frames:v", str(total_frames), "-r", str(FPS), "-c:v", "libx264", "-threads", "2", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-shortest", "-movflags", "+faststart", output],
+        progress.frames("encode", total_frames))
     if manifest.get("heartbeat"):
         # Refuse to publish a truncated export, even if FFmpeg returned zero.
         probe = subprocess.check_output(["ffprobe", "-v", "error", "-show_entries",

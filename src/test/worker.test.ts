@@ -221,6 +221,9 @@ function makeWorld(
       calls.videoPoll.push(id);
       return nextVideoPoll;
     },
+    checkMusicSupport() { return false; },
+    async generateMusic() { return { kind: "rejected", code: "unsupported", message: "unsupported" }; },
+    async getMusicJob() { return { state: "unrecognized", reason: "unsupported" }; },
   };
   const flow: FlowClient = {
     async listModels() {

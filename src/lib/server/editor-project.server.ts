@@ -20,9 +20,17 @@ export interface Project {
   custom_style: string | null;
   aspect_ratio: string;
   brand_color: string | null;
-  audio_path: string;
+  audio_path: string | null;
   audio_seconds: number | null;
   audio_bytes: number;
+  voiceover_mode: "ai" | "upload" | "off";
+  bgm_mode: "ai" | "upload" | "off";
+  topic_prompt: string | null;
+  bgm_prompt: string | null;
+  bgm_path: string | null;
+  bgm_volume_db: number;
+  harness_stage: "setup" | "storyboard" | "produce" | "export" | "done" | "failed";
+  harness_meta: Record<string, unknown>;
   logo_path: string | null;
   reference_paths: string[];
   storyboard: Storyboard | null;
@@ -85,10 +93,12 @@ export async function changeProject(
   return data ?? null;
 }
 
-export function projectFile(project: Project, name: "voice-over" | "logo") {
-  const path = name === "logo" ? project.logo_path : project.audio_path;
+export function projectFile(project: Project, name: "voice-over" | "logo" | "bgm") {
+  const path = name === "logo" ? project.logo_path : name === "bgm" ? project.bgm_path : project.audio_path;
   const prefix = `${project.user_id}/editor/${project.id}/${name}.`;
-  if (!path?.startsWith(prefix) || !/^[a-z0-9]+$/.test(path.slice(prefix.length)))
+  if (!path?.startsWith(prefix) || !/^[a-z0-9]+$/.test(path.slice(prefix.length)) ||
+      (name === "bgm" && !/\.(mp3|wav|m4a|aac|ogg|flac)$/.test(path)) ||
+      (name === "voice-over" && !/\.(mp3|wav|m4a|aac|ogg|flac)$/.test(path)))
     throw new Error("Invalid project file");
   return path;
 }

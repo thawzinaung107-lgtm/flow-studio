@@ -59,8 +59,8 @@ const SOURCE_TONE: Record<KeySource, string> = {
 export function ApiKeysPanel() {
   const query = useQuery({ ...apiKeysQuery, refetchInterval: 30_000 });
   const data = query.data as PanelData | undefined;
-  if (data && !Array.isArray(data.vault)) return <LegacyPanel data={data} />;
-  return <VaultPanel data={data} />;
+  if (data && !Array.isArray(data.vault)) return <><LegacyPanel data={data} /><AudioProviderPanel /></>;
+  return <><VaultPanel data={data} /><AudioProviderPanel /></>;
 }
 
 function VaultPanel({ data }: { data: PanelData | undefined }) {
@@ -581,4 +581,38 @@ function LegacyPanel({ data }: { data: LegacyData }) {
       </div>
     </section>
   );
+}
+
+function AudioProviderPanel() {
+  const [available,setAvailable]=useState(false);
+  useEffect(()=>{void import("@/lib/admin.functions").then(m=>setAvailable(typeof m.audioProviderMetadataFn==="function"&&typeof m.audioProviderActionFn==="function")).catch(()=>setAvailable(false));},[]);
+  if(!available)return null;
+  return <AudioProviderLoaded />;
+}
+function AudioProviderLoaded() {
+  const query = useQuery({ queryKey: ["admin", "audio-provider-keys"], queryFn: () => import("@/lib/admin.functions").then(m=>m.audioProviderMetadataFn()), refetchInterval: 30_000 });
+  const invoke = useServerFn(async (args: unknown) => import("@/lib/admin.functions").then(m=>(m.audioProviderActionFn as (a:unknown)=>Promise<unknown>)(args)));
+  return <section className="rounded-xl border border-border bg-card p-4">
+    <h2 className="text-sm font-semibold">Audio generation keys</h2>
+    <p className="mt-1 text-xs text-muted-foreground">Keys are stored encrypted on the server and never returned to the browser.</p>
+    {query.data ? <AudioProviderControls initial={query.data} /> : <p className="mt-3 text-sm text-muted-foreground">Loading audio provider settings…</p>}
+  </section>;
+}
+
+function AudioProviderControls({ initial }: { initial: { version: number; musicPrimary: string; musicFallbackEnabled: boolean; vibi: {enabled:boolean;configured:boolean;defaultVoiceId:string;defaultModelId:string}; mysandboxSuno:{enabled:boolean;configured:boolean;defaultModel:string} } }) {
+  const qc=useQueryClient();
+  const invoke=useServerFn(async (args: unknown) => import("@/lib/admin.functions").then(m=>(m.audioProviderActionFn as (a:unknown)=>Promise<{ok:boolean}>)(args)));
+  const [vibiKey,setVibiKey]=useState(""); const [sunoKey,setSunoKey]=useState("");
+  const [voice,setVoice]=useState(initial.vibi.defaultVoiceId); const [model,setModel]=useState(initial.vibi.defaultModelId);
+  const [sunoModel,setSunoModel]=useState(initial.mysandboxSuno.defaultModel); const [primary,setPrimary]=useState(initial.musicPrimary);
+  const [fallback,setFallback]=useState(initial.musicFallbackEnabled); const [enabledV,setEnabledV]=useState(initial.vibi.enabled); const [enabledS,setEnabledS]=useState(initial.mysandboxSuno.enabled); const [notice,setNotice]=useState("");
+  const run=async(action:"save"|"test"|"remove"|"settings",provider:"vibi"|"mysandbox_suno")=>{setNotice("");const key=provider==="vibi"?vibiKey:sunoKey;try{const r=await invoke({data:{action,provider,version:initial.version,...(action==="save"||action==="test"?{key}:{}),enabled:provider==="vibi"?enabledV:enabledS,voice,model:provider==="vibi"?model:sunoModel,musicPrimary:primary as "topapi"|"mysandbox_suno",fallback}});setNotice(r.ok?"Settings saved.":"Could not apply that change.");if(r.ok){if(action==="save"){if(provider==="vibi")setVibiKey("");else setSunoKey("");}await qc.invalidateQueries({queryKey:["admin","audio-provider-keys"]});}}catch{setNotice("Request failed. No key was retained.");}};
+  return <div className="mt-4 grid gap-5"><div className="grid gap-3 md:grid-cols-2">
+    <div className="rounded-lg border p-3"><h3 className="text-sm font-medium">Vibi TTS</h3><p className="text-xs text-muted-foreground">{initial.vibi.configured?"Key configured":"No key configured"} · {enabledV?"Enabled":"Disabled"}</p><Input type="password" autoComplete="new-password" placeholder="Paste API key" value={vibiKey} onChange={e=>setVibiKey(e.target.value)} /><Label className="mt-2 block">Default voice ID</Label><Input value={voice} onChange={e=>setVoice(e.target.value)} /><Label className="mt-2 block">Default model</Label><select className="mt-1 w-full rounded-md border bg-background p-2 text-sm" value={model} onChange={e=>setModel(e.target.value)}>{["eleven_v3","eleven_multilingual_v2","eleven_flash_v2_5","speech-2.8-hd","speech-2.8-turbo","capcut"].map(x=><option key={x}>{x}</option>)}</select><label className="mt-2 flex items-center gap-2 text-sm"><input type="checkbox" checked={enabledV} onChange={e=>setEnabledV(e.target.checked)} />Enabled</label><div className="mt-3 flex flex-wrap gap-2"><Button onClick={()=>void run("save","vibi")} disabled={vibiKey.length<10}>Save key</Button><Button variant="outline" onClick={()=>void run("test","vibi")}>Test</Button><Button variant="outline" onClick={()=>void run("settings","vibi")}>Update settings</Button><Button variant="outline" onClick={()=>void run("remove","vibi")}>Remove</Button></div></div>
+    <div className="rounded-lg border p-3"><h3 className="text-sm font-medium">MySandbox Suno</h3><p className="text-xs text-muted-foreground">{initial.mysandboxSuno.configured?"Key configured":"No key configured"} · {enabledS?"Enabled":"Disabled"}</p><Input type="password" autoComplete="new-password" placeholder="Paste API key" value={sunoKey} onChange={e=>setSunoKey(e.target.value)} /><Label className="mt-2 block">Default model</Label><Input value={sunoModel} onChange={e=>setSunoModel(e.target.value)} /><label className="mt-2 flex items-center gap-2 text-sm"><input type="checkbox" checked={enabledS} onChange={e=>setEnabledS(e.target.checked)} />Enabled</label><div className="mt-3 flex flex-wrap gap-2"><Button onClick={()=>void run("save","mysandbox_suno")} disabled={sunoKey.length<10}>Save key</Button><Button variant="outline" onClick={()=>void run("test","mysandbox_suno")}>Test</Button><Button variant="outline" onClick={()=>void run("settings","mysandbox_suno")}>Update settings</Button><Button variant="outline" onClick={()=>void run("remove","mysandbox_suno")}>Remove</Button></div></div>
+    </div><div className="flex flex-wrap items-center gap-3 border-t pt-3"><Label>Music primary</Label><select className="rounded-md border bg-background p-2 text-sm" value={primary} onChange={e=>setPrimary(e.target.value)}><option value="mysandbox_suno">MySandbox Suno → TopAPI</option><option value="topapi">TopAPI → MySandbox Suno</option></select><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={fallback} onChange={e=>setFallback(e.target.checked)} />Allow fallback</label><Button variant="outline" onClick={()=>void run("settings","vibi")}>Save routing</Button><span aria-live="polite" className="text-sm">{notice}</span></div></div>;
+}
+
+function requireAudioProviderAction() {
+  return import("@/lib/admin.functions").then(m => m.audioProviderActionFn);
 }

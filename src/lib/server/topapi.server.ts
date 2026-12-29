@@ -379,6 +379,9 @@ export interface TopApi {
     req: VideoRequest,
   ): Promise<DispatchOutcome<{ jobId: string; pollAfterMs: number | null }>>;
   getVideoJob(jobId: string): Promise<VideoPollOutcome>;
+  checkMusicSupport(catalog: unknown): boolean;
+  generateMusic(req: { idempotencyKey: string; prompt: string; title?: string; instrumental?: boolean }): Promise<DispatchOutcome<{ jobId: string; pollAfterMs: number | null }>>;
+  getMusicJob(jobId: string): Promise<{ state: "pending"; pollAfterMs: number | null } | { state: "completed"; audioUrl: string } | { state: "failed"; code: string; message: string; retryable: boolean } | { state: "unrecognized"; reason: string } | { state: "unknown"; reason: string; pollAfterMs: number | null }>;
 }
 
 export function createTopApi(opts: {
@@ -391,6 +394,36 @@ export function createTopApi(opts: {
   const headers = { Authorization: `Bearer ${opts.apiKey}`, Accept: "application/json" };
 
   return {
+    checkMusicSupport(catalog) {
+      const root = asRecord(catalog);
+      const data = asRecord(root?.["data"]) ?? root;
+      return asRecord(data?.["availability"])?.["music"] === true;
+    },
+    async generateMusic(req) {
+      if (!UUID.test(req.idempotencyKey) || !req.prompt.trim()) return { kind: "rejected", code: "unsupported_request", message: "Unsupported music request" };
+      const instrumental = req.instrumental ?? true;
+      const body = { prompt: req.prompt.slice(0, 3000), ...(req.title ? { title: req.title.slice(0, 80) } : {}), instrumental, makeInstrumental: instrumental };
+      const out = await requestJson(fetchImpl, `${TOPAPI_BASE}/public/v1/music/generate`, { method: "POST", headers: { ...headers, "Content-Type": "application/json", "Idempotency-Key": req.idempotencyKey }, body: JSON.stringify(body) }, timeoutMs);
+      if (out.type === "response" && out.status === 409) return { kind: "uncertain", reason: "provider says a request with this key is already in progress" };
+      const failure = classifyFailure(out); if (failure) return failure;
+      if (out.type !== "response") return { kind: "uncertain", reason: "no answer" };
+      const jobId = acceptedJobId(out.body); if (!jobId) return { kind: "uncertain", reason: "provider accepted the request without a job id" };
+      return { kind: "accepted", value: { jobId, pollAfterMs: pollDelayMs(out.headers, out.body, Date.now()) } };
+    },
+    async getMusicJob(jobId) {
+      const out = await requestJson(fetchImpl, `${TOPAPI_BASE}/public/v1/jobs/${encodeURIComponent(jobId)}`, { method: "GET", headers }, timeoutMs);
+      if (out.type !== "response") return { state: "unknown", reason: out.type, pollAfterMs: null };
+      const wait = pollDelayMs(out.headers, out.body, Date.now());
+      if (out.status < 200 || out.status >= 300) return { state: "unknown", reason: `HTTP ${out.status}`, pollAfterMs: wait };
+      const root = asRecord(out.body); const data = asRecord(root?.["data"]) ?? root; const status = String(data?.["status"] ?? asRecord(data?.["job"])?.["status"] ?? "").toLowerCase();
+      if (PENDING_WORDS.includes(status)) return { state: "pending", pollAfterMs: wait };
+      if (FAILED_WORDS.includes(status)) return { state: "failed", code: "provider_failed", message: "Music generation failed", retryable: false };
+      const tracks = Array.isArray(data?.["tracks"]) ? data["tracks"] : [];
+      const urls = data?.["audio_urls"];
+      const candidates = [...(Array.isArray(urls) ? urls : []), data?.["audio_url"], data?.["audioUrl"], asRecord(tracks[0])?.["audio_url"], asRecord(tracks[0])?.["url"]];
+      const audioUrl = candidates.find((x): x is string => typeof x === "string" && httpsLink(x));
+      return audioUrl ? { state: "completed", audioUrl } : { state: "unrecognized", reason: "missing audio URL" };
+    },
     async listModels() {
       const out = await requestJson(
         fetchImpl,

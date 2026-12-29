@@ -326,3 +326,24 @@ export function polishScenePromptWithLlm(
     },
   );
 }
+
+const harnessPlanSchema = z.object({
+  title: z.string().trim().min(1).max(80),
+  script: z.string().max(20000).nullable(),
+  bgmPrompt: z.string().max(300).nullable(),
+  sceneOutline: z.array(z.object({ durationSec: z.number().positive().max(300), visualPrompt: z.string().trim().min(1).max(2000), caption: z.string().max(200).optional() })).min(1).max(60),
+}).strict();
+
+export async function generateHarnessPlan(input: { topic: string; language: "my" | "en"; targetSeconds: number; style: string; tone?: string | undefined; voiceoverMode: "ai" | "upload" | "off"; bgmMode: "ai" | "upload" | "off" }, send: FetchLike = fetch) {
+  const targetSeconds = Math.max(10, Math.min(300, Math.round(input.targetSeconds)));
+  return chat(send,
+    `Create an original short-video plan. Language: ${input.language}; duration: ${targetSeconds} seconds; style: ${input.style}; tone: ${input.tone ?? "natural"}; voiceover mode: ${input.voiceoverMode}; BGM mode: ${input.bgmMode}. Return exactly title, script, bgmPrompt, sceneOutline. Narration must fit the duration. Myanmar means natural spoken Burmese with TTS-friendly punctuation. When voiceover is off, script must be null and sceneOutline durations must sum exactly to ${targetSeconds}. BGM prompt is concise English instrumental only when BGM mode is ai, otherwise null. Each scene has durationSec, visualPrompt, optional caption.`,
+    { topic: input.topic.slice(0, 2000) },
+    (json) => { const p = harnessPlanSchema.safeParse(json); if (!p.success) return null; const x = p.data;
+      if (input.voiceoverMode === "off" && x.script !== null) return null;
+      if (input.bgmMode !== "ai" && x.bgmPrompt !== null) return null;
+      if (input.bgmMode === "ai" && !x.bgmPrompt) return null;
+      if (input.voiceoverMode === "off" && Math.abs(x.sceneOutline.reduce((a,s)=>a+s.durationSec,0)-targetSeconds) > 0.01) return null;
+      return x;
+    });
+}
