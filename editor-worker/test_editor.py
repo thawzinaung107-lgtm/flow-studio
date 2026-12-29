@@ -11,11 +11,35 @@ from unittest.mock import patch
 
 from render import (ass_text, caption_filter, caption_pages, ink_for, write_captions,
                     ensure_font, timed_caption_pages, motion_filter, scene_plan, join_scenes,
-                    audio_duration, run, OVERLAP)
+                    audio_duration, run, OVERLAP, Progress)
 from transcribe import piece_boundaries
 
 
 class EditorTests(unittest.TestCase):
+    def test_progress_atomic_and_optional(self):
+        self.assertIsNone(Progress({"scenes": []}).frames("encode", 30))
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "progress.json"
+            progress = Progress({"progressPath": str(path), "scenes": [{}, {}]})
+            progress.report("join")
+            with patch("render.os.replace", side_effect=OSError("read only")):
+                progress.frames("encode", 60)(15)
+            self.assertEqual(list(Path(d).iterdir()), [path])
+            self.assertEqual(json.loads(path.read_text()),
+                             dict(stage="join", scene=0, total=2, percent=None))
+            progress.frames("encode", 60)(61)
+            self.assertEqual(json.loads(path.read_text())["percent"], 100)
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "requires ffmpeg")
+    def test_scene_progress_uses_reported_frames(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "progress.json"
+            progress = Progress({"progressPath": str(path), "scenes": [{}, {}]})
+            run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=blue:s=64x64",
+                 "-frames:v", "5", "-f", "null", "-"], progress.frames("scene", 20, 2))
+            self.assertEqual(json.loads(path.read_text()),
+                             dict(stage="scene", scene=2, total=2, percent=25))
+
     def test_audio_probe_fallback(self):
         for value in ("N/A", "", "nan", "inf", "-1", "0"):
             with self.subTest(value=value), patch("render.subprocess.check_output", return_value=value):
@@ -168,9 +192,13 @@ class EditorTests(unittest.TestCase):
                                     "assetUrl": image.as_uri(), "assetKind": "image"},
                                    {"start": 1.3, "end": 2.6, "narration": "end", "assetUrl": image.as_uri(), "assetKind": "image"}]}
             source, output = root / "manifest.json", root / "output.mp4"
+            progress = root / "progress.json"
+            manifest["progressPath"] = str(progress)
             source.write_text(json.dumps(manifest))
             result = subprocess.run(["python3", str(Path(__file__).with_name("render.py")), str(source), str(output)], capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr[-4000:])
+            self.assertEqual(json.loads(progress.read_text()),
+                             dict(stage="encode", scene=0, total=2, percent=100))
             self.assertNotIn("failed to find any fallback", result.stderr.lower())
             self.assertIn("NotoSans-Bold", result.stderr)
             streams = json.loads(subprocess.check_output(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,duration", "-of", "json", str(output)]))["streams"]

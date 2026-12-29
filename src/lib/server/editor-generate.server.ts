@@ -1,3 +1,9 @@
+import {
+  forgetProgress,
+  monitorRender,
+  progressPath,
+  saveProgress,
+} from "./render-progress.server";
 // Scene generation + render for editor projects. Scenes reuse the normal
 // generation jobs (credits reserved in the database); rendering forks the
 // same Docker worker snapshot and runs editor-worker/render.py with ffmpeg.
@@ -502,6 +508,7 @@ export async function startRender(
 
   void (async () => {
     let fork: Awaited<ReturnType<Sandboxes["create"]>> | null = null;
+    let stopProgress: (() => void) | undefined;
     await acquireSandboxSlot();
     try {
       const storyboard = project.storyboard as Storyboard;
@@ -511,6 +518,7 @@ export async function startRender(
       const size = RATIO_SIZE[String(project.aspect_ratio)] ?? RATIO_SIZE["9:16"]!;
       const resultPath = `editor/${userId}/${projectId}/final.mp4`;
       const manifest = {
+        progressPath,
         uploadUrl: presignPut(r2, resultPath, 7200),
         duration: project.transcript?.duration ?? project.audio_seconds,
         transcriptSegments: renderTiming(project, storyboard.scenes[0]!).transcriptSegments,
@@ -535,6 +543,12 @@ export async function startRender(
         }),
       };
 
+      const starting = saveProgress(claim, {
+        stage: "sandbox",
+        scene: 0,
+        total: jobIds.length,
+        percent: null,
+      }).catch(() => undefined);
       const client = new Sandboxes({
         auth: pat({ username: creds.username, personalAccessToken: creds.pat }),
       });
@@ -544,6 +558,16 @@ export async function startRender(
       const renderPy = readFileSync(join(process.cwd(), "editor-worker", "render.py"), "utf8");
       await fork.files.write("/tmp/render.py", renderPy);
       await fork.files.write("/tmp/manifest.json", JSON.stringify(manifest));
+      const files = fork.files;
+      stopProgress = monitorRender(
+        () => files.read(progressPath, { encoding: "utf8", maxBytes: 1024 }, { timeoutMs: 5000 }),
+        async (value) => {
+          await starting;
+          if (!stopProgress) return;
+          await saveProgress(claim, value);
+        },
+        jobIds.length,
+      );
       const run = await fork.processes.run(
         { args: ["python3", "/tmp/render.py", "/tmp/manifest.json", "/tmp/final.mp4"] },
         { timeoutMs: 65 * 60 * 1000 },
@@ -561,6 +585,9 @@ export async function startRender(
         error_message: "Render failed. Retry Render MP4 using your existing scenes.",
       }).catch(() => undefined);
     } finally {
+      stopProgress?.();
+      stopProgress = undefined;
+      forgetProgress(claim);
       await fork?.delete().catch(() => undefined);
       releaseSandboxSlot();
     }

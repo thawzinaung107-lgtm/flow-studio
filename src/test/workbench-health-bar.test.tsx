@@ -85,3 +85,45 @@ it("shows the exact ready percentage and project progress while analyzing", () =
     "71",
   );
 });
+
+it("shows pending immediately and then only measured stage percentages", () => {
+  const props = {
+    title: "Film",
+    ready: 3,
+    total: 3,
+    locked: true,
+    refunded: 0,
+    onRender: () => {},
+  };
+  const { rerender } = render(<WorkbenchHealthBar {...props} startingRender />);
+  expect(screen.getByRole("progressbar", { name: "Preparing project" })).not.toHaveAttribute(
+    "aria-valuenow",
+  );
+  expect(screen.queryByText("100%")).toBeNull();
+  rerender(
+    <WorkbenchHealthBar
+      {...props}
+      status="rendering"
+      updatedAt={new Date(Date.now() - 65000).toISOString()}
+      renderProgress={{ stage: "scene", scene: 2, total: 3, percent: 37 }}
+    />,
+  );
+  expect(screen.getByRole("progressbar", { name: "Rendering scene 2 of 3" })).toHaveAttribute(
+    "aria-valuenow",
+    "37",
+  );
+  expect(screen.getByText(/Elapsed 01:0[45]/)).toBeInTheDocument();
+  rerender(
+    <WorkbenchHealthBar
+      {...props}
+      status="rendering"
+      renderProgress={{ stage: "upload", scene: 0, total: 3, percent: null }}
+    />,
+  );
+  expect(screen.getByRole("progressbar", { name: "Uploading final MP4" })).not.toHaveAttribute(
+    "aria-valuenow",
+  );
+  rerender(<WorkbenchHealthBar {...props} locked={false} status="failed" />);
+  expect(screen.getByRole("button", { name: "Retry Render MP4" })).toBeEnabled();
+  expect(screen.queryByLabelText("Render progress")).toBeNull();
+});

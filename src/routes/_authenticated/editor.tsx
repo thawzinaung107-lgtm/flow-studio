@@ -168,6 +168,7 @@ function pipelineStep(status: string | undefined, hasStoryboard: boolean, scenes
   return 0;
 }
 
+const renderResumeKey = "flow:editor:active-render";
 function Editor() {
   const [panel, setPanel] = useState<Panel>("setup");
   const [audio, setAudio] = useState<{ file: File; url: string; duration: number | null } | null>(
@@ -206,11 +207,13 @@ function Editor() {
     queryFn: () => getEditorProjectFn({ data: { projectId: openProjectId as string } }),
     enabled: openProjectId !== null,
     refetchInterval: (query) =>
-      working(query.state.data?.status) ||
-      query.state.data?.scenes?.active ||
-      query.state.data?.scenes?.review
-        ? 5000
-        : false,
+      query.state.data?.status === "rendering"
+        ? 3000
+        : working(query.state.data?.status) ||
+            query.state.data?.scenes?.active ||
+            query.state.data?.scenes?.review
+          ? 5000
+          : false,
   });
   const audioInput = useRef<HTMLInputElement>(null);
   const logoInput = useRef<HTMLInputElement>(null);
@@ -351,6 +354,37 @@ function Editor() {
       setAction(null);
     }
   }
+  const checkedResume = useRef(false);
+  useEffect(() => {
+    if (checkedResume.current || !projects.data) return;
+    checkedResume.current = true;
+    if (panel !== "setup" || openProjectId || audio || saving) return;
+    try {
+      const id = sessionStorage.getItem(renderResumeKey);
+      if (
+        id &&
+        projects.data.projects.some(
+          (p) => p.id === id && ["rendering", "failed", "done"].includes(p.status),
+        )
+      ) {
+        setOpenProjectId(id);
+        setPanel("storyboard");
+      }
+    } catch {
+      /* Storage may be disabled. */
+    }
+  }, [projects.data, panel, openProjectId, audio, saving]);
+  useEffect(() => {
+    if (!data) return;
+    try {
+      if (data.status === "rendering" || action === "render")
+        sessionStorage.setItem(renderResumeKey, data.id);
+      else if (sessionStorage.getItem(renderResumeKey) === data.id)
+        sessionStorage.removeItem(renderResumeKey);
+    } catch {
+      /* Rendering doesn't require browser storage. */
+    }
+  }, [data, action]);
   function commitOpenProject(id: string) {
     setDraft(null);
     setMode(null);
@@ -653,7 +687,11 @@ function Editor() {
       if (kind === "render") {
         const result = await renderEditorProjectFn({ data: { projectId, revision } });
         if (!result.ok) {
-          toast.error("Render could not start. Check scene status.");
+          toast.error(
+            result.code === "not_configured"
+              ? "Rendering is not configured. Contact your administrator."
+              : "Render could not start. Check scene status.",
+          );
           return;
         }
         toast.success("Rendering your video…");
@@ -1102,6 +1140,8 @@ function Editor() {
                     ).length ?? 0
                   }
                   loading={(detail.data.scenes?.active ?? 0) + (detail.data.scenes?.review ?? 0)}
+                  startingRender={action === "render"}
+                  renderProgress={detail.data.renderProgress ?? null}
                   status={detail.data.status}
                   createdAt={detail.data.createdAt}
                   updatedAt={detail.data.updatedAt}
@@ -1234,13 +1274,15 @@ function Editor() {
                             ? "Rendering…"
                             : detail.data.status === "done"
                               ? "Re-render MP4"
-                              : "Render MP4"}
+                              : detail.data.status === "failed" && detail.data.scenes?.ready
+                                ? "Retry Render MP4"
+                                : "Render MP4"}
                         </Button>
                         {detail.data.downloadUrl && (
                           <Button size="sm" asChild>
                             <a href={detail.data.downloadUrl}>
                               <Download aria-hidden />
-                              {detail.data.status === "done" && !dirty
+                              {detail.data.status === "done" && !dirty && action !== "render"
                                 ? "Download MP4"
                                 : "Previous MP4"}
                             </a>

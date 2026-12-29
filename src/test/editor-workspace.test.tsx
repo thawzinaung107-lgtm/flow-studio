@@ -413,3 +413,32 @@ it("requires an AlertDialog confirmation before switching away from dirty storyb
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
   expect(screen.queryByRole("alertdialog")).toBeNull();
 });
+
+it("restores the active project on reload and waits for measured progress", async () => {
+  sessionStorage.setItem("flow:editor:active-render", "2");
+  try {
+    api.listEditorProjectsFn.mockResolvedValue({ projects, analysisConfigured: true });
+    api.getEditorProjectFn.mockResolvedValue({
+      ...projects[2],
+      revision: "rev2",
+      storyboard: board,
+      sceneItems: [],
+      assets: [],
+      llm: { configured: false },
+      updatedAt: new Date().toISOString(),
+    });
+    const Page = Route.options.component as ComponentType;
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+    render(
+      <QueryClientProvider client={client}>
+        <Page />
+      </QueryClientProvider>,
+    );
+    expect(
+      await screen.findByRole("progressbar", { name: "Waiting for render worker" }),
+    ).not.toHaveAttribute("aria-valuenow");
+    expect(api.getEditorProjectFn).toHaveBeenCalledWith({ data: { projectId: "2" } });
+  } finally {
+    sessionStorage.removeItem("flow:editor:active-render");
+  }
+});

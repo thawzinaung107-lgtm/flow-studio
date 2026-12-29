@@ -2,7 +2,7 @@
 """Render an editor project to MP4 with ffmpeg.
 
 Usage: render.py <manifest.json> <output.mp4>
-Manifest: {audioUrl, logoUrl?, width, height, brandColor,
+Manifest: {audioUrl, logoUrl?, progressPath?, width, height, brandColor,
            scenes: [{start, end, narration, assetUrl, assetKind}]}
 Image scenes get a slow zoom; video scenes are trimmed/looped to the scene
 length. Narration is burned as ASS subtitles (Myanmar font downloaded once).
@@ -26,12 +26,58 @@ RUNTIME_FONT_DIR = "/tmp/editor-fonts"
 FONT_DIR = RUNTIME_FONT_DIR
 
 
-def run(cmd):
+class Progress:
+    def __init__(self, manifest):
+        self.path = manifest.get("progressPath")
+        self.total = len(manifest["scenes"])
+
+    def report(self, stage, scene=0, percent=None):
+        if not self.path:
+            return
+        temp = None
+        try:
+            with tempfile.NamedTemporaryFile(mode="w", dir=os.path.dirname(self.path) or ".",
+                                             delete=False) as stream:
+                temp = stream.name
+                json.dump(dict(stage=stage, scene=scene, total=self.total, percent=percent), stream)
+            os.replace(temp, self.path)
+        except (OSError, TypeError, ValueError):
+            # Reporting is optional; keep the last complete snapshot on failure.
+            if temp:
+                try:
+                    os.unlink(temp)
+                except OSError:
+                    pass
+
+    def frames(self, stage, count, scene=0):
+        if not self.path:
+            return None
+        self.report(stage, scene, 0)
+
+        def update(frame):
+            self.report(stage, scene, min(100, max(0, frame * 100 // count)))
+        return update
+
+
+def run(cmd, on_frame=None):
     print("+", " ".join(cmd[:6]), "...", flush=True)
     # Keep stderr on disk instead of accumulating ffmpeg's progress output in RAM.
     with tempfile.TemporaryFile(mode="w+b") as errors:
         try:
-            subprocess.run(cmd, check=True, stderr=errors)
+            if on_frame is None:
+                subprocess.run(cmd, check=True, stderr=errors)
+            else:
+                cmd = [cmd[0], "-progress", "pipe:1", "-nostats", *cmd[1:]]
+                with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=errors) as proc:
+                    for line in proc.stdout:
+                        if line.startswith(b"frame="):
+                            try:
+                                frame = int(line[6:])
+                            except ValueError:
+                                continue
+                            on_frame(frame)
+                    if proc.wait():
+                        raise subprocess.CalledProcessError(proc.returncode, cmd)
         except subprocess.CalledProcessError:
             errors.seek(0, os.SEEK_END)
             errors.seek(max(0, errors.tell() - 1500))
@@ -325,6 +371,8 @@ def main():
     manifest = json.load(open(sys.argv[1]))
     output = sys.argv[2]
     w, h = manifest["width"], manifest["height"]
+    progress = Progress(manifest)
+    progress.report("assets")
     work = "/tmp/render"
     os.makedirs(work, exist_ok=True)
     try:
@@ -346,6 +394,7 @@ def main():
     for i, scene in enumerate(scenes):
         frames = lengths[i] + (OVERLAP if i < len(transitions) and transitions[i] else 0)
         asset = f"{work}/asset{i}"
+        progress.report("assets", i + 1)
         download(scene["assetUrl"], asset)
         seg = f"{work}/seg{i}.mp4"
         if scene["assetKind"] == "video":
@@ -355,9 +404,11 @@ def main():
             vf = motion_filter(w, h, frames, i, scene.get("motion"))
             input_args = ["-loop", "1", "-i", asset]
         vf += ",scale=in_range=auto:out_range=tv,format=yuv420p,setsar=1"
-        run(["ffmpeg", "-y", *input_args, "-frames:v", str(frames), "-vf", vf, "-an", "-c:v", "libx264", "-threads", "2", "-preset", "veryfast", "-pix_fmt", "yuv420p", *COLOR_ARGS, seg])
+        run(["ffmpeg", "-y", *input_args, "-frames:v", str(frames), "-vf", vf, "-an", "-c:v", "libx264", "-threads", "2", "-preset", "veryfast", "-pix_fmt", "yuv420p", *COLOR_ARGS, seg],
+            progress.frames("scene", frames, i + 1))
         os.remove(asset)
         segments.append(seg)
+    progress.report("join")
     joined = join_scenes(segments, lengths, transitions, work)
     ass = f"{work}/subs.ass"
     write_captions(manifest, ass)
@@ -374,9 +425,11 @@ def main():
         filters.append(f"{last}[logo]overlay=W-w-32:32[vlogo]")
         last = "[vlogo]"
     filters.append(f"{last}fade=t=out:st={total-0.35:.6f}:d=0.35[vout]")
-    run(["ffmpeg", "-y", "-filter_complex_threads", "1", *inputs, "-filter_complex", ";".join(filters), "-map", "[vout]", "-map", "1:a", "-c:v", "libx264", "-threads", "2", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", output])
+    run(["ffmpeg", "-y", "-filter_complex_threads", "1", *inputs, "-filter_complex", ";".join(filters), "-map", "[vout]", "-map", "1:a", "-c:v", "libx264", "-threads", "2", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", output],
+        progress.frames("encode", round(total * FPS)))
     os.remove(joined)
     if manifest.get("uploadUrl"):
+        progress.report("upload")
         upload(manifest["uploadUrl"], output)
     print("rendered", output, os.path.getsize(output))
 

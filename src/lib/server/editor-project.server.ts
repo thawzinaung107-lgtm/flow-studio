@@ -3,6 +3,7 @@ import type { EditorAsset, Storyboard, TranscriptSegment } from "../editor-story
 
 // This table postdates the generated Supabase types. Keep the boundary here.
 export interface SceneRun {
+  render?: { revision: string; value: import("../render-progress").RenderProgress };
   slots: (string | null)[];
   runId: string;
   modelKey: string;

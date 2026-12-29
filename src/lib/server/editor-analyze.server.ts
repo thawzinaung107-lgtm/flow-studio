@@ -1,3 +1,4 @@
+import { readProgress } from "./render-progress.server";
 // Editor analysis pipeline: Whisper transcription in a Docker Cloud Sandbox,
 // then GPT-6.3 Astra (text) storyboard through the chosen gateway.
 //
@@ -246,6 +247,7 @@ export interface EditorProjectDetail {
     previewType: "image" | "video" | null;
   }>;
   quote: Awaited<ReturnType<typeof sceneQuote>> | null;
+  renderProgress?: ReturnType<typeof readProgress>;
   downloadUrl: string | null;
 }
 
@@ -320,6 +322,7 @@ export async function getEditorProject(
     status: row.status,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+    renderProgress: readProgress(row),
     errorMessage:
       row.error_message === "Insufficient credits. Top up and retry missing scenes."
         ? row.error_message

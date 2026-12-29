@@ -1,3 +1,5 @@
+import { RenderProgressPanel } from "./render-progress-panel";
+import type { RenderProgress } from "@/lib/render-progress";
 import { Button } from "@/components/ui/button";
 import { LoadingProgress } from "@/components/loading-progress";
 import { useProgressTick } from "@/hooks/use-progress-tick";
@@ -14,6 +16,8 @@ export function WorkbenchHealthBar({
   onRender,
   children,
   completed,
+  startingRender,
+  renderProgress,
   status,
   createdAt,
   updatedAt,
@@ -28,6 +32,8 @@ export function WorkbenchHealthBar({
   onRender: () => void;
   children?: React.ReactNode;
   completed?: boolean;
+  startingRender?: boolean;
+  renderProgress?: RenderProgress | null;
   status?: string;
   createdAt?: string | null;
   updatedAt?: string | null;
@@ -40,12 +46,13 @@ export function WorkbenchHealthBar({
     canceled && `${canceled} canceled`,
     remaining && `${remaining} not generated`,
   ].filter(Boolean);
-  const working = status === "queued" || status === "analyzing" || status === "rendering";
+  const rendering = status === "rendering" || startingRender;
+  const working = status === "queued" || status === "analyzing";
   const nowMs = useProgressTick(working);
   const projectProgress = working
     ? estimateJobProgress({
         status: status!,
-        kind: status === "rendering" ? "render" : "analyze",
+        kind: "analyze",
         createdAt: createdAt ?? null,
         updatedAt: updatedAt ?? null,
         nowMs,
@@ -61,26 +68,38 @@ export function WorkbenchHealthBar({
           className="hidden lg:inline-flex"
           size="sm"
           variant={completed ? "outline" : "default"}
-          disabled={!canRender}
+          disabled={!canRender || rendering}
           onClick={onRender}
         >
-          {completed ? "Re-render MP4" : "Compose / Render"}
+          {rendering
+            ? "Rendering…"
+            : completed
+              ? "Re-render MP4"
+              : status === "failed" && total > 0 && ready === total
+                ? "Retry Render MP4"
+                : "Compose / Render"}
         </Button>
       </div>
-      <div className="flex flex-wrap justify-between gap-2 text-xs text-muted-foreground">
-        <span>
-          {readyPercent}% · {ready}/{total} ready
-        </span>
-        <span>{counts.join(" · ")}</span>
-      </div>
-      <LoadingProgress value={readyPercent} label="Scenes ready" size="sm" />
-      {working ? (
-        <LoadingProgress
-          value={projectProgress}
-          label={status === "rendering" ? "Rendering video" : "Analyzing audio"}
+      {rendering ? (
+        <RenderProgressPanel
+          starting={status !== "rendering"}
+          startedAt={status === "rendering" ? (updatedAt ?? null) : null}
+          progress={status === "rendering" ? (renderProgress ?? null) : null}
         />
-      ) : null}
-      {!canRender && !completed && (
+      ) : (
+        <>
+          {" "}
+          <div className="flex flex-wrap justify-between gap-2 text-xs text-muted-foreground">
+            <span>
+              {readyPercent}% · {ready}/{total} ready
+            </span>
+            <span>{counts.join(" · ")}</span>
+          </div>
+          <LoadingProgress value={readyPercent} label="Scenes ready" size="sm" />
+        </>
+      )}
+      {working ? <LoadingProgress value={projectProgress} label="Analyzing audio" /> : null}
+      {!rendering && !canRender && !completed && (
         <p className="hidden text-xs text-muted-foreground lg:block">
           {locked
             ? "Finish the current action and save changes to render."
