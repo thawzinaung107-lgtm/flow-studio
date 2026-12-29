@@ -332,7 +332,10 @@ export async function getEditorProject(
     renderProgress: readProgress(row),
     errorMessage:
       row.error_message === "Insufficient credits. Top up and retry missing scenes." ||
-      row.error_message === "Render failed. Retry Render MP4 using your existing scenes."
+      row.error_message === "Render failed. Retry Render MP4 using your existing scenes." ||
+      /^Scene [1-9]\d? has an unreadable image\. Replace or regenerate this scene, then retry Render MP4\.$/.test(
+        row.error_message ?? "",
+      )
         ? row.error_message
         : row.error_message
           ? "Could not complete. Please try again."

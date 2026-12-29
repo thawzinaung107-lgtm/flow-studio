@@ -21,6 +21,7 @@ export interface Worker {
   project_id: string;
   user_id: string;
   revision: string;
+  preview_scene?: number | null;
   phase: "queued" | "starting" | "running";
   sandbox_name: string | null;
   process_name: string | null;
@@ -117,6 +118,7 @@ export async function observe(w: Worker, project: Project, r2: R2Config, initial
   const started = Date.now();
   const deadline = Date.parse(w.created_at) + 72 * minute;
   let client: Sandboxes | undefined;
+  let badScene = 0;
   try {
     while (true) {
       let exited = false;
@@ -141,6 +143,8 @@ export async function observe(w: Worker, project: Project, r2: R2Config, initial
               .filter((c) => c.stream === "stderr")
               .map((c) => new TextDecoder().decode(c.data))
               .join("");
+            const invalid = /invalid image at scene (\d+)/.exec(stderr);
+            if (invalid && code === 42) badScene = Number(invalid[1]);
             if (stderr)
               console.error("[editor] worker diagnostic", project.id, renderDiagnostic(stderr));
           }
@@ -193,6 +197,7 @@ export async function observe(w: Worker, project: Project, r2: R2Config, initial
               ? `[worker] exit ${code ?? "unknown"}`
               : `[heartbeat] stalled at ${state.stage} ${state.scene}`,
           );
+          if (badScene > 0 && badScene <= state.total) return { badScene };
           return false;
         }
       }
@@ -286,9 +291,14 @@ export async function followRender(
     const complete = !!w.sandbox_name && (await observe(w, project, r2, box));
     await changeProject(
       project,
-      complete
+      complete === true
         ? { status: "done", result_path: outputKey(w), error_message: null }
-        : { status: "failed", error_message: retryMessage },
+        : {
+            status: "failed",
+            error_message: complete
+              ? `Scene ${complete.badScene} has an unreadable image. Replace or regenerate this scene, then retry Render MP4.`
+              : retryMessage,
+          },
     );
     finished = true;
   } catch {

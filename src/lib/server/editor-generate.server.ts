@@ -1,3 +1,4 @@
+import { thumbnailPath } from "../thumbnails";
 import {
   enqueueRender,
   followRender,
@@ -551,7 +552,18 @@ async function prepareRender(project: Project, worker: Worker, fork: Sandbox, r2
         job.result_path.includes("..")
       )
         throw new Error("Invalid scene file");
+      // An operator can explicitly allow a degraded preview for one scene of one test.
+      // Never modify any scene slot, generate new media, or replace customer images.
+      const preview = worker.preview_scene === i + 1 && job.kind === "image";
+      const previous = preview && i > 0 ? byId.get(jobIds[i - 1] as string) : undefined;
       return {
+        ...(preview ? { thumbnailUrl: presignGet(r2, thumbnailPath(job.result_path), 7200) } : {}),
+        ...(previous?.kind === "image" &&
+        previous.status === "succeeded" &&
+        previous.result_path?.startsWith(userId + "/") &&
+        !previous.result_path.includes("..")
+          ? { replacementUrl: presignGet(r2, previous.result_path, 7200) }
+          : {}),
         onScreenText: scene.onScreenText,
         start: scene.start,
         end: scene.end,

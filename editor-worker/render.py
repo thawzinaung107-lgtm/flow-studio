@@ -36,6 +36,7 @@ class Progress:
         self.live = bool(manifest.get("heartbeat") and self.path)
         self.lock = threading.Lock()
         self.current = None
+        self.recovered = []
         self.activity = 0
         if self.live:
             threading.Thread(target=self._heartbeat, daemon=True).start()
@@ -62,6 +63,8 @@ class Progress:
                                              delete=False) as stream:
                 temp = stream.name
                 payload = self.current.copy()
+                if self.recovered:
+                    payload["recovered"] = self.recovered
                 if self.live:
                     payload.update(heartbeat=int(time.time()*1000), activity=int(self.activity*1000))
                 json.dump(payload, stream)
@@ -399,6 +402,43 @@ def join_scenes(segments, lengths, transitions, work, progress=None):
     return items[0][0]
 
 
+def verify_image(path):
+    # Decode one frame exactly once. Looping a truncated PNG can keep FFmpeg
+    # alive forever without producing even a single frame.
+    try:
+        check = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-xerror",
+            "-protocol_whitelist", "file", "-threads", "1", "-max_pixels", "33554432",
+            "-i", path, "-map", "0:v:0", "-frames:v", "1", "-vf", "scale=1:1",
+            "-pix_fmt", "rgb24", "-threads", "1", "-f", "rawvideo", "pipe:1"],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=20)
+        return check.returncode == 0 and len(check.stdout) == 3
+    except subprocess.TimeoutExpired:
+        return False
+
+
+def load_still(scene, path, number, progress):
+    if verify_image(path):
+        return
+    with open(path, "rb") as source:
+        png = source.read(8) == bytes.fromhex("89504e470d0a1a0a")
+        source.seek(max(0, os.path.getsize(path) - 12))
+        truncated = png and source.read() != bytes.fromhex("0000000049454e44ae426082")
+    reason = "truncated PNG" if truncated else "decode failed"
+    print(f"Scene {number} invalid image: {reason}", file=sys.stderr, flush=True)
+    for key, kind in [("thumbnailUrl", "thumbnail"), ("replacementUrl", "previous")]:
+        if not scene.get(key):
+            continue
+        try:
+            download(scene[key], path)
+            if verify_image(path):
+                progress.recovered.append(dict(scene=number, source=kind, reason=reason))
+                return
+        except OSError:
+            continue
+    print(f"Command failed: invalid image at scene {number}", file=sys.stderr, flush=True)
+    raise SystemExit(42)
+
+
 def main():
     manifest = json.load(open(sys.argv[1]))
     output = sys.argv[2]
@@ -433,8 +473,10 @@ def main():
             vf = f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},fps=30,setsar=1"
             input_args = ["-stream_loop", "-1", "-i", asset]
         else:
+            load_still(scene, asset, i + 1, progress)
             vf = motion_filter(w, h, frames, i, scene.get("motion"))
-            input_args = ["-loop", "1", "-i", asset]
+            # zoompan d=frames supplies the full duration from a single frame.
+            input_args = ["-nostdin", "-xerror", "-protocol_whitelist", "file", "-i", asset]
         vf += ",scale=in_range=auto:out_range=tv,format=yuv420p,setsar=1"
         run(["ffmpeg", "-y", *input_args, "-frames:v", str(frames), "-vf", vf, "-an", "-c:v", "libx264", "-threads", "2", "-preset", "veryfast", "-pix_fmt", "yuv420p", *COLOR_ARGS, seg],
             progress.frames("scene", frames, i + 1))

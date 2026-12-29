@@ -1242,10 +1242,7 @@ function Editor() {
                 )}
                 {detail.data.status === "failed" && (
                   <p className="text-sm text-destructive">
-                    {detail.data.errorMessage ===
-                    "Insufficient credits. Top up and retry missing scenes."
-                      ? detail.data.errorMessage
-                      : "Could not complete. Please try again."}
+                    {detail.data.errorMessage ?? "Could not complete. Please try again."}
                   </p>
                 )}
                 <Tabs defaultValue="Scenes" className="space-y-3">

@@ -16,6 +16,23 @@ from transcribe import piece_boundaries
 
 
 class EditorTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("ffmpeg"), "requires ffmpeg")
+    def test_truncated_png_cannot_loop_or_silently_replace_a_scene(self):
+        import render
+        with tempfile.TemporaryDirectory() as d:
+            source = Path(d) / "valid.png"
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+                            "testsrc2=s=128x192", "-frames:v", "1", "-threads", "1", str(source)], check=True)
+            bad = Path(d) / "scene"
+            bad.write_bytes(source.read_bytes()[:100])
+            progress = Progress({"scenes": [{}] * 15})
+            with self.assertRaises(SystemExit) as error:
+                render.load_still({}, str(bad), 15, progress)
+            self.assertEqual(error.exception.code, 42)
+            render.load_still({"thumbnailUrl":source.as_uri()}, str(bad), 15, progress)
+            self.assertEqual(progress.recovered, [{"scene":15,"source":"thumbnail","reason":"truncated PNG"}])
+            self.assertTrue(render.verify_image(str(bad)))
+
     def test_worker_liveness_is_separate_from_frame_progress(self):
         with tempfile.TemporaryDirectory() as d, patch("render.threading.Thread") as thread:
             path = Path(d) / "live.json"

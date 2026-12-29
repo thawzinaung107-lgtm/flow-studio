@@ -61,6 +61,12 @@ export function RenderProgressPanel({
               : "Reconnecting to the render worker…"}
         </p>
       )}
+      {progress?.recovered?.map((item) => (
+        <p key={item.scene} role="status" className="text-xs text-amber-600 dark:text-amber-400">
+          Preview only · Scene {item.scene} uses{" "}
+          {item.source === "thumbnail" ? "a thumbnail" : "the previous image"}.
+        </p>
+      ))}
       <div aria-live="polite" className="sr-only">
         {label}
       </div>

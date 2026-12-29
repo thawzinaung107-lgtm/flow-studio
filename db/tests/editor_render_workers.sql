@@ -8,6 +8,12 @@ begin
     or not has_table_privilege('service_role','public.editor_render_workers','UPDATE')
   then raise exception 'invalid render worker permissions'; end if;
   insert into public.editor_render_workers(attempt_id,project_id,user_id,revision) values(k,p,u,'test');
+  if exists(select 1 from public.editor_render_workers where attempt_id=k and preview_scene is not null)
+    then raise exception 'preview must be opt in'; end if;
+  begin
+    update public.editor_render_workers set preview_scene=0 where attempt_id=k;
+    raise exception 'invalid preview scene';
+  exception when check_violation then null; end;
   begin
     insert into public.editor_render_workers(attempt_id,project_id,user_id,revision) values(gen_random_uuid(),p,u,'test');
     raise exception 'duplicate claim';
