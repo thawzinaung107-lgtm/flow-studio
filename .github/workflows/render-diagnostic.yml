@@ -23,12 +23,14 @@ jobs:
           import re
           from collections import deque
           with open('server.log',errors='replace') as f:
-              errors=deque((line.lower() for line in f if '[editor] render failed' in line),maxlen=1)
-          rules=[('quota','quota|credit|payment|billing|insufficient funds|spend limit|402'),('capacity','capacity|resource exhausted|concurrency|too many|429'),('auth','unauthenticated|unauthorized|invalid token|invalid credential|401|login failed'),('denied','forbidden|permission denied|403|access denied'),('missing','not found|not_found|404|does not exist'),('memory','memory|137|sigkill'),('python','python3|render.py|traceback'),('module','cannot find|module_not_found|enoent'),('sdk','not a function|undefined|null|not a constructor|typeerror|is not defined'),('network','fetch failed|econn|enotfound|tls|certificate|network|socket|connection'),('timeout','deadline|timeout|timed out'),('input','invalid scene|invalid file|invalid argument|bad request|400'),('provider','unavailable|internal error|50[0234]'),('process','render exited|ffmpeg'),('snapshot','snapshot|template'),('sandbox','sandbox')]
-          print(next((label for label,pattern in rules if re.search(pattern,errors[-1])),'unknown') if errors else 'none')
+              tail=[]
+              for line in f:
+                  if '[editor] render failed' in line: tail=[line.split('[editor] render failed')[-1].strip()[36:]]
+                  elif tail and len(tail)<5 and line.startswith((' ', 'Traceback','Error:', 'Caused by:')): tail.append(line)
+          text=' '.join(tail).lower().strip()
+          groups=dict(auth='auth|credential|login|token|jwt|pat\b|identity|password',access='permission|denied|access|forbidden|scope|privilege|allow|blocked',billing='balance|spend|payment|payment|billing|funds|credits|paid|subscription|plan|trial|budget|usage|entitlement|purchase|money|tier',limit='limit|quota|capacity|exhaust|too many|rate|resource|concurrent|maximum|exceed',org='organization|team|account|namespace|owner',missing='missing|not found|no such|unknown|exist|not available',snapshot='snapshot|restore|template|image|expired|expire',container='sandbox|docker|container|environment|instance|vm |machine',runtime='wasm|webassembly|memory|allocation|heap|spawn|process|module|import|referenceerror|constructor|function|undefined|syntax|node:',io='fetch|connection|network|socket|http|url|dns|econn|tls|ssl|certificate|stream|transport|protocol|request|response|client|server|gateway|proxy',retry='timeout|deadline|temporar|unavailable|retry|try again|later|busy|aborted|cancel',validation='invalid|malformed|bad |supported|unexpected|parameter|argument|parse|json|format|must be|cannot|not valid|validation',state='precondition|state|start|ready|stopped|disabled|enabled|inactive|expired|pending|active|running|provision|prohibited|suspended',filesystem='read|write|path|file|directory|disk|space|storage|eacces|enoent',internal='internal|exception|rpc|status|grpc|code|error|failed',region='region|country|location|zone',redacted='redacted',worker='ffmpeg|python|render.py|exit code|signal')
+          labels=[k for k,v in groups.items() if re.search(v,text)]
+          print(','.join(labels) or ('empty' if not text else 'other'))
           PY
           )
-          case "$result" in
-            quota|capacity|auth|denied|missing|memory|python|module|sdk|network|timeout|input|provider|process|snapshot|sandbox|unknown|none) echo "category=$result";;
-            *) echo 'Unrecognized output'; exit 1;;
-          esac
+          if [[ "$result" =~ ^[a-z,]{1,256}$ ]]; then echo "category=$result"; else exit 1; fi
