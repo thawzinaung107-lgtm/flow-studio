@@ -508,6 +508,7 @@ export async function startRender(
 
   void (async () => {
     let fork: Awaited<ReturnType<Sandboxes["create"]>> | null = null;
+    let phase = "prepare";
     let stopProgress: (() => void) | undefined;
     await acquireSandboxSlot();
     try {
@@ -549,14 +550,22 @@ export async function startRender(
         total: jobIds.length,
         percent: null,
       }).catch(() => undefined);
+      phase = "snapshot";
       const client = new Sandboxes({
         auth: pat({ username: creds.username, personalAccessToken: creds.pat }),
       });
       const snapshot = await client.snapshots.get(editorWorkerSnapshot());
-      fork = await snapshot.restore({ displayName: "flow-editor-render" });
+      phase = "restore";
+      // Concurrent exports and retries must not reuse a lingering sandbox name.
+      const displayName = `flow-render-${crypto.randomUUID().replaceAll("-", "").slice(0, 16)}`;
+      fork = await snapshot.restore({ displayName });
+      phase = "startup";
       await fork.waitUntilRunning({ timeoutMs: 300_000 });
+      phase = "load-script";
       const renderPy = readFileSync(join(process.cwd(), "editor-worker", "render.py"), "utf8");
+      phase = "write-script";
       await fork.files.write("/tmp/render.py", renderPy);
+      phase = "write-manifest";
       await fork.files.write("/tmp/manifest.json", JSON.stringify(manifest));
       const files = fork.files;
       stopProgress = monitorRender(
@@ -568,6 +577,7 @@ export async function startRender(
         },
         jobIds.length,
       );
+      phase = "worker";
       const run = await fork.processes.run(
         { args: ["python3", "/tmp/render.py", "/tmp/manifest.json", "/tmp/final.mp4"] },
         { timeoutMs: 65 * 60 * 1000 },
@@ -576,10 +586,11 @@ export async function startRender(
         throw new Error(
           `Render exited with code ${run.exitCode}: ${renderDiagnostic(run.stderr || run.stdout || "")}`,
         );
+      phase = "finalize";
       await changeProject(claim, { status: "done", result_path: resultPath });
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unknown render error";
-      console.error("[editor] render failed", projectId, renderDiagnostic(message));
+      console.error("[editor] render failed", projectId, `[${phase}] ${renderDiagnostic(message)}`);
       await changeProject(claim, {
         status: "failed",
         error_message: "Render failed. Retry Render MP4 using your existing scenes.",

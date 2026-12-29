@@ -188,9 +188,10 @@ it.each([undefined, "cpanel"])(
       },
       delete: vi.fn().mockResolvedValue(undefined),
     };
+    const restore = vi.fn().mockResolvedValue(fork);
     vi.mocked(Sandboxes).mockImplementation(function () {
       return {
-        snapshots: { get: async () => ({ restore: async () => fork }) },
+        snapshots: { get: async () => ({ restore }) },
       } as unknown as Sandboxes;
     });
     try {
@@ -206,6 +207,21 @@ it.each([undefined, "cpanel"])(
         status: "failed",
         error_message: "Render failed. Retry Render MP4 using your existing scenes.",
       });
+      expect(restore).toHaveBeenCalledWith({
+        displayName: expect.stringMatching(/^flow-render-[a-f0-9]{16}$/),
+      });
+      restore.mockRejectedValueOnce(new Error("alreadyExists"));
+      expect(await startRender("owner", "project", "rev1")).toEqual({ ok: true });
+      await vi.waitFor(() =>
+        expect(log).toHaveBeenCalledWith(
+          "[editor] render failed",
+          "project",
+          "[restore] alreadyExists",
+        ),
+      );
+      expect(restore.mock.calls[1]![0].displayName).not.toBe(restore.mock.calls[0]![0].displayName);
+      expect(fork.delete).toHaveBeenCalledOnce();
+      expect(fork.processes.run).toHaveBeenCalledOnce();
     } finally {
       get.mockRestore();
       put.mockRestore();
