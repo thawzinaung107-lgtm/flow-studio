@@ -16,6 +16,18 @@ from transcribe import piece_boundaries
 
 
 class EditorTests(unittest.TestCase):
+    def test_worker_liveness_is_separate_from_frame_progress(self):
+        with tempfile.TemporaryDirectory() as d, patch("render.threading.Thread") as thread:
+            path = Path(d) / "live.json"
+            p = Progress({"progressPath": str(path), "heartbeat": True, "scenes": [{}]})
+            thread.return_value.start.assert_called_once()
+            with patch("render.time.time", return_value=10):
+                p.report("scene", 1, 5)
+            with patch("render.time.time", return_value=20):
+                p._write()
+            self.assertEqual(json.loads(path.read_text()), dict(
+                stage="scene", scene=1, total=1, percent=5, heartbeat=20000, activity=10000))
+
     def test_progress_atomic_and_optional(self):
         self.assertIsNone(Progress({"scenes": []}).frames("encode", 30))
         with tempfile.TemporaryDirectory() as d:
@@ -114,7 +126,7 @@ class EditorTests(unittest.TestCase):
             frames = subprocess.check_output(["ffprobe", "-v", "error", "-count_frames", "-select_streams", "v:0", "-show_entries", "stream=nb_read_frames", "-of", "csv=p=0", joined], text=True)
             self.assertEqual(int(frames), sum(lengths))
             self.assertTrue(all(cmd.count("-i") <= 2 for cmd in commands))
-            self.assertTrue(all("format=yuv420p,setsar=1,settb=1/30,setpts=N/30/TB" in cmd[cmd.index("-filter_complex")+1] for cmd in commands))
+            self.assertTrue(all("format=yuv420p,setsar=1,settb=1/30,setpts=N/30/TB,fps=30" in cmd[cmd.index("-filter_complex")+1] for cmd in commands))
             self.assertEqual(len(commands), len(segments) - 1)
             self.assertTrue(all("xfade=" in cmd[cmd.index("-filter_complex")+1] for cmd in commands))
             self.assertEqual(sorted(p.name for p in Path(d).glob("*.mp4")), [Path(joined).name])

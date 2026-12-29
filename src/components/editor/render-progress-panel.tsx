@@ -37,7 +37,8 @@ export function RenderProgressPanel({
               : stage === "encode"
                 ? "Encoding MP4 with audio and subtitles"
                 : "Uploading final MP4";
-  const percent = stage === "scene" || stage === "encode" ? progress?.percent : null;
+  const percent =
+    stage === "scene" || stage === "join" || stage === "encode" ? progress?.percent : null;
   return (
     <section
       aria-label="Render progress"
@@ -51,6 +52,15 @@ export function RenderProgressPanel({
         Rendering video
         <span className="ml-auto text-xs tabular-nums text-muted-foreground">Elapsed {time}</span>
       </div>
+      {progress?.health && progress.health !== "live" && (
+        <p role="status" className="text-xs text-amber-600 dark:text-amber-400">
+          {progress.health === "slow"
+            ? "This step is taking longer than usual. The worker is still connected."
+            : progress.health === "stalled"
+              ? "Checking for a completed upload before stopping the render…"
+              : "Reconnecting to the render worker…"}
+        </p>
+      )}
       <div aria-live="polite" className="sr-only">
         {label}
       </div>

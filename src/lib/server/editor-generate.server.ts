@@ -1,15 +1,17 @@
 import {
-  forgetProgress,
-  monitorRender,
-  progressPath,
-  saveProgress,
-} from "./render-progress.server";
+  enqueueRender,
+  followRender,
+  resumeRenders,
+  outputKey,
+  type Worker,
+} from "./render-worker.server";
+import { progressPath, saveProgress } from "./render-progress.server";
 // Scene generation + render for editor projects. Scenes reuse the normal
 // generation jobs (credits reserved in the database); rendering forks the
 // same Docker worker snapshot and runs editor-worker/render.py with ffmpeg.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { pat, Sandboxes } from "@docker/sandboxes";
+import type { Sandbox, Sandboxes } from "@docker/sandboxes";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { editorStyleLabel } from "../editor";
 import { composeScenePromptWithAssets, sceneAssets, type Storyboard } from "../editor-storyboard";
@@ -17,7 +19,7 @@ import { dockerSandboxCreds, editorWorkerSnapshot, r2Env } from "./env.server";
 import { jcsdoConfig } from "./jcsdo.server";
 import { submitJobs } from "./jobs.server";
 import { presignGet, presignPut } from "./r2.server";
-import { acquireSandboxSlot, releaseSandboxSlot } from "./editor-sandbox.server";
+import type { R2Config } from "./r2.server";
 
 import { MAX_PROMPT_CHARS, modelReady, STARTER, unitCost, walletAllowance } from "../catalog";
 import { IMAGE_MODE_LIMITS } from "../video-inputs";
@@ -34,14 +36,7 @@ import {
 
 export type SceneMode = "image" | "video";
 
-/** Redact complete URLs before taking a tail so truncated signatures cannot leak. */
-export function renderDiagnostic(message: string) {
-  return message
-    .replace(/https?:\/\/[^\s"'<>]+/gi, "[URL redacted]")
-    .replace(/\?[^\s"'<>]*/g, "?[redacted]")
-    .slice(-1500);
-}
-
+export { renderDiagnostic } from "./render-worker.server";
 export function renderTiming(project: Project, scene: Storyboard["scenes"][number]) {
   return { transcriptSegments: project.transcript?.segments ?? [], motion: scene.motion };
 }
@@ -506,102 +501,70 @@ export async function startRender(
   const claim = await changeProject(project, { status: "rendering", error_message: null });
   if (!claim) return { ok: false, code: "project_changed" };
 
-  void (async () => {
-    let fork: Awaited<ReturnType<Sandboxes["create"]>> | null = null;
-    let phase = "prepare";
-    let stopProgress: (() => void) | undefined;
-    await acquireSandboxSlot();
-    try {
-      const storyboard = project.storyboard as Storyboard;
-      const jobIds = sceneSlots(project);
-      const jobs = await sceneRows(project);
-      const byId = new Map((jobs ?? []).map((j) => [j.id, j]));
-      const size = RATIO_SIZE[String(project.aspect_ratio)] ?? RATIO_SIZE["9:16"]!;
-      const resultPath = `editor/${userId}/${projectId}/final.mp4`;
-      const manifest = {
-        progressPath,
-        uploadUrl: presignPut(r2, resultPath, 7200),
-        duration: project.transcript?.duration ?? project.audio_seconds,
-        transcriptSegments: renderTiming(project, storyboard.scenes[0]!).transcriptSegments,
-        audioUrl: presignGet(r2, projectFile(project, "voice-over"), 7200),
-        logoUrl: project.logo_path ? presignGet(r2, projectFile(project, "logo"), 7200) : null,
-        width: size.width,
-        height: size.height,
-        brandColor: String(project.brand_color ?? "#7c3aed"),
-        scenes: storyboard.scenes.map((scene, i) => {
-          const job = byId.get(jobIds[i] as string);
-          if (!job?.result_path?.startsWith(userId + "/") || job.result_path.includes(".."))
-            throw new Error("Invalid scene file");
-          return {
-            onScreenText: scene.onScreenText,
-            start: scene.start,
-            end: scene.end,
-            narration: scene.narration,
-            motion: renderTiming(project, scene).motion,
-            assetKind: job?.kind === "video" ? "video" : "image",
-            assetUrl: presignGet(r2, String(job?.result_path), 7200),
-          };
-        }),
-      };
-
-      const starting = saveProgress(claim, {
-        stage: "sandbox",
-        scene: 0,
-        total: jobIds.length,
-        percent: null,
-      }).catch(() => undefined);
-      phase = "snapshot";
-      const client = new Sandboxes({
-        auth: pat({ username: creds.username, personalAccessToken: creds.pat }),
-      });
-      const snapshot = await client.snapshots.get(editorWorkerSnapshot());
-      phase = "restore";
-      // Concurrent exports and retries must not reuse a lingering sandbox name.
-      const displayName = `flow-render-${crypto.randomUUID().replaceAll("-", "").slice(0, 16)}`;
-      fork = await snapshot.restore({ displayName });
-      phase = "startup";
-      await fork.waitUntilRunning({ timeoutMs: 300_000 });
-      phase = "load-script";
-      const renderPy = readFileSync(join(process.cwd(), "editor-worker", "render.py"), "utf8");
-      phase = "write-script";
-      await fork.files.write("/tmp/render.py", renderPy);
-      phase = "write-manifest";
-      await fork.files.write("/tmp/manifest.json", JSON.stringify(manifest));
-      const files = fork.files;
-      stopProgress = monitorRender(
-        () => files.read(progressPath, { encoding: "utf8", maxBytes: 1024 }, { timeoutMs: 5000 }),
-        async (value) => {
-          await starting;
-          if (!stopProgress) return;
-          await saveProgress(claim, value);
-        },
-        jobIds.length,
-      );
-      phase = "worker";
-      const run = await fork.processes.run(
-        { args: ["python3", "/tmp/render.py", "/tmp/manifest.json", "/tmp/final.mp4"] },
-        { timeoutMs: 65 * 60 * 1000 },
-      );
-      if (run.exitCode !== 0)
-        throw new Error(
-          `Render exited with code ${run.exitCode}: ${renderDiagnostic(run.stderr || run.stdout || "")}`,
-        );
-      phase = "finalize";
-      await changeProject(claim, { status: "done", result_path: resultPath });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "Unknown render error";
-      console.error("[editor] render failed", projectId, `[${phase}] ${renderDiagnostic(message)}`);
-      await changeProject(claim, {
-        status: "failed",
-        error_message: "Render failed. Retry Render MP4 using your existing scenes.",
-      }).catch(() => undefined);
-    } finally {
-      stopProgress?.();
-      stopProgress = undefined;
-      forgetProgress(claim);
-      await fork?.delete().catch(() => undefined);
-      releaseSandboxSlot();
-    }
-  })();
+  try {
+    const worker = await enqueueRender(claim);
+    void followRender(worker, restoreRender, prepareRender, claim);
+  } catch {
+    await changeProject(claim, {
+      status: "failed",
+      error_message: "Render failed. Retry Render MP4 using your existing scenes.",
+    });
+    return { ok: false, code: "render_unavailable" };
+  }
   return { ok: true };
+}
+
+async function restoreRender(client: Sandboxes, worker: Worker) {
+  const snapshot = await client.snapshots.get(editorWorkerSnapshot());
+  const displayName = `flow-render-${worker.attempt_id.replaceAll("-", "").slice(0, 16)}`;
+  return snapshot.restore({ displayName });
+}
+
+export async function recoverEditorRenders() {
+  await resumeRenders(restoreRender, prepareRender);
+}
+
+async function prepareRender(project: Project, worker: Worker, fork: Sandbox, r2: R2Config) {
+  const userId = project.user_id;
+  const storyboard = project.storyboard as Storyboard;
+  const jobIds = sceneSlots(project);
+  const jobs = await sceneRows(project);
+  const byId = new Map((jobs ?? []).map((j) => [j.id, j]));
+  const size = RATIO_SIZE[String(project.aspect_ratio)] ?? RATIO_SIZE["9:16"]!;
+  const resultPath = outputKey(worker);
+  const manifest = {
+    progressPath,
+    heartbeat: true,
+    uploadUrl: presignPut(r2, resultPath, 7200),
+    duration: project.transcript?.duration ?? project.audio_seconds,
+    transcriptSegments: renderTiming(project, storyboard.scenes[0]!).transcriptSegments,
+    audioUrl: presignGet(r2, projectFile(project, "voice-over"), 7200),
+    logoUrl: project.logo_path ? presignGet(r2, projectFile(project, "logo"), 7200) : null,
+    width: size.width,
+    height: size.height,
+    brandColor: String(project.brand_color ?? "#7c3aed"),
+    scenes: storyboard.scenes.map((scene, i) => {
+      const job = byId.get(jobIds[i] as string);
+      if (
+        job?.status !== "succeeded" ||
+        !job.result_path?.startsWith(userId + "/") ||
+        job.result_path.includes("..")
+      )
+        throw new Error("Invalid scene file");
+      return {
+        onScreenText: scene.onScreenText,
+        start: scene.start,
+        end: scene.end,
+        narration: scene.narration,
+        motion: renderTiming(project, scene).motion,
+        assetKind: job?.kind === "video" ? "video" : "image",
+        assetUrl: presignGet(r2, String(job?.result_path), 7200),
+      };
+    }),
+  };
+
+  await saveProgress(project, { stage: "sandbox", scene: 0, total: jobIds.length, percent: null });
+  const renderPy = readFileSync(join(process.cwd(), "editor-worker", "render.py"), "utf8");
+  await fork.files.write("/tmp/render.py", renderPy);
+  await fork.files.write("/tmp/manifest.json", JSON.stringify(manifest));
 }

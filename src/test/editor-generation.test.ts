@@ -24,19 +24,31 @@ const mocks = vi.hoisted(() => ({
   rpc: vi.fn(),
   wallet: vi.fn(),
   owned: vi.fn(),
+  renderStore: vi.fn(),
 }));
 vi.mock("@/lib/server/editor-project.server", () => ({
   loadProject: mocks.load,
   ownedEditorImages: mocks.owned,
   changeProject: mocks.change,
   projectFile: vi.fn(),
+  db: {
+    from: () => ({
+      update: () => {
+        const q = { eq: () => q };
+        return q;
+      },
+    }),
+  },
 }));
 vi.mock("@/lib/server/jobs.server", () => ({ submitJobs: mocks.submit }));
 vi.mock("@/lib/server/public.server", () => ({ loadCatalog: mocks.catalog }));
 vi.mock("@/integrations/supabase/client.server", () => ({
   supabaseAdmin: {
     rpc: mocks.rpc,
-    from: () => ({ select: () => ({ eq: () => ({ in: mocks.jobs, maybeSingle: mocks.wallet }) }) }),
+    from: (table: string) =>
+      table === "editor_render_workers"
+        ? mocks.renderStore()
+        : { select: () => ({ eq: () => ({ in: mocks.jobs, maybeSingle: mocks.wallet }) }) },
   },
 }));
 vi.mock("@docker/sandboxes", () => ({ pat: vi.fn(), Sandboxes: vi.fn() }));
@@ -78,6 +90,26 @@ const project = {
   scene_mode: "image",
   scene_jobs: { slots: [null], modelKey: "image.demo", free: 0, perScene: 1, runId: "same-run" },
 };
+function mockRenderStore() {
+  mocks.renderStore.mockImplementation(() => {
+    let row = {};
+    const table = {
+      insert: (input: object) => {
+        row = input;
+        return table;
+      },
+      select: () => table,
+      eq: () => table,
+      update: () => table,
+      delete: () => table,
+      single: async () => ({
+        data: { ...row, phase: "queued", created_at: new Date().toISOString() },
+      }),
+      maybeSingle: async () => ({ data: { attempt_id: "a" } }),
+    };
+    return table;
+  });
+}
 afterEach(() => {
   vi.resetAllMocks();
   vi.unstubAllEnvs();
@@ -95,6 +127,7 @@ it("allows a completed project with ready scenes to claim a new render", async (
     error: null,
   });
   mocks.change.mockResolvedValue(completed);
+  mockRenderStore();
   const slot = vi
     .spyOn(sandboxSlots, "acquireSandboxSlot")
     .mockImplementation(() => new Promise(() => {}));
@@ -163,7 +196,10 @@ it.each([undefined, "cpanel"])(
       data: [{ id: "job", status: "succeeded", result_path: "owner/result", kind: "image" }],
       error: null,
     });
-    mocks.change.mockResolvedValue(completed);
+    const claim = { ...completed, status: "rendering" };
+    mocks.change.mockResolvedValue(claim);
+    mockRenderStore();
+    const head = vi.spyOn(r2, "r2Head").mockResolvedValue(null);
     vi.stubEnv("DOCKER_ID", "test");
     vi.stubEnv("DOCKER_PAT", "test");
     vi.stubEnv("R2_ACCOUNT_ID", "1234567890123456");
@@ -178,12 +214,24 @@ it.each([undefined, "cpanel"])(
       .mockReturnValue("https://example.test/b?X-Amz-Signature=secret");
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
     const fork = {
+      name: "sandboxes/test",
       waitUntilRunning: vi.fn().mockResolvedValue(undefined),
       files: { write: vi.fn().mockResolvedValue(undefined) },
       processes: {
-        run: vi.fn().mockResolvedValue({
+        start: vi.fn().mockResolvedValue({ name: "processes/test" }),
+        get: vi.fn().mockResolvedValue({
+          state: "exited",
           exitCode: 137,
-          stderr: "out of memory https://example.test/a?X-Amz-Signature=secret",
+          readOutput: async () => ({
+            chunks: [
+              {
+                stream: "stderr",
+                data: new TextEncoder().encode(
+                  "out of memory https://example.test/a?X-Amz-Signature=secret",
+                ),
+              },
+            ],
+          }),
         }),
       },
       delete: vi.fn().mockResolvedValue(undefined),
@@ -197,13 +245,14 @@ it.each([undefined, "cpanel"])(
     try {
       expect(await startRender("owner", "project", "rev1")).toEqual({ ok: true });
       await vi.waitFor(() => expect(fork.delete).toHaveBeenCalledOnce());
+      expect(log).toHaveBeenCalledWith("[editor] render failed", "project", "[worker] exit 137");
       expect(log).toHaveBeenCalledWith(
-        "[editor] render failed",
+        "[editor] worker diagnostic",
         "project",
-        expect.stringContaining("code 137: out of memory [URL redacted]"),
+        "out of memory [URL redacted]",
       );
       expect(JSON.stringify(log.mock.calls)).not.toContain("secret");
-      expect(mocks.change).toHaveBeenCalledWith(completed, {
+      expect(mocks.change).toHaveBeenCalledWith(claim, {
         status: "failed",
         error_message: "Render failed. Retry Render MP4 using your existing scenes.",
       });
@@ -221,8 +270,9 @@ it.each([undefined, "cpanel"])(
       );
       expect(restore.mock.calls[1]![0].displayName).not.toBe(restore.mock.calls[0]![0].displayName);
       expect(fork.delete).toHaveBeenCalledOnce();
-      expect(fork.processes.run).toHaveBeenCalledOnce();
+      expect(fork.processes.start).toHaveBeenCalledOnce();
     } finally {
+      head.mockRestore();
       get.mockRestore();
       put.mockRestore();
       log.mockRestore();

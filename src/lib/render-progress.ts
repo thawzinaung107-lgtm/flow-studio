@@ -3,6 +3,7 @@ import { z } from "zod";
 export const renderProgressSchema = z
   .object({
     stage: z.enum(["sandbox", "assets", "scene", "join", "encode", "upload"]),
+    health: z.enum(["live", "slow", "reconnecting", "stalled"]).optional(),
     scene: z.number().int().nonnegative(),
     total: z.number().int().positive(),
     percent: z.number().int().min(0).max(100).nullable(),

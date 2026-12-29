@@ -309,7 +309,14 @@ export async function getEditorProject(
   );
   const canGenerate =
     ["storyboard", "failed", "done"].includes(row.status) && !scenes?.active && !scenes?.review;
-  const resultPath = `editor/${userId}/${projectId}/final.mp4`;
+  const prefix = `editor/${userId}/${projectId}/`;
+  const resultPath =
+    row.result_path?.startsWith(prefix) &&
+    /^final(?:-[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})?\.mp4$/.test(
+      row.result_path.slice(prefix.length),
+    )
+      ? row.result_path
+      : null;
   return {
     id: row.id,
     aspectRatio: row.aspect_ratio,
@@ -324,7 +331,8 @@ export async function getEditorProject(
     updatedAt: row.updated_at,
     renderProgress: readProgress(row),
     errorMessage:
-      row.error_message === "Insufficient credits. Top up and retry missing scenes."
+      row.error_message === "Insufficient credits. Top up and retry missing scenes." ||
+      row.error_message === "Render failed. Retry Render MP4 using your existing scenes."
         ? row.error_message
         : row.error_message
           ? "Could not complete. Please try again."
@@ -341,7 +349,7 @@ export async function getEditorProject(
         ? await sceneQuote(row, scenes).catch(() => null)
         : null,
     downloadUrl:
-      row.result_path === resultPath && r2
+      resultPath && r2
         ? presignGet(r2, resultPath, 3600, { downloadName: "flow-editor-video.mp4" })
         : null,
   };

@@ -27,8 +27,18 @@ export function startProductionWorker() {
       running = false;
     }
   };
+  const resume = () =>
+    void import("./editor-generate.server")
+      .then(({ recoverEditorRenders }) => recoverEditorRenders())
+      .catch(() => console.warn("[editor] recovery scan failed"));
+  const recovery = setInterval(resume, 30000);
+  if (typeof recovery === "object") recovery.unref?.();
+  resume();
   const interval = setInterval(tick, 60_000);
   if (typeof interval === "object") interval.unref?.();
   void tick();
-  return () => clearInterval(interval);
+  return () => {
+    clearInterval(interval);
+    clearInterval(recovery);
+  };
 }

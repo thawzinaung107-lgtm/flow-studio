@@ -16,6 +16,8 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unicodedata
 import urllib.request
 
@@ -31,7 +33,27 @@ class Progress:
         self.path = manifest.get("progressPath")
         self.total = len(manifest["scenes"])
 
+        self.live = bool(manifest.get("heartbeat") and self.path)
+        self.lock = threading.Lock()
+        self.current = None
+        self.activity = 0
+        if self.live:
+            threading.Thread(target=self._heartbeat, daemon=True).start()
+
+    def _heartbeat(self):
+        while True:
+            time.sleep(10)
+            with self.lock:
+                if self.current:
+                    self._write()
+
     def report(self, stage, scene=0, percent=None):
+        with self.lock:
+            self.current = dict(stage=stage, scene=scene, total=self.total, percent=percent)
+            self.activity = time.time()
+            self._write()
+
+    def _write(self):
         if not self.path:
             return
         temp = None
@@ -39,7 +61,10 @@ class Progress:
             with tempfile.NamedTemporaryFile(mode="w", dir=os.path.dirname(self.path) or ".",
                                              delete=False) as stream:
                 temp = stream.name
-                json.dump(dict(stage=stage, scene=scene, total=self.total, percent=percent), stream)
+                payload = self.current.copy()
+                if self.live:
+                    payload.update(heartbeat=int(time.time()*1000), activity=int(self.activity*1000))
+                json.dump(payload, stream)
             os.replace(temp, self.path)
         except (OSError, TypeError, ValueError):
             # Reporting is optional; keep the last complete snapshot on failure.
@@ -60,7 +85,8 @@ class Progress:
 
 
 def run(cmd, on_frame=None):
-    print("+", " ".join(cmd[:6]), "...", flush=True)
+    if cmd[0] == "ffmpeg":
+        cmd = [cmd[0], "-hide_banner", "-nostats", *cmd[1:]]
     # Keep stderr on disk instead of accumulating ffmpeg's progress output in RAM.
     with tempfile.TemporaryFile(mode="w+b") as errors:
         try:
@@ -86,7 +112,9 @@ def run(cmd, on_frame=None):
             raise
         errors.seek(0)
         for line in errors:
-            sys.stderr.write(line.decode("utf-8", errors="replace"))
+            # Keep font diagnostics, not a full encoder log per scene in Docker.
+            if b"Loading font file" in line or b"fontselect" in line or b"failed to find any fallback" in line:
+                sys.stderr.write(line.decode("utf-8", errors="replace"))
 
 
 def audio_duration(audio, fallback):
@@ -325,9 +353,10 @@ def motion_filter(w, h, frames, index, hint=""):
             f"y='max(0,min(ih-ih/zoom,(ih-ih/zoom)*({ypart})))':d={frames}:s={w}x{h}:fps=30,setsar=1")
 
 
-def join_scenes(segments, lengths, transitions, work):
+def join_scenes(segments, lengths, transitions, work, progress=None):
     # Each item carries its logical duration and the index of its last scene.
     items = [(path, length, i) for i, (path, length) in enumerate(zip(segments, lengths))]
+    merged = 0
     level = 0
     while len(items) > 1:
         result = []
@@ -342,7 +371,7 @@ def join_scenes(segments, lengths, transitions, work):
             path = f"{work}/join-{level}-{group_start}.mp4"
             def merge(crossfade):
                 left_trim = "" if crossfade else f",trim=end_frame={left[1]}"
-                normalize = "format=yuv420p,setsar=1,settb=1/30,setpts=N/30/TB"
+                normalize = "format=yuv420p,setsar=1,settb=1/30,setpts=N/30/TB,fps=30"
                 filters = [f"[0:v]{normalize}{left_trim}[v0]", f"[1:v]{normalize}[v1]"]
                 if crossfade:
                     filters.append(f"[v0][v1]xfade=transition=fade:duration={OVERLAP/FPS:.9f}:offset={left[1]/FPS:.9f}[out]")
@@ -359,6 +388,9 @@ def join_scenes(segments, lengths, transitions, work):
                     merge(False)
             else:
                 merge(False)
+            merged += 1
+            if progress:
+                progress.report("join", percent=merged * 100 // (len(segments) - 1))
             for input_path, _, _ in group:
                 os.remove(input_path)
             result.append((path, elapsed, group[-1][2]))
@@ -409,7 +441,7 @@ def main():
         os.remove(asset)
         segments.append(seg)
     progress.report("join")
-    joined = join_scenes(segments, lengths, transitions, work)
+    joined = join_scenes(segments, lengths, transitions, work, progress)
     ass = f"{work}/subs.ass"
     write_captions(manifest, ass)
     inputs = ["-i", joined, "-i", audio]
@@ -427,6 +459,18 @@ def main():
     filters.append(f"{last}fade=t=out:st={total-0.35:.6f}:d=0.35[vout]")
     run(["ffmpeg", "-y", "-filter_complex_threads", "1", *inputs, "-filter_complex", ";".join(filters), "-map", "[vout]", "-map", "1:a", "-c:v", "libx264", "-threads", "2", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", output],
         progress.frames("encode", round(total * FPS)))
+    if manifest.get("heartbeat"):
+        # Refuse to publish a truncated export, even if FFmpeg returned zero.
+        probe = subprocess.check_output(["ffprobe", "-v", "error", "-show_entries",
+            "stream=codec_type,duration,nb_frames", "-of", "json", output], timeout=30)
+        streams = json.loads(probe)["streams"]
+        video = next(s for s in streams if s["codec_type"] == "video")
+        audio_stream = next(s for s in streams if s["codec_type"] == "audio")
+        if (abs(int(video["nb_frames"]) - round(total * FPS)) > 1 or
+                abs(float(video["duration"]) - total) > 1.1 / FPS or
+                float(audio_stream["duration"]) > float(video["duration"]) + 1 / FPS):
+            raise RuntimeError("MP4 duration or frame count mismatch")
+        progress.report("encode", percent=100)
     os.remove(joined)
     if manifest.get("uploadUrl"):
         progress.report("upload")

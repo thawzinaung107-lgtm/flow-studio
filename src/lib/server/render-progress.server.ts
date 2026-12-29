@@ -35,34 +35,3 @@ export async function saveProgress(project: Project, value: RenderProgress) {
     .eq("updated_at", project.updated_at);
   if (error) throw new Error("Progress update failed");
 }
-
-export function monitorRender(
-  read: () => Promise<string>,
-  save: (p: RenderProgress) => Promise<void>,
-  total: number,
-) {
-  let stopped = false,
-    busy = false,
-    previous = "";
-  async function tick() {
-    if (busy || stopped) return;
-    busy = true;
-    try {
-      const raw = await read();
-      if (stopped || raw === previous || raw.length > 1024) return;
-      const p = renderProgressSchema.parse(JSON.parse(raw));
-      if (p.total !== total) return;
-      await save(p);
-      previous = raw;
-    } catch {
-      /* Missing initial file or transient telemetry errors must not fail an export. */
-    } finally {
-      busy = false;
-    }
-  }
-  const timer = setInterval(() => void tick(), 3000);
-  return () => {
-    stopped = true;
-    clearInterval(timer);
-  };
-}

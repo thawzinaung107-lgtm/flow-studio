@@ -1,10 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import {
-  monitorRender,
-  readProgress,
-  saveProgress,
-  forgetProgress,
-} from "@/lib/server/render-progress.server";
+import { readProgress, saveProgress, forgetProgress } from "@/lib/server/render-progress.server";
 import type { Project } from "@/lib/server/editor-project.server";
 const db = vi.hoisted(() => ({ from: vi.fn(), update: vi.fn(), eq: vi.fn() }));
 vi.mock("@/lib/server/editor-project.server", () => ({ db }));
@@ -48,21 +43,4 @@ it("preserves legacy slots without converting them to a priced run", async () =>
   expect(db.update).not.toHaveBeenCalled();
   forgetProgress(old);
   expect(readProgress(old)).toBeNull();
-});
-it("survives missing files and malformed snapshots, deduplicates, stops on completion", async () => {
-  vi.useFakeTimers();
-  const read = vi
-    .fn()
-    .mockRejectedValueOnce(Error())
-    .mockResolvedValueOnce("invalid")
-    .mockResolvedValueOnce(JSON.stringify({ ...value, percent: 101 }))
-    .mockResolvedValueOnce(JSON.stringify({ ...value, total: 4 }))
-    .mockResolvedValue(JSON.stringify(value));
-  const save = vi.fn().mockRejectedValueOnce(Error()).mockResolvedValue(undefined);
-  const stop = monitorRender(read, save, 3);
-  await vi.advanceTimersByTimeAsync(21000);
-  stop();
-  await vi.advanceTimersByTimeAsync(9000);
-  expect(read).toHaveBeenCalledTimes(7);
-  expect(save.mock.calls).toEqual([[value], [value]]);
 });
