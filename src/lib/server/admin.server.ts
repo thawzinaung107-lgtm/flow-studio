@@ -673,9 +673,25 @@ export async function audioProviderAction(actor:string,input:{action:"save"|"set
  const {vaultChange,vaultRpc}=await import("./vault-rpc.server");const {createVibiTts}=await import("./vibi-tts.server");const {createMySandboxSuno}=await import("./mysandbox-suno.server");
  if(input.action==="test"){const r=await vaultRpc("get_audio_provider_secret",{});const obj=r?.[input.provider] as Record<string,unknown>|undefined;const key=input.key??(typeof obj?.["secret"]==="string"?obj["secret"]:"");if(!key)return {ok:false,code:"missing"};const ok=input.provider==="vibi"?await createVibiTts({apiKey:key}).test():await createMySandboxSuno({apiKey:key}).test();return {ok,code:ok?undefined:"unavailable"};}
  if(input.action==="remove")return vaultChange("remove_audio_provider_secret",{_actor:actor,_provider:input.provider,_version:input.version});
- const args={_actor:actor,_provider:input.provider,_enabled:input.enabled??false,_voice:input.voice??"",_model:input.model??(input.provider==="vibi"?"eleven_v3":"v6-mini"),_music_primary:input.musicPrimary??"mysandbox_suno",_fallback:input.fallback??true,_version:input.version};
- if(input.action==="save")return vaultChange("save_audio_provider_secret",{...args,_secret:input.key??""});
- return vaultChange("update_audio_provider_settings",args);
+  const args = {
+    _actor: actor,
+    _provider: input.provider,
+    _enabled: input.enabled ?? false,
+    _voice: input.voice ?? "",
+    _model: input.model ?? (input.provider === "vibi" ? "eleven_v3" : "v6-mini"),
+    _version: input.version,
+  };
+  if (input.action === "save") {
+    return vaultChange("save_audio_provider_secret", {
+      ...args,
+      _secret: (input.key ?? "").trim(),
+    });
+  }
+  return vaultChange("update_audio_provider_settings", {
+    ...args,
+    _music_primary: input.musicPrimary ?? "mysandbox_suno",
+    _fallback: input.fallback ?? true,
+  });
 }
 
 export async function listAdminVibiCatalog(input:{apiKey?:string|undefined;search?:string|undefined;refresh?:boolean|undefined}){

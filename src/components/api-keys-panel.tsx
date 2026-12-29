@@ -668,14 +668,16 @@ function AudioProviderControls({
     provider: "vibi" | "mysandbox_suno",
   ) => {
     setNotice("");
-    const key = provider === "vibi" ? vibiKey : sunoKey;
+    const trimmedKey = (provider === "vibi" ? vibiKey : sunoKey).trim();
     try {
       const r = await invoke({
         data: {
           action,
           provider,
           version: initial.version,
-          ...(action === "save" || action === "test" ? { key } : {}),
+          ...((action === "save" || action === "test") && trimmedKey.length > 0
+            ? { key: trimmedKey }
+            : {}),
           enabled: provider === "vibi" ? enabledV : enabledS,
           voice,
           model: provider === "vibi" ? model : sunoModel,
