@@ -3,7 +3,15 @@ import type { RenderProgress } from "@/lib/render-progress";
 
 export type HarnessMode = "ai" | "upload" | "off";
 export type Stage = "setup" | "storyboard" | "produce" | "export";
+export interface StudioSceneItem {
+  status?: string | null;
+  kind?: "image" | "video" | null;
+  clipUrl?: string | null;
+  previewUrl?: string | null;
+  previewType?: "image" | "video" | null;
+}
 export interface HarnessProject {
+  style?: string;
   id: string;
   title: string;
   status: string;
@@ -20,9 +28,20 @@ export interface HarnessProject {
   bgmPath?: string | null;
   storyboard?: Storyboard | null;
   assets?: EditorAsset[];
-  sceneItems?: Array<{ status?: string; url?: string | null }>;
-  scenes?: { done?: number; active?: number; failed?: number; render?: { value: RenderProgress } | null } | null;
+  scriptDraft?: string | null;
+  sceneItems?: StudioSceneItem[];
+  scenes?: {
+    done?: number;
+    active?: number;
+    failed?: number;
+    render?: { value: RenderProgress } | null;
+  } | null;
   outputUrl?: string | null;
   revision?: string;
-  llm?: { configured?: boolean; capabilities?: { extractAssets?: boolean; polishPrompt?: boolean } };
+  renderProgress?: RenderProgress | null;
+  downloadUrl?: string | null;
+  llm?: {
+    configured?: boolean;
+    capabilities?: { extractAssets?: boolean; polishPrompt?: boolean };
+  };
 }

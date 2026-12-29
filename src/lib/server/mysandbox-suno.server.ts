@@ -7,9 +7,9 @@ export function createMySandboxSuno(opts: { apiKey: string; fetchImpl?: FetchLik
  const send=opts.fetchImpl ?? ((i,init)=>fetch(i,init)); const timeout=opts.timeoutMs ?? 30_000; const headers={Authorization:`Bearer ${opts.apiKey}`,Accept:"application/json"};
  return {
   async test(){const r=await requestJson(send,`${SUNO_BASE}/pricing`,{method:"GET",headers},timeout);return r.type==="response"&&r.status>=200&&r.status<300;},
-  async submit(req:{orderId:string;prompt:string;model:string}):Promise<SunoSubmit>{
+  async submit(req:{orderId:string;prompt:string;model:string;instrumental?:boolean}):Promise<SunoSubmit>{
    if(!/^[A-Za-z0-9._:-]{8,128}$/.test(req.orderId))return {state:"uncertain",fallbackEligible:false};
-   const r=await requestJson(send,`${SUNO_BASE}/generate`,{method:"POST",headers:{...headers,"Content-Type":"application/json","Idempotency-Key":req.orderId},body:JSON.stringify({mode:"simple",model:req.model,description:req.prompt.slice(0,3000),instrumental:true})},timeout);
+   const r=await requestJson(send,`${SUNO_BASE}/generate`,{method:"POST",headers:{...headers,"Content-Type":"application/json","Idempotency-Key":req.orderId},body:JSON.stringify({mode:"simple",model:req.model,description:req.prompt.slice(0,3000),instrumental:req.instrumental ?? true})},timeout);
    if(r.type!=="response")return {state:"failed",fallbackEligible:true};
    if(r.status===409)return {state:"uncertain",fallbackEligible:false};
    if([401,402,403,429,503].includes(r.status)||r.status>=500)return {state:"failed",fallbackEligible:true};

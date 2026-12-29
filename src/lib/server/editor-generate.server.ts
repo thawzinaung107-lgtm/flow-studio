@@ -537,15 +537,15 @@ async function prepareRender(project: Project, worker: Worker, fork: Sandbox, r2
     progressPath,
     heartbeat: true,
     uploadUrl: presignPut(r2, resultPath, 7200),
-    duration: project.transcript?.duration ?? project.audio_seconds ?? storyboard.scenes.at(-1)?.end ?? null,
+    duration: project.harness_meta?.['studioTimeline'] ? storyboard.scenes.at(-1)?.end : project.transcript?.duration ?? project.audio_seconds ?? storyboard.scenes.at(-1)?.end ?? null,
     transcriptSegments: renderTiming(project, storyboard.scenes[0]!).transcriptSegments,
     audioUrl: project.voiceover_mode === "off" || !project.audio_path ? null : presignGet(r2, projectFile(project, "voice-over"), 7200),
     bgmUrl: project.bgm_mode !== "off" && project.bgm_path ? presignGet(r2, projectFile(project, "bgm"), 7200) : null,
     bgmVolumeDb: project.bgm_volume_db ?? (project.audio_path ? -22 : -4),
-    logoUrl: project.logo_path ? presignGet(r2, projectFile(project, "logo"), 7200) : null,
+    logoUrl: project.logo_path && project.harness_meta?.['logoOverlay'] !== false ? presignGet(r2, projectFile(project, "logo"), 7200) : null,
     width: size.width,
     height: size.height,
-    brandColor: String(project.brand_color ?? "#7c3aed"),
+    brandColor: String(project.brand_color ?? "#ffffff"),
     scenes: storyboard.scenes.map((scene, i) => {
       const job = byId.get(jobIds[i] as string);
       if (
@@ -566,10 +566,10 @@ async function prepareRender(project: Project, worker: Worker, fork: Sandbox, r2
         !previous.result_path.includes("..")
           ? { replacementUrl: presignGet(r2, previous.result_path, 7200) }
           : {}),
-        onScreenText: scene.onScreenText,
         start: scene.start,
         end: scene.end,
-        narration: scene.narration,
+        narration: project.harness_meta?.['subtitles'] === false ? '' : scene.narration,
+        onScreenText: project.harness_meta?.['subtitles'] === false ? '' : scene.onScreenText,
         motion: renderTiming(project, scene).motion,
         assetKind: job?.kind === "video" ? "video" : "image",
         assetUrl: presignGet(r2, String(job?.result_path), 7200),

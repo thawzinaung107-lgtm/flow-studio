@@ -1,7 +1,287 @@
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { useState } from "react";
+import { Button } from "@/components/ui/button";
+import { EDITOR_STYLES, type EditorRatioId, type EditorStyleId } from "@/lib/editor";
 import type { HarnessMode, HarnessProject } from "./studio-types";
-const modes: Array<[HarnessMode, string]> = [["ai", "AI Voice"], ["upload", "Upload"], ["off", "Off"]];
-export function StageSetup({ project, voiceoverMode, bgmMode, onVoiceover, onBgm, onPlan, onNext }: { project?: HarnessProject | null; voiceoverMode: HarnessMode; bgmMode: HarnessMode; onVoiceover: (mode: HarnessMode) => void; onBgm: (mode: HarnessMode) => void; onPlan: (topic: string) => void; onNext: () => void }) { const [topic, setTopic] = useState(project?.topicPrompt ?? ""); const [language, setLanguage] = useState("en"); const [duration, setDuration] = useState("30"); return <div className="mx-auto w-full max-w-6xl space-y-3 p-3 sm:p-4"><div className="flex gap-2 overflow-x-auto pb-1">{[["Narrated Story", "ai", "ai"], ["Clean VO", "ai", "off"], ["Music Montage", "off", "ai"], ["Native Audio / Silent", "off", "off"]].map(([label, voice, music]) => <button key={label} onClick={() => { onVoiceover(voice as HarnessMode); onBgm(music as HarnessMode); }} className={`shrink-0 rounded border px-3 py-2 text-xs ${voiceoverMode === voice && bgmMode === music ? "border-[#b8f229] text-[#b8f229]" : "border-[#1e232c] text-[#8f98a6]"}`}>{label}</button>)}</div><div className="grid gap-3 lg:grid-cols-2"><section className="rounded border border-[#1e232c] bg-[#11141a] p-4"><h2 className="mb-3 text-sm font-semibold">Concept & Script</h2><label className="text-xs text-[#8f98a6]">Topic / idea<Input value={topic} onChange={e => setTopic(e.target.value)} placeholder="What should this video be about?" className="mt-1" /></label><div className="mt-3 grid grid-cols-3 gap-2"><select aria-label="Language" value={language} onChange={e => setLanguage(e.target.value)} className="h-9 rounded border border-[#1e232c] bg-[#0b0d10] px-2 text-xs"><option value="en">English</option><option value="my">Burmese</option></select><select aria-label="Duration" value={duration} onChange={e => setDuration(e.target.value)} className="h-9 rounded border border-[#1e232c] bg-[#0b0d10] px-2 text-xs">{[15, 30, 60, 90].map(n => <option key={n}>{n}s</option>)}</select><select aria-label="Aspect ratio" className="h-9 rounded border border-[#1e232c] bg-[#0b0d10] px-2 text-xs"><option>9:16</option><option>16:9</option><option>1:1</option></select></div><div className="mt-4 flex gap-2"><Button onClick={() => onPlan(topic)}>Generate Plan</Button><Button variant="outline" onClick={onNext}>Next: Storyboard →</Button></div></section><section className="space-y-3"><ModeCard title="Voiceover" mode={voiceoverMode} options={modes} onChange={onVoiceover} hidden={voiceoverMode === "off"} /><ModeCard title="Background Music" mode={bgmMode} options={[["ai", "AI Music"], ["upload", "Upload"], ["off", "Off"]]} onChange={onBgm} hidden={bgmMode === "off"} /></section></div></div>; }
-function ModeCard({ title, mode, options, onChange, hidden }: { title: string; mode: HarnessMode; options: Array<[HarnessMode, string]>; onChange: (mode: HarnessMode) => void; hidden: boolean }) { if (hidden) return null; return <section className="rounded border border-[#1e232c] bg-[#11141a] p-4"><div className="mb-3 flex justify-between"><h2 className="text-sm font-semibold">{title}</h2><span className="text-xs text-[#b8f229]">{mode === "ai" ? "AI" : "Upload"}</span></div><div className="flex gap-1">{options.map(([id, label]) => <button key={id} onClick={() => onChange(id)} className={`flex-1 rounded px-2 py-2 text-xs ${id === mode ? "bg-[#b8f229] text-[#0b0d10]" : "bg-[#0b0d10] text-[#8f98a6]"}`}>{label}</button>)}</div></section>; }
+
+export const initialSetup = {
+  topic: "",
+  script: "",
+  shots: "",
+  prompt: "",
+  instrumental: true,
+  language: "en" as "my" | "en",
+  seconds: 30,
+  ratio: "9:16" as EditorRatioId,
+  style: "professional-motion" as EditorStyleId,
+};
+export type Setup = typeof initialSetup;
+const presets = [
+  ["Narrated Story", "ai", "ai"],
+  ["Clean VO", "ai", "off"],
+  ["Music Montage", "off", "ai"],
+  ["Native Audio / Silent", "off", "off"],
+] as const;
+const surface = "min-w-0 rounded-lg border border-[#1e232c] bg-[#11141a] p-4 space-y-3";
+const field = "w-full min-w-0 rounded-md border border-[#292f38] bg-[#0b0d10] p-2 text-sm";
+const chip =
+  "min-h-10 shrink-0 rounded-md border border-[#1e232c] px-3 text-xs text-slate-300 aria-pressed:border-[#b8f229] aria-pressed:text-[#b8f229] md:min-h-8";
+function Segments({
+  music = false,
+  value,
+  change,
+}: {
+  music?: boolean;
+  value: HarnessMode;
+  change: (m: HarnessMode) => void;
+}) {
+  return (
+    <div
+      role="group"
+      aria-label={music ? "Music" : "Voiceover"}
+      className="flex flex-1 items-center gap-1"
+    >
+      <span className="w-20 text-xs text-slate-400">{music ? "Music" : "Voiceover mode"}</span>
+      {(["ai", "upload", "off"] as const).map((id, i) => (
+        <button
+          key={id}
+          aria-pressed={value === id}
+          className={`${chip} flex-1`}
+          onClick={() => change(id)}
+        >
+          {[music ? "AI Music" : "AI Voice", "Upload", "Off"][i]}
+        </button>
+      ))}
+    </div>
+  );
+}
+function Picker({ label, upload }: { label: string; upload: ((file: File) => void) | undefined }) {
+  return (
+    <label className="block cursor-pointer rounded border border-dashed border-slate-600 p-3 text-sm focus-within:ring-1">
+      {label}
+      <input
+        className="sr-only"
+        type="file"
+        accept=".mp3,.wav,.m4a"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) upload?.(f);
+          e.target.value = "";
+        }}
+      />
+    </label>
+  );
+}
+export function StageSetup({
+  project,
+  voiceoverMode,
+  bgmMode,
+  onVoiceover,
+  onBgm,
+  onModes,
+  onPlan,
+  onNext,
+  onVoiceoverGenerate,
+  onVoiceoverUpload,
+  onBgmGenerate,
+  onBgmUpload,
+  value,
+  onEdit,
+}: {
+  project?: HarnessProject | null;
+  voiceoverMode: HarnessMode;
+  bgmMode: HarnessMode;
+  onVoiceover: (m: HarnessMode) => void;
+  onBgm: (m: HarnessMode) => void;
+  onModes?: (v: HarnessMode, b: HarnessMode) => void;
+  onPlan: (topic: string, lang: "en" | "my", duration: number) => void;
+  onNext: () => void;
+  onVoiceoverGenerate?: (s: string) => void;
+  onBgmGenerate?: (s: string) => void;
+  onVoiceoverUpload?: (f: File) => void;
+  onBgmUpload?: (f: File) => void;
+  value?: Setup;
+  onEdit?: (patch: Partial<Setup>) => void;
+}) {
+  const [local, setLocal] = useState(initialSetup);
+  const v = value ?? local;
+  const edit = onEdit ?? ((patch: Partial<Setup>) => setLocal({ ...local, ...patch }));
+  const silent = voiceoverMode === "off";
+  const tracks = !silent || bgmMode !== "off";
+  const text = silent ? v.shots : v.script;
+  return (
+    <div className="mx-auto max-w-6xl space-y-3 p-3 md:p-4">
+      <div className="flex gap-2 overflow-x-auto pb-1">
+        {presets.map(([label, vo, bgm]) => (
+          <button
+            className={chip}
+            key={label}
+            aria-pressed={voiceoverMode === vo && bgmMode === bgm}
+            onClick={() => {
+              if (onModes) onModes(vo, bgm);
+              else {
+                onVoiceover(vo);
+                onBgm(bgm);
+              }
+            }}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      <div className="flex flex-col gap-2 md:flex-row md:gap-4">
+        <Segments value={voiceoverMode} change={onVoiceover} />
+        <Segments music value={bgmMode} change={onBgm} />
+      </div>
+      <div className={tracks ? "grid items-start gap-3 lg:grid-cols-2" : "max-w-2xl mx-auto"}>
+        <section className={surface}>
+          <h2 className="font-semibold">Concept & Script</h2>
+          <input
+            aria-label="Topic / idea"
+            className={field}
+            value={v.topic}
+            maxLength={2000}
+            onChange={(e) => edit({ topic: e.target.value })}
+            placeholder="What should this video be about?"
+          />
+          <div className="grid grid-cols-2 gap-2">
+            <select
+              className={field}
+              aria-label="Language"
+              value={v.language}
+              onChange={(e) => edit({ language: e.target.value === "my" ? "my" : "en" })}
+            >
+              <option value="en">English</option>
+              <option value="my">Burmese</option>
+            </select>
+            <label className="flex items-center gap-1 text-xs">
+              <input
+                className={field}
+                type="number"
+                min={10}
+                max={300}
+                list="studio-duration"
+                aria-label="Duration"
+                value={v.seconds || ""}
+                onChange={(e) => edit({ seconds: Number(e.target.value) })}
+              />
+              sec
+            </label>
+            <datalist id="studio-duration">
+              {[15, 30, 60, 90].map((n) => (
+                <option key={n} value={n} />
+              ))}
+            </datalist>
+            <select
+              className={field}
+              disabled={!!project?.id}
+              aria-label="Aspect ratio"
+              value={project?.id ? project.aspectRatio : v.ratio}
+              onChange={(e) => edit({ ratio: e.target.value as EditorRatioId })}
+            >
+              {["9:16", "16:9", "1:1", "4:5"].map((r) => (
+                <option key={r}>{r}</option>
+              ))}
+            </select>
+            {project?.id ? (
+              <span className={field}>{project.style}</span>
+            ) : (
+              <select
+                className={field}
+                aria-label="Style"
+                value={v.style}
+                onChange={(e) => edit({ style: e.target.value as EditorStyleId })}
+              >
+                {EDITOR_STYLES.filter((s) => s.id !== "custom").map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.label}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+          <Button
+            variant="outline"
+            disabled={!v.topic.trim() || v.seconds < 10 || v.seconds > 300}
+            onClick={() => onPlan(v.topic, v.language, v.seconds)}
+          >
+            Generate Plan
+          </Button>
+          <textarea
+            aria-label={silent ? "Visual shot list" : "Script"}
+            className={`${field} min-h-40`}
+            maxLength={20000}
+            value={text}
+            onChange={(e) => edit(silent ? { shots: e.target.value } : { script: e.target.value })}
+            placeholder={
+              silent ? "Visual shot list · one shot per line" : "Editable narration script"
+            }
+          />
+          <p className="text-xs text-slate-400">
+            {text.trim() ? text.trim().split(/\s+/).length : 0} words · target {v.seconds}s
+          </p>
+          <Button className="hidden md:inline-flex" variant="outline" onClick={onNext}>
+            Next: Storyboard →
+          </Button>
+        </section>
+        {tracks && (
+          <div className="min-w-0 space-y-3">
+            {!silent && (
+              <section className={surface}>
+                <h2 className="font-semibold">Voiceover</h2>
+                {voiceoverMode === "ai" ? (
+                  <Button
+                    variant="outline"
+                    disabled={!v.script.trim()}
+                    onClick={() => onVoiceoverGenerate?.(v.script)}
+                  >
+                    Generate Voiceover
+                  </Button>
+                ) : (
+                  <Picker label="Choose MP3/WAV/M4A" upload={onVoiceoverUpload} />
+                )}
+                {project?.audioPath && (
+                  <audio className="w-full" controls src={project.audioPath} />
+                )}
+              </section>
+            )}
+            {bgmMode !== "off" && (
+              <section className={surface}>
+                <h2 className="font-semibold">Background Music</h2>
+                {bgmMode === "ai" ? (
+                  <>
+                    <input
+                      className={field}
+                      aria-label="BGM mood prompt"
+                      placeholder="Music mood and tempo"
+                      maxLength={300}
+                      value={v.prompt}
+                      onChange={(e) => edit({ prompt: e.target.value })}
+                    />
+                    <label className="flex items-center gap-2 text-sm">
+                      <input
+                        type="checkbox"
+                        checked={v.instrumental}
+                        onChange={(e) => edit({ instrumental: e.target.checked })}
+                      />
+                      Instrumental
+                    </label>
+                    <Button
+                      variant="outline"
+                      disabled={!v.prompt.trim()}
+                      onClick={() => onBgmGenerate?.(v.prompt)}
+                    >
+                      Generate Music
+                    </Button>
+                  </>
+                ) : (
+                  <Picker label="Choose music file" upload={onBgmUpload} />
+                )}
+                {project?.bgmPath && <audio className="w-full" controls src={project.bgmPath} />}
+              </section>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

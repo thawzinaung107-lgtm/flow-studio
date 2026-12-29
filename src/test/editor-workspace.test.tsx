@@ -6,6 +6,11 @@ import { Route } from "@/routes/_authenticated/editor";
 import { toast } from "sonner";
 
 const api = vi.hoisted(() => ({
+  createHarnessProjectFn: vi.fn(),
+  generateHarnessPlanFn: vi.fn(),
+  updateProjectAudioMixFn: vi.fn(),
+  generateProjectBgmFn: vi.fn(),
+  generateProjectVoiceoverFn: vi.fn(),
   listEditorProjectsFn: vi.fn(),
   getEditorProjectFn: vi.fn(),
   saveEditorStoryboardFn: vi.fn(),
@@ -83,6 +88,8 @@ async function mount(configured = false) {
       <Page />
     </QueryClientProvider>,
   );
+  fireEvent.click(screen.getByRole("button", { name: "Projects" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Classic Editor" }));
   fireEvent.click(screen.getByText("Projects"));
   await screen.findByText("Project 0");
 }
@@ -397,6 +404,8 @@ it("keeps a video fallback preview inside a video element", async () => {
       <Page />
     </QueryClientProvider>,
   );
+  fireEvent.click(screen.getByRole("button", { name: "Projects" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Classic Editor" }));
   fireEvent.click(screen.getByText("Projects"));
   fireEvent.click(await screen.findByText("Open project"));
   expect(await screen.findByLabelText("Scene 1 preview")).toHaveProperty("tagName", "VIDEO");
@@ -441,4 +450,134 @@ it("restores the active project on reload and waits for measured progress", asyn
   } finally {
     sessionStorage.removeItem("flow:editor:active-render");
   }
+});
+
+function studio() {
+  api.listEditorProjectsFn.mockResolvedValue({ projects: [] });
+  const Page = Route.options.component as ComponentType;
+  render(
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })}
+    >
+      <Page />
+    </QueryClientProvider>,
+  );
+}
+it("defaults to Studio and saves the edited silent plan before quoting and rendering", async () => {
+  const p = {
+    ...projects[0],
+    id: "studio",
+    revision: "created",
+    status: "uploaded",
+    voiceoverMode: "off",
+    bgmMode: "off",
+    assets: [],
+    storyboard: null as typeof board | null,
+    sceneItems: [] as unknown[],
+    quote: { image: { credits: 17, singleCredits: 4 }, video: null },
+    scenes: { ready: false, done: 0 },
+    errorMessage: "Vibi MySandbox Suno TopAPI private",
+  };
+  api.getEditorProjectFn.mockImplementation(async () => ({ ...p }));
+  api.createHarnessProjectFn.mockResolvedValue({ ok: true, projectId: p.id, uploads: [] });
+  api.generateHarnessPlanFn.mockResolvedValue({
+    ok: true,
+    title: "Dawn",
+    script: null,
+    bgmPrompt: null,
+    sceneOutline: [{ visualPrompt: "Morning", durationSec: 30 }],
+  });
+  api.updateProjectAudioMixFn.mockResolvedValue({ ok: true, revision: "mixed" });
+  api.saveEditorAssetsFn.mockResolvedValue({ ok: true, revision: "assets" });
+  api.saveEditorStoryboardFn.mockImplementation(async ({ data }) => {
+    p.storyboard = data.storyboard;
+    p.status = "storyboard";
+    p.revision = data.revision === "assets" ? "planned" : "edited";
+    return { ok: true, revision: p.revision };
+  });
+  api.generateEditorScenesFn.mockImplementation(async () => {
+    p.revision = "produced";
+    p.sceneItems = [
+      { status: "succeeded", previewUrl: "https://example.org/sun.jpg", previewType: "image" },
+    ];
+    p.scenes = { ready: true, done: 1 };
+    return { ok: true };
+  });
+  api.renderEditorProjectFn.mockImplementation(async () => {
+    p.status = "rendering";
+    return { ok: true };
+  });
+  studio();
+  fireEvent.click(screen.getByText("Native Audio / Silent"));
+  expect(screen.queryByText("Voiceover")).not.toBeInTheDocument();
+  expect(screen.queryByText("Background Music")).not.toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Topic / idea"), { target: { value: "Sunrise" } });
+  fireEvent.click(screen.getByText("Generate Plan"));
+  fireEvent.change(await screen.findByDisplayValue("Morning"), {
+    target: { value: "Sunrise over water" },
+  });
+  fireEvent.click(screen.getAllByText(/Next: Storyboard/)[0]!);
+  const prompt = await screen.findByLabelText("Visual prompt 1");
+  expect(prompt).toHaveValue("Sunrise over water");
+  expect(api.saveEditorStoryboardFn).toHaveBeenCalledWith({
+    data: expect.objectContaining({ revision: "assets" }),
+  });
+  fireEvent.change(prompt, { target: { value: "Sunrise over hills" } });
+  expect(api.generateEditorScenesFn).not.toHaveBeenCalled();
+  fireEvent.click(screen.getAllByText("Save Storyboard")[0]!);
+  await screen.findByText(/Est. 17 credits/);
+  fireEvent.click(screen.getAllByText(/Approve & Produce/)[0]!);
+  await screen.findByText("Ready");
+  expect(api.generateEditorScenesFn).toHaveBeenCalledWith({
+    data: { projectId: "studio", mode: "image", revision: "edited", expected: 17 },
+  });
+  expect(screen.getByRole("img")).toHaveAttribute("src", "https://example.org/sun.jpg");
+  fireEvent.click(screen.getAllByText(/Continue to Export/)[0]!);
+  fireEvent.click(screen.getAllByText(/Render 1080p MP4/)[0]!);
+  await screen.findByRole("progressbar", { name: "Waiting for render worker" });
+  expect(api.renderEditorProjectFn).toHaveBeenCalledWith({
+    data: { projectId: "studio", revision: "produced" },
+  });
+  expect(document.body.textContent).not.toMatch(/Vibi|MySandbox|Suno|TopAPI|private/i);
+  sessionStorage.removeItem("flow:editor:active-render");
+});
+it("keeps the generated script editable and sends the chosen music setting on the same project", async () => {
+  api.generateHarnessPlanFn.mockResolvedValue({
+    ok: true,
+    title: "Sky",
+    script: "Look up",
+    bgmPrompt: "Airy",
+    sceneOutline: [{ visualPrompt: "Sky", durationSec: 30 }],
+  });
+  api.createHarnessProjectFn.mockResolvedValue({ ok: true, projectId: "abc", uploads: [] });
+  api.getEditorProjectFn.mockResolvedValue({
+    id: "abc",
+    revision: "rev",
+    status: "uploaded",
+    audioPath: "https://example.org/voice",
+    bgmPath: "https://example.org/music",
+    assets: [],
+  });
+  api.generateProjectVoiceoverFn.mockResolvedValue({ ok: true });
+  api.generateProjectBgmFn.mockResolvedValue({ ok: true });
+  studio();
+  fireEvent.change(screen.getByLabelText("Topic / idea"), { target: { value: "Clouds" } });
+  fireEvent.click(screen.getByText("Generate Plan"));
+  fireEvent.change(await screen.findByDisplayValue("Look up"), {
+    target: { value: "Edited script" },
+  });
+  fireEvent.click(screen.getByText("Generate Voiceover"));
+  await waitFor(() => expect(screen.getByText("Generate Music")).toBeEnabled());
+  expect(api.generateProjectVoiceoverFn).toHaveBeenCalledWith({
+    data: { projectId: "abc", script: "Edited script" },
+  });
+  fireEvent.click(screen.getByLabelText("Instrumental"));
+  fireEvent.click(screen.getByText("Generate Music"));
+  await waitFor(() =>
+    expect(api.generateProjectBgmFn).toHaveBeenCalledWith({
+      data: { projectId: "abc", prompt: "Airy", instrumental: false },
+    }),
+  );
+  expect(api.createHarnessProjectFn).toHaveBeenCalledTimes(1);
+  expect(document.querySelectorAll("audio[controls]")).toHaveLength(2);
 });

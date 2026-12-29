@@ -295,6 +295,9 @@ def write_captions(manifest, ass):
     w, h = manifest["width"], manifest["height"]
     # libass scales by line height. Myanmar glyphs fill about half that height.
     size = min(w, h) // (10 if h > w else 12)
+    # ASS stores colours in BGR order. Keep unbranded titles white.
+    color = str(manifest.get("brandColor", ""))
+    title_color = color[5:7] + color[3:5] + color[1:3] if re.fullmatch(r"#[0-9a-fA-F]{6}", color) else "FFFFFF"
     margin = w // 13
     limit = (w - 2 * margin) * 2.05 / size
     with open(ass, "w", encoding="utf-8") as f:
@@ -306,7 +309,7 @@ def write_captions(manifest, ass):
             "Bold, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV\n"
             f"Style: Default,Noto Sans Myanmar,{size},&H00FFFFFF,&H00120C09,&H90000000,"
             f"-1,1,{max(2, size//22)},1,2,{margin},{margin},{h // 7 if h > w else h // 10}\n"
-            f"Style: Title,Noto Sans Myanmar,{int(size * 0.85)},&H00FFFFFF,&H48101014,&H48101014,"
+            f"Style: Title,Noto Sans Myanmar,{int(size * 0.85)},&H00{title_color},&H48101014,&H48101014,"
             f"-1,3,8,1,8,{margin},{margin},{max(h // 7, min(w, h)//8 + 48)}\n\n"
             "[Events]\nFormat: Layer, Start, End, Style, Text\n"
         )
@@ -394,7 +397,7 @@ def join_scenes(segments, lengths, transitions, work, progress=None):
                 left_trim = "" if crossfade else f",trim=end_frame={left[1]}"
                 normalize = "format=yuv420p,setsar=1,settb=1/30,setpts=N/30/TB,fps=30"
                 filters = [f"[0:v]{normalize}{left_trim}[v0]", f"[1:v]{normalize}[v1]"]
-                expected_frames = left[1] + right[1] - (OVERLAP if crossfade else 0)
+                expected_frames = left[1] + right[1]
                 if crossfade:
                     filters.append(f"[v0][v1]xfade=transition=fade:duration={OVERLAP/FPS:.9f}:offset={left[1]/FPS:.9f}[out]")
                 else:
@@ -553,8 +556,9 @@ def main():
         inputs += ["-f", "lavfi", "-i", f"anullsrc=channel_layout=stereo:sample_rate=48000:d={out_total:.6f}"]
         audio_maps = ["-map", f"{next_input_idx}:a"]
         next_input_idx += 1
-    run(["ffmpeg", "-y", "-filter_complex_threads", "1", *inputs, "-filter_complex", ";".join(filters), "-map", "[vout]", *audio_maps, "-frames:v", str(out_frames), "-fps_mode", "cfr", "-r", str(FPS), "-c:v", "libx264", "-threads", "2", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-shortest", "-movflags", "+faststart", output],
+    run(["ffmpeg", "-y", "-filter_complex_threads", "1", *inputs, "-filter_complex", ";".join(filters), "-map", "[vout]", *audio_maps, "-frames:v", str(out_frames), "-fps_mode", "cfr", "-r", str(FPS), "-c:v", "libx264", "-threads", "2", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", output],
         progress.frames("encode", out_frames))
+    progress.report("encode", percent=100)
     if manifest.get("heartbeat"):
         # Refuse to publish a truncated export, even if FFmpeg returned zero.
         probe = subprocess.check_output(["ffprobe", "-v", "error", "-show_entries",
@@ -566,7 +570,6 @@ def main():
                 abs(float(video["duration"]) - out_total) > 1.1 / FPS or
                 float(audio_stream["duration"]) > float(video["duration"]) + 1 / FPS):
             raise RuntimeError("MP4 duration or frame count mismatch")
-        progress.report("encode", percent=100)
     os.remove(joined)
     if manifest.get("uploadUrl"):
         progress.report("upload")

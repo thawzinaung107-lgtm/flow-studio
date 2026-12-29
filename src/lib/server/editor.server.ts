@@ -2,7 +2,7 @@
 // short-lived presigned PUT links issued here; the server verifies each object
 // landed (HEAD) before a project counts as uploaded. Analysis (GPT-6.3 Astra)
 // is wired separately and reports not_configured until EDITOR_AI_API_KEY is set.
-import { db, projectFile, projectReferences, type Project as Row } from "./editor-project.server";
+import { loadProject, changeProject, db, projectFile, projectReferences, type Project as Row } from "./editor-project.server";
 import {
   AUDIO_MIME_EXT,
   IMAGE_MIME_EXT,
@@ -234,7 +234,7 @@ export async function createHarnessProject(userId: string, input: HarnessCreateI
   const refs=(input.references??[]).slice(0,MAX_REFERENCES); for(const r of refs){const e=checkFile(r,IMAGE_MIME_EXT,MAX_BRAND_IMAGE_BYTES);if(e)return {ok:false as const,code:e};}
   const id=crypto.randomUUID(),base=`${userId}/editor/${id}`,logoPath=input.logo?`${base}/logo.${IMAGE_MIME_EXT[input.logo.mime]}`:null;
   const referencePaths=refs.map((r,i)=>`${base}/reference-${i+1}.${IMAGE_MIME_EXT[r.mime]}`);
-  const {error}=await db.from("editor_projects").insert({id,user_id:userId,title:(input.topicPrompt||"Untitled video").slice(0,80),style:input.style,custom_style:input.customStyle?.slice(0,500)||null,aspect_ratio:input.aspectRatio,brand_color:input.brandColor||null,audio_path:null,audio_bytes:0,audio_seconds:null,logo_path:logoPath,reference_paths:referencePaths,status:"uploaded",voiceover_mode:input.voiceoverMode,bgm_mode:input.bgmMode,topic_prompt:input.topicPrompt?.slice(0,2000)??null,bgm_prompt:input.bgmPrompt?.slice(0,300)??null});
+  const {error}=await db.from("editor_projects").insert({id,user_id:userId,title:(input.topicPrompt||"Untitled video").slice(0,80),style:input.style,custom_style:input.customStyle?.slice(0,500)||null,aspect_ratio:input.aspectRatio,brand_color:input.brandColor||null,audio_path:null,audio_bytes:0,audio_seconds:null,logo_path:logoPath,reference_paths:referencePaths,status:"uploaded",voiceover_mode:input.voiceoverMode,bgm_mode:input.bgmMode,bgm_volume_db:input.voiceoverMode==="off"?-4:-22,topic_prompt:input.topicPrompt?.slice(0,2000)??null,bgm_prompt:input.bgmPrompt?.slice(0,300)??null});
   if(error)throw new Error("The project could not be saved");
   const uploads:Array<{kind:"logo"|"reference";index:number;url:string}>=[];if(logoPath)uploads.push({kind:"logo",index:0,url:presignPut(r2,logoPath,UPLOAD_LINK_SECONDS)});referencePaths.forEach((p,index)=>uploads.push({kind:"reference",index,url:presignPut(r2,p,UPLOAD_LINK_SECONDS)}));
   return {ok:true as const,projectId:id,uploads};
@@ -244,9 +244,22 @@ export async function uploadProjectBgm(userId:string, projectId:string, file:Edi
  const r2=r2Env();if(!r2)return {ok:false as const,code:"unavailable"};const allowed={"audio/mpeg":"mp3","audio/wav":"wav","audio/mp4":"m4a","audio/aac":"aac","audio/ogg":"ogg"};const err=checkFile(file,allowed,MAX_AUDIO_BYTES);if(err)return {ok:false as const,code:err};const project=await db.from("editor_projects").select("id,user_id,status").eq("id",projectId).eq("user_id",userId).maybeSingle();if(project.error||!project.data)return {ok:false as const,code:"not_found"};const path=`${userId}/editor/${projectId}/bgm.${allowed[file.mime as keyof typeof allowed]}`;return {ok:true as const,url:presignPut(r2,path,UPLOAD_LINK_SECONDS),path,bytes:file.bytes};
 }
 
-export async function confirmProjectBgmUpload(userId:string,projectId:string,bytes:number){const r2=r2Env();if(!r2)return {ok:false as const,code:"unavailable"};const {data,error}=await db.from("editor_projects").select("id,user_id").eq("id",projectId).eq("user_id",userId).maybeSingle();if(error||!data)return {ok:false as const,code:"not_found"};const prefix=`${userId}/editor/${projectId}/bgm.`;const {data:row}=await db.from("editor_projects").select("bgm_path").eq("id",projectId).eq("user_id",userId).maybeSingle();const path=typeof row?.bgm_path==="string"?row.bgm_path:prefix+"mp3";if(!path.startsWith(prefix)||!/[.]((mp3)|(wav)|(m4a)|(aac)|(ogg))$/.test(path.slice(prefix.length)))return {ok:false as const,code:"invalid_input"};const size=await r2Head(r2,path);if(size===null||size!==bytes||size>MAX_AUDIO_BYTES)return {ok:false as const,code:"upload_incomplete"};const {error:updateError}=await db.from("editor_projects").update({bgm_path:path,bgm_mode:"upload"}).eq("id",projectId).eq("user_id",userId);return updateError?{ok:false as const,code:"unavailable"}:{ok:true as const};
+export async function confirmProjectBgmUpload(userId:string,projectId:string,bytes:number,mime='audio/mpeg') {
+ const r2=r2Env(); const project=await loadProject(userId,projectId);
+ const ext=mime==='audio/aac'?'aac':AUDIO_MIME_EXT[mime];
+ if(!project || !r2 || !ext || !['mp3','wav','m4a','aac','ogg'].includes(ext))return {ok:false as const,code:'invalid_input'};
+ const path=`${userId}/editor/${projectId}/bgm.${ext}`;
+ if(bytes<=0||bytes>MAX_AUDIO_BYTES||await r2Head(r2,path)!==bytes)return {ok:false as const,code:'upload_incomplete'};
+ return {ok:!!await changeProject(project,{bgm_path:path,bgm_mode:'upload'})};
 }
-
+export async function studioUpload(userId:string,input:{projectId:string;kind:'logo'|'voice-over';file:EditorUploadFile;confirm:boolean;revision:string}){
+ const r2=r2Env();const project=await loadProject(userId,input.projectId);const logo=input.kind==='logo';const types=logo?IMAGE_MIME_EXT:AUDIO_MIME_EXT;
+ if(!r2||!project||project.updated_at!==input.revision||!['uploaded','storyboard','failed','done'].includes(project.status)||checkFile(input.file,types,logo?MAX_BRAND_IMAGE_BYTES:MAX_AUDIO_BYTES))return {ok:false as const};
+ const path=`${userId}/editor/${project.id}/${input.kind}.${types[input.file.mime]}`;
+ if(!input.confirm)return {ok:true as const,url:presignPut(r2,path,UPLOAD_LINK_SECONDS)};
+ if(await r2Head(r2,path)!==input.file.bytes)return {ok:false as const};
+ return {ok:!!await changeProject(project,logo?{logo_path:path,harness_meta:{...project.harness_meta,logoOverlay:true}}:{audio_path:path,audio_bytes:input.file.bytes,audio_seconds:null,transcript:null,voiceover_mode:'upload'})};
+}
 export async function generateProjectVoiceover(userId:string,projectId:string,script:string){
  const {vaultRpc}=await import("./vault-rpc.server");const {createVibiTts}=await import("./vibi-tts.server");const {r2Put}=await import("./r2.server");const project=await import("./editor-project.server").then(m=>m.loadProject(userId,projectId));if(!project)return {ok:false as const,code:"not_found"};const config=await vaultRpc("get_audio_provider_secret",{});const v=(config?.["vibi"]??null) as Record<string,unknown>|null;if(!v?.["enabled"]||!v["secret"]||!v["default_voice_id"])return {ok:false as const,code:"unavailable"};const api=createVibiTts({apiKey:String(v["secret"])});const history=await api.createTask({voiceId:String(v["default_voice_id"]),text:script.slice(0,20000),modelId:String(v["default_model_id"]??"eleven_v3")});if(!history)return {ok:false as const,code:"unavailable"};let result=await api.getTask(history);for(let n=0;n<60&&result.state==="pending";n++){await new Promise(r=>setTimeout(r,2000));result=await api.getTask(history);}if(result.state!=="completed")return {ok:false as const,code:result.state==="failed"?"generation_failed":"pending_review"};const bytes=await api.downloadAudio(result.audioUrl);const r2=r2Env();if(!bytes||!r2)return {ok:false as const,code:"unavailable"};const path=`${userId}/editor/${projectId}/voice-over.mp3`;if(!await r2Put(r2,path,bytes,"audio/mpeg"))return {ok:false as const,code:"unavailable"};const {changeProject}=await import("./editor-project.server");await changeProject(project,{audio_path:path,audio_bytes:bytes.length,audio_seconds:result.seconds,script_draft:script.slice(0,20000),voiceover_mode:"ai"});return {ok:true as const};
 }
