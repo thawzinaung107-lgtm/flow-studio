@@ -229,4 +229,11 @@ export const updateProjectAudioMixFn=createServerFn({method:'POST'}).middleware(
 const {loadProject,changeProject}=await import('./server/editor-project.server');const project=await loadProject(context.userId,data.projectId);
 if(!project || (data.revision && project.updated_at!==data.revision)||!['storyboard','done','uploaded','failed'].includes(project.status))return {ok:false as const,code:'project_changed'};
 const updated=await changeProject(project,{voiceover_mode:data.voiceoverMode,bgm_mode:data.bgmMode,...(data.targetSeconds && !project.audio_path&&!project.storyboard?{audio_seconds:data.targetSeconds}:{}),bgm_volume_db:data.bgmVolumeDb,bgm_prompt:data.bgmPrompt??project.bgm_prompt,topic_prompt:data.topicPrompt??project.topic_prompt,brand_color:data.brandColor??project.brand_color,harness_meta:{...project.harness_meta,subtitles:data.subtitles??project.harness_meta?.['subtitles'],logoOverlay:data.logoOverlay??project.harness_meta?.['logoOverlay'],instrumental:data.instrumental??project.harness_meta?.['instrumental']}});return updated?{ok:true as const,revision:updated.updated_at}:{ok:false as const,code:'project_changed'};});
-export const generateProjectVoiceoverFn=createServerFn({method:"POST"}).middleware([requireSupabaseAuth]).inputValidator(d=>z.object({projectId:z.string().uuid(),script:z.string().trim().min(1).max(20000)}).parse(d)).handler(async({data,context})=>{const {generateProjectVoiceover}=await import("./server/editor.server");return generateProjectVoiceover(context.userId,data.projectId,data.script);});
+export const listEditorVoicesFn=createServerFn({method:'POST'})
+ .middleware([requireSupabaseAuth])
+ .inputValidator(d=>z.object({search:z.string().trim().max(120).optional()}).parse(d??{}))
+ .handler(async({data})=>{const {listEditorVoices}=await import('./server/editor.server');return listEditorVoices(data.search)});
+export const generateProjectVoiceoverFn=createServerFn({method:'POST'})
+ .middleware([requireSupabaseAuth])
+ .inputValidator(d=>z.object({projectId:z.string().uuid(),script:z.string().trim().min(1).max(20000),voiceId:z.string().trim().min(1).max(200).optional(),languageCode:z.enum(['my','en']).optional()}).parse(d))
+ .handler(async({data,context})=>{const {generateProjectVoiceover}=await import('./server/editor.server');return generateProjectVoiceover(context.userId,data.projectId,data.script,data.voiceId,data.languageCode)});

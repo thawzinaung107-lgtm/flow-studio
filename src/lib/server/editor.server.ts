@@ -260,6 +260,29 @@ export async function studioUpload(userId:string,input:{projectId:string;kind:'l
  if(await r2Head(r2,path)!==input.file.bytes)return {ok:false as const};
  return {ok:!!await changeProject(project,logo?{logo_path:path,harness_meta:{...project.harness_meta,logoOverlay:true}}:{audio_path:path,audio_bytes:input.file.bytes,audio_seconds:null,transcript:null,voiceover_mode:'upload'})};
 }
-export async function generateProjectVoiceover(userId:string,projectId:string,script:string){
- const {vaultRpc}=await import("./vault-rpc.server");const {createVibiTts}=await import("./vibi-tts.server");const {r2Put}=await import("./r2.server");const project=await import("./editor-project.server").then(m=>m.loadProject(userId,projectId));if(!project)return {ok:false as const,code:"not_found"};const config=await vaultRpc("get_audio_provider_secret",{});const v=(config?.["vibi"]??null) as Record<string,unknown>|null;if(!v?.["enabled"]||!v["secret"]||!v["default_voice_id"])return {ok:false as const,code:"unavailable"};const api=createVibiTts({apiKey:String(v["secret"])});const history=await api.createTask({voiceId:String(v["default_voice_id"]),text:script.slice(0,20000),modelId:String(v["default_model_id"]??"eleven_v3")});if(!history)return {ok:false as const,code:"unavailable"};let result=await api.getTask(history);for(let n=0;n<60&&result.state==="pending";n++){await new Promise(r=>setTimeout(r,2000));result=await api.getTask(history);}if(result.state!=="completed")return {ok:false as const,code:result.state==="failed"?"generation_failed":"pending_review"};const bytes=await api.downloadAudio(result.audioUrl);const r2=r2Env();if(!bytes||!r2)return {ok:false as const,code:"unavailable"};const path=`${userId}/editor/${projectId}/voice-over.mp3`;if(!await r2Put(r2,path,bytes,"audio/mpeg"))return {ok:false as const,code:"unavailable"};const {changeProject}=await import("./editor-project.server");await changeProject(project,{audio_path:path,audio_bytes:bytes.length,audio_seconds:result.seconds,script_draft:script.slice(0,20000),voiceover_mode:"ai"});return {ok:true as const};
+export {editorVoices as listEditorVoices} from './voice-catalog.server';
+export async function generateProjectVoiceover(userId:string,projectId:string,script:string,voiceId?:string,languageCode?:'my'|'en'){
+ const {voiceSettings}=await import('./voice-catalog.server');
+ const {createVibiTts}=await import('./vibi-tts.server');
+ const {r2Put}=await import('./r2.server');
+ const project=await loadProject(userId,projectId);
+ if(!project)return {ok:false as const,code:'not_found'};
+ const settings=await voiceSettings();
+ const selected=voiceId?.trim()||settings.defaultVoiceId;
+ const unavailable={ok:false as const,code:'unavailable'};
+ if(!settings.enabled||!settings.apiKey||!selected)return unavailable;
+ const api=createVibiTts({apiKey:settings.apiKey});
+ const history=await api.createTask({voiceId:selected,text:script.slice(0,20000),modelId:settings.modelId,...(languageCode?{languageCode}:{})});
+ if(!history)return unavailable;
+ let result=await api.getTask(history);
+ for(let n=0;n<60&&result.state==='pending';n++){
+ await new Promise(r=>setTimeout(r,2000));result=await api.getTask(history);
+ }
+ if(result.state!=='completed')return {ok:false as const,code:result.state==='failed'?'generation_failed':'pending_review'};
+ const bytes=await api.downloadAudio(result.audioUrl);const r2=r2Env();
+ if(!bytes||!r2)return unavailable;
+ const path=`${userId}/editor/${projectId}/voice-over.mp3`;
+ if(!await r2Put(r2,path,bytes,'audio/mpeg'))return unavailable;
+ const updated=await changeProject(project,{audio_path:path,audio_bytes:bytes.length,audio_seconds:result.seconds,script_draft:script.slice(0,20000),voiceover_mode:'ai',harness_meta:{...project.harness_meta,voiceId:selected,languageCode:languageCode??'en'}});
+ return updated?{ok:true as const}:{ok:false as const,code:'project_changed'};
 }

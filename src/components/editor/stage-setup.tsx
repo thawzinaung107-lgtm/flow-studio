@@ -1,9 +1,12 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
+import { VoicePicker } from "../voice-picker";
+import { listEditorVoicesFn } from "@/lib/editor.functions";
 import { Button } from "@/components/ui/button";
 import { EDITOR_STYLES, type EditorRatioId, type EditorStyleId } from "@/lib/editor";
 import type { HarnessMode, HarnessProject } from "./studio-types";
 
 export const initialSetup = {
+  voiceId: "",
   topic: "",
   script: "",
   shots: "",
@@ -69,6 +72,45 @@ function Picker({ label, upload }: { label: string; upload: ((file: File) => voi
         }}
       />
     </label>
+  );
+}
+function VoiceBrowser({ value, select }: { value: string; select: (id: string) => void }) {
+  const [search, setSearch] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [catalog, setCatalog] = useState<Awaited<ReturnType<typeof listEditorVoicesFn>>>({
+    voices: [],
+    defaultVoiceId: null,
+  });
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    const timer = setTimeout(
+      async () => {
+        try {
+          const result = await listEditorVoicesFn({ data: { search: search.trim() } });
+          if (active && result) setCatalog(result);
+        } catch {
+          if (active) setCatalog({ voices: [], defaultVoiceId: null });
+        } finally {
+          if (active) setLoading(false);
+        }
+      },
+      search ? 300 : 0,
+    );
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [search]);
+  return (
+    <VoicePicker
+      voices={catalog.voices}
+      value={value || catalog.defaultVoiceId || ""}
+      onChange={select}
+      search={search}
+      onSearch={setSearch}
+      loading={loading}
+    />
   );
 }
 export function StageSetup({
@@ -229,13 +271,16 @@ export function StageSetup({
               <section className={surface}>
                 <h2 className="font-semibold">Voiceover</h2>
                 {voiceoverMode === "ai" ? (
-                  <Button
-                    variant="outline"
-                    disabled={!v.script.trim()}
-                    onClick={() => onVoiceoverGenerate?.(v.script)}
-                  >
-                    Generate Voiceover
-                  </Button>
+                  <>
+                    <VoiceBrowser value={v.voiceId} select={(voiceId) => edit({ voiceId })} />
+                    <Button
+                      variant="outline"
+                      disabled={!v.script.trim()}
+                      onClick={() => onVoiceoverGenerate?.(v.script)}
+                    >
+                      Generate Voiceover
+                    </Button>
+                  </>
                 ) : (
                   <Picker label="Choose MP3/WAV/M4A" upload={onVoiceoverUpload} />
                 )}

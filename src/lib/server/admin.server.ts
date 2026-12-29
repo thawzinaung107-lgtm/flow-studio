@@ -677,3 +677,14 @@ export async function audioProviderAction(actor:string,input:{action:"save"|"set
  if(input.action==="save")return vaultChange("save_audio_provider_secret",{...args,_secret:input.key??""});
  return vaultChange("update_audio_provider_settings",args);
 }
+
+export async function listAdminVibiCatalog(input:{apiKey?:string|undefined;search?:string|undefined;refresh?:boolean|undefined}){
+ try{
+ const {catalog,voiceSettings}=await import('./voice-catalog.server');
+ const settings=input.apiKey?{apiKey:input.apiKey,version:null}:await voiceSettings();
+ if(!settings.apiKey)return {ok:false as const,code:'missing'};
+ const client=catalog(settings,input.search,input.refresh);
+ const [models,voices]=await Promise.all([client.models(),client.voices()]);
+ return {ok:true as const,models,voices};
+ }catch{return {ok:false as const,code:'unavailable'}}
+}

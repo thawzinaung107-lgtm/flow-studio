@@ -45,6 +45,8 @@ export function useStudio(initial: Detail | null) {
   const [music, setMusic] = useState<HarnessMode>(initial?.bgmMode ?? (initial ? "off" : "ai"));
   const [setup, setSetup] = useState<Setup>({
     ...initialSetup,
+    voiceId: initial?.voiceId ?? "",
+    language: initial?.languageCode ?? "en",
     topic: initial?.topicPrompt ?? "",
     shots: initial?.storyboard?.scenes.map((s) => s.visualPrompt).join("\n") ?? "",
     script: initial?.scriptDraft ?? "",
@@ -224,7 +226,16 @@ export function useStudio(initial: Detail | null) {
     }
     run(async () => {
       const p = await ensure();
-      check(await generateProjectVoiceoverFn({ data: { projectId: p.id, script: setup.script } }));
+      check(
+        await generateProjectVoiceoverFn({
+          data: {
+            projectId: p.id,
+            script: setup.script,
+            languageCode: setup.language,
+            ...(setup.voiceId ? { voiceId: setup.voiceId } : {}),
+          },
+        }),
+      );
       await refresh(p.id);
     }, "Generating voiceover");
   }

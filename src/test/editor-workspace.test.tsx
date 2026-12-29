@@ -12,6 +12,7 @@ const api = vi.hoisted(() => ({
   generateProjectBgmFn: vi.fn(),
   generateProjectVoiceoverFn: vi.fn(),
   listEditorProjectsFn: vi.fn(),
+  listEditorVoicesFn: vi.fn(),
   getEditorProjectFn: vi.fn(),
   saveEditorStoryboardFn: vi.fn(),
   saveEditorAssetsFn: vi.fn(),
@@ -569,7 +570,7 @@ it("keeps the generated script editable and sends the chosen music setting on th
   fireEvent.click(screen.getByText("Generate Voiceover"));
   await waitFor(() => expect(screen.getByText("Generate Music")).toBeEnabled());
   expect(api.generateProjectVoiceoverFn).toHaveBeenCalledWith({
-    data: { projectId: "abc", script: "Edited script" },
+    data: { projectId: "abc", script: "Edited script", languageCode: "en" },
   });
   fireEvent.click(screen.getByLabelText("Instrumental"));
   fireEvent.click(screen.getByText("Generate Music"));
@@ -580,4 +581,47 @@ it("keeps the generated script editable and sends the chosen music setting on th
   );
   expect(api.createHarnessProjectFn).toHaveBeenCalledTimes(1);
   expect(document.querySelectorAll("audio[controls]")).toHaveLength(2);
+});
+
+it("browses neutral voice labels, selects a voice and generates in the selected language", async () => {
+  api.listEditorVoicesFn.mockResolvedValue({
+    defaultVoiceId: "a",
+    voices: [
+      {
+        id: "a",
+        name: "Aria",
+        gender: "Female",
+        accent: "American",
+        previewUrl: "https://example.org/aria.mp3",
+      },
+      { id: "b", name: "Alex", gender: "Male", accent: "British", previewUrl: null },
+    ],
+  });
+  api.createHarnessProjectFn.mockResolvedValue({ ok: true, projectId: "abc", uploads: [] });
+  api.getEditorProjectFn.mockResolvedValue({
+    id: "abc",
+    revision: "rev",
+    status: "uploaded",
+    assets: [],
+  });
+  api.generateProjectVoiceoverFn.mockResolvedValue({ ok: true });
+  studio();
+  fireEvent.click(await screen.findByRole("button", { name: /Aria · Female · American/ }));
+  expect(screen.getByRole("button", { name: "Preview Aria" })).toBeInTheDocument();
+  expect(document.body.textContent).not.toMatch(
+    /Vibi|ElevenLabs|MiniMax|CapCut|MySandbox|Suno|TopAPI/i,
+  );
+  fireEvent.change(screen.getByLabelText("Search voices"), { target: { value: "Alex" } });
+  await waitFor(() =>
+    expect(api.listEditorVoicesFn).toHaveBeenCalledWith({ data: { search: "Alex" } }),
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Alex · Male · British" }));
+  fireEvent.change(screen.getByLabelText("Language"), { target: { value: "my" } });
+  fireEvent.change(screen.getByLabelText("Script"), { target: { value: "မင်္ဂလာပါ" } });
+  fireEvent.click(screen.getByText("Generate Voiceover"));
+  await waitFor(() =>
+    expect(api.generateProjectVoiceoverFn).toHaveBeenCalledWith({
+      data: { projectId: "abc", voiceId: "b", languageCode: "my", script: "မင်္ဂလာပါ" },
+    }),
+  );
 });

@@ -234,6 +234,8 @@ export async function startEditorAnalysis(
 }
 
 export interface EditorProjectDetail {
+  voiceId: string | null;
+  languageCode: "my" | "en";
   voiceoverMode: Project['voiceover_mode'];
   bgmMode: Project['bgm_mode'];
   bgmVolumeDb: number;
@@ -349,6 +351,8 @@ export async function getEditorProject(
       : null;
   return {
     id: row.id,
+    voiceId: typeof row.harness_meta?.['voiceId']==='string'?row.harness_meta['voiceId']:null,
+    languageCode: row.harness_meta?.['languageCode']==='my'?'my':'en',
     voiceoverMode: row.voiceover_mode ?? (row.audio_path ? 'upload' : 'off'),
     bgmMode: row.bgm_mode ?? 'off',
     bgmVolumeDb: row.bgm_volume_db ?? (row.voiceover_mode === 'off' ? -4 : -22),
