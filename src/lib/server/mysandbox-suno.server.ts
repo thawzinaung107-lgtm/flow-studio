@@ -28,6 +28,6 @@ export function createMySandboxSuno(opts: { apiKey: string; fetchImpl?: FetchLik
    }
    return {state:"uncertain",fallbackEligible:false};
   },
-  async downloadAudio(url:string,maxBytes=100*1024*1024){const safe=safeUrl(url);if(!safe)return null;try{const r=await send(safe,{method:"GET",redirect:"manual",signal:AbortSignal.timeout(timeout)});const type=(r.headers.get("content-type")??"").split(";")[0]!.toLowerCase();if(!r.ok||!["audio/mpeg","audio/mp3","application/octet-stream"].includes(type))return null;const b=new Uint8Array(await r.arrayBuffer());return b.length&&b.length<=maxBytes?b:null;}catch{return null;}}
+  async downloadAudio(url:string,maxBytes=100*1024*1024){let safe=safeUrl(url);if(!safe)return null;try{for(let hop=0;hop<=2;hop++){const r=await send(safe,{method:"GET",redirect:"manual",signal:AbortSignal.timeout(timeout)});if(r.status>=300&&r.status<400){const location=r.headers.get("location");if(!location||hop===2)return null;try{safe=safeUrl(new URL(location,safe).toString());}catch{return null;}if(!safe)return null;continue;}const type=(r.headers.get("content-type")??"").split(";")[0]!.toLowerCase();if(!r.ok||!["audio/mpeg","audio/mp3","application/octet-stream"].includes(type))return null;const b=new Uint8Array(await r.arrayBuffer());return b.length&&b.length<=maxBytes?b:null;}return null;}catch{return null;}}
  };
 }

@@ -38,11 +38,23 @@ export function createVibiTts(opts: { apiKey: string; fetchImpl?: FetchLike; tim
     async downloadAudio(url: string, maxBytes = 100 * 1024 * 1024) {
       const valid = safeAudioUrl(url); if (!valid) return null;
       try {
-        const r = await send(valid, { method: "GET", redirect: "manual", signal: AbortSignal.timeout(timeout) });
-        const type = (r.headers.get("content-type") ?? "").split(";")[0]!.toLowerCase();
-        if (!r.ok || !["audio/mpeg", "audio/mp3", "application/octet-stream"].includes(type)) return null;
-        const bytes = new Uint8Array(await r.arrayBuffer());
-        return bytes.length > 0 && bytes.length <= maxBytes ? bytes : null;
+        let current = valid;
+        for (let hop = 0; hop <= 2; hop++) {
+          const r = await send(current, { method: "GET", redirect: "manual", signal: AbortSignal.timeout(timeout) });
+          if (r.status >= 300 && r.status < 400) {
+            const location = r.headers.get("location");
+            if (!location || hop === 2) return null;
+            const next = safeAudioUrl(new URL(location, current).toString());
+            if (!next) return null;
+            current = next;
+            continue;
+          }
+          const type = (r.headers.get("content-type") ?? "").split(";")[0]!.toLowerCase();
+          if (!r.ok || !["audio/mpeg", "audio/mp3", "application/octet-stream"].includes(type)) return null;
+          const bytes = new Uint8Array(await r.arrayBuffer());
+          return bytes.length > 0 && bytes.length <= maxBytes ? bytes : null;
+        }
+        return null;
       } catch { return null; }
     },
   };

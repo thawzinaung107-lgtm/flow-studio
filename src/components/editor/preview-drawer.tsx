@@ -1,0 +1,4 @@
+import { Button } from "@/components/ui/button";
+import { X } from "lucide-react";
+import type { HarnessProject } from "./studio-types";
+export function PreviewDrawer({ open, project, onClose }: { open: boolean; project?: HarnessProject | null; onClose: () => void }) { if (!open) return null; return <div className="fixed inset-0 z-40 bg-black/50" onClick={onClose}><aside role="dialog" aria-label="Preview" onClick={e => e.stopPropagation()} className="absolute right-0 top-0 h-full w-full max-w-xl border-l border-[#1e232c] bg-[#11141a] p-4"><div className="mb-4 flex justify-between"><h2 className="font-semibold">Preview</h2><Button size="icon-sm" variant="ghost" onClick={onClose} aria-label="Close"><X /></Button></div><div className="mx-auto flex aspect-[9/16] max-h-[75vh] max-w-xs items-center justify-center rounded border border-[#1e232c] bg-[#0b0d10] p-4 text-center text-sm text-[#8f98a6]">{project?.storyboard?.title || "Scene preview"}</div></aside></div>; }

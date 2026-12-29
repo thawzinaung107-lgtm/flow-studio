@@ -394,13 +394,15 @@ def join_scenes(segments, lengths, transitions, work, progress=None):
                 left_trim = "" if crossfade else f",trim=end_frame={left[1]}"
                 normalize = "format=yuv420p,setsar=1,settb=1/30,setpts=N/30/TB,fps=30"
                 filters = [f"[0:v]{normalize}{left_trim}[v0]", f"[1:v]{normalize}[v1]"]
+                expected_frames = left[1] + right[1] - (OVERLAP if crossfade else 0)
                 if crossfade:
                     filters.append(f"[v0][v1]xfade=transition=fade:duration={OVERLAP/FPS:.9f}:offset={left[1]/FPS:.9f}[out]")
                 else:
                     filters.append("[v0][v1]concat=n=2:v=1:a=0[out]")
+                filters.append(f"[out]trim=end_frame={expected_frames},setpts=N/30/TB[out_exact]")
                 run(["ffmpeg", "-y", "-filter_complex_threads", "1", "-i", left[0], "-i", right[0],
-                     "-filter_complex", ";".join(filters), "-map", "[out]", "-an", "-c:v", "libx264",
-                     "-threads", "2", "-preset", "veryfast", "-pix_fmt", "yuv420p", *COLOR_ARGS, path])
+                     "-filter_complex", ";".join(filters), "-map", "[out_exact]", "-an", "-fps_mode", "cfr", "-r", str(FPS),
+                     "-c:v", "libx264", "-threads", "2", "-preset", "veryfast", "-pix_fmt", "yuv420p", *COLOR_ARGS, path])
             if transitions[previous_end]:
                 try:
                     merge(True)
@@ -519,33 +521,40 @@ def main():
     ass = f"{work}/subs.ass"
     write_captions(manifest, ass)
     inputs = ["-i", joined]
+    out_total = total + 0.5
+    out_frames = total_frames + round(0.5 * FPS)
     filters = [f"[0:v]{caption_filter(ass, font_dir)},trim=end_frame={total_frames},setpts=N/30/TB,tpad=stop_mode=clone:stop_duration=0.5[v0]"]
     last = "[v0]"
+    next_input_idx = 1
     if audio:
         inputs += ["-i", audio]
+        next_input_idx += 1
     if bgm:
         inputs += ["-stream_loop", "-1", "-i", bgm]
+        next_input_idx += 1
     if logo:
         inputs += ["-i", logo]
         logo_w = max(64, min(w, h) // 10)
         alpha = "if(lte(pow(max(abs(X-W/2)-(W/2-min(W,H)*0.16),0),2)+pow(max(abs(Y-H/2)-(H/2-min(W,H)*0.16),0),2),pow(min(W,H)*0.16,2)),alpha(X,Y),0)"
-        logo_idx = 1 + int(bool(audio)) + int(bool(bgm))
+        logo_idx = next_input_idx
+        next_input_idx += 1
         filters.append(f"[{logo_idx}:v]scale={logo_w}:{logo_w}:force_original_aspect_ratio=decrease,format=rgba,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='{alpha}'[logo]")
         filters.append(f"{last}[logo]overlay=W-w-32:32[vlogo]")
         last = "[vlogo]"
-    filters.append(f"{last}fade=t=out:st={max(0,total-0.35):.6f}:d={min(0.35,total):.6f}[vout]")
+    filters.append(f"{last}fade=t=out:st={max(0,out_total-0.35):.6f}:d={min(0.35,out_total):.6f}[vout]")
     audio_maps = []
-    audio_graph, audio_label = audio_filter_plan(bool(audio), bool(bgm), total,
+    audio_graph, audio_label = audio_filter_plan(bool(audio), bool(bgm), out_total,
         float(manifest.get("bgmVolumeDb", -22 if audio else -4)))
     if audio_graph:
         filters.extend(audio_graph.split(";"))
         audio_maps = ["-map", audio_label]
     else:
         # Preserve native scene audio if present; generated scene segments have none, so use silent AAC.
-        inputs += ["-f", "lavfi", "-i", f"anullsrc=channel_layout=stereo:sample_rate=48000:d={total:.6f}"]
-        audio_maps = ["-map", f"{len(inputs)//2-1}:a"]
-    run(["ffmpeg", "-y", "-filter_complex_threads", "1", *inputs, "-filter_complex", ";".join(filters), "-map", "[vout]", *audio_maps, "-frames:v", str(total_frames), "-r", str(FPS), "-c:v", "libx264", "-threads", "2", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-shortest", "-movflags", "+faststart", output],
-        progress.frames("encode", total_frames))
+        inputs += ["-f", "lavfi", "-i", f"anullsrc=channel_layout=stereo:sample_rate=48000:d={out_total:.6f}"]
+        audio_maps = ["-map", f"{next_input_idx}:a"]
+        next_input_idx += 1
+    run(["ffmpeg", "-y", "-filter_complex_threads", "1", *inputs, "-filter_complex", ";".join(filters), "-map", "[vout]", *audio_maps, "-frames:v", str(out_frames), "-fps_mode", "cfr", "-r", str(FPS), "-c:v", "libx264", "-threads", "2", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-shortest", "-movflags", "+faststart", output],
+        progress.frames("encode", out_frames))
     if manifest.get("heartbeat"):
         # Refuse to publish a truncated export, even if FFmpeg returned zero.
         probe = subprocess.check_output(["ffprobe", "-v", "error", "-show_entries",
@@ -553,8 +562,8 @@ def main():
         streams = json.loads(probe)["streams"]
         video = next(s for s in streams if s["codec_type"] == "video")
         audio_stream = next(s for s in streams if s["codec_type"] == "audio")
-        if (abs(int(video["nb_frames"]) - round(total * FPS)) > 1 or
-                abs(float(video["duration"]) - total) > 1.1 / FPS or
+        if (abs(int(video["nb_frames"]) - out_frames) > 1 or
+                abs(float(video["duration"]) - out_total) > 1.1 / FPS or
                 float(audio_stream["duration"]) > float(video["duration"]) + 1 / FPS):
             raise RuntimeError("MP4 duration or frame count mismatch")
         progress.report("encode", percent=100)

@@ -1,0 +1,28 @@
+import type { EditorAsset, Storyboard } from "@/lib/editor-storyboard";
+import type { RenderProgress } from "@/lib/render-progress";
+
+export type HarnessMode = "ai" | "upload" | "off";
+export type Stage = "setup" | "storyboard" | "produce" | "export";
+export interface HarnessProject {
+  id: string;
+  title: string;
+  status: string;
+  harnessStage?: Stage | "done" | "failed";
+  voiceoverMode: HarnessMode;
+  bgmMode: HarnessMode;
+  bgmVolumeDb?: number;
+  bgmPrompt?: string | null;
+  topicPrompt?: string | null;
+  aspectRatio: string;
+  brandColor?: string | null;
+  audioSeconds?: number | null;
+  audioPath?: string | null;
+  bgmPath?: string | null;
+  storyboard?: Storyboard | null;
+  assets?: EditorAsset[];
+  sceneItems?: Array<{ status?: string; url?: string | null }>;
+  scenes?: { done?: number; active?: number; failed?: number; render?: { value: RenderProgress } | null } | null;
+  outputUrl?: string | null;
+  revision?: string;
+  llm?: { configured?: boolean; capabilities?: { extractAssets?: boolean; polishPrompt?: boolean } };
+}
