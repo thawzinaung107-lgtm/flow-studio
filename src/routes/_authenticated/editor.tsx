@@ -1,3 +1,4 @@
+import { editorFailureMessage } from "@/lib/render-progress";
 import { createFileRoute } from "@tanstack/react-router";
 import {
   AudioLines,
@@ -1242,7 +1243,7 @@ function Editor() {
                 )}
                 {detail.data.status === "failed" && (
                   <p className="text-sm text-destructive">
-                    {detail.data.errorMessage ?? "Could not complete. Please try again."}
+                    {editorFailureMessage(detail.data.errorMessage)}
                   </p>
                 )}
                 <Tabs defaultValue="Scenes" className="space-y-3">

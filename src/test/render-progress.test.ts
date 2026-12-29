@@ -1,3 +1,4 @@
+import { editorFailureMessage } from "@/lib/render-progress";
 import { afterEach, expect, it, vi } from "vitest";
 import { readProgress, saveProgress, forgetProgress } from "@/lib/server/render-progress.server";
 import type { Project } from "@/lib/server/editor-project.server";
@@ -43,4 +44,13 @@ it("preserves legacy slots without converting them to a priced run", async () =>
   expect(db.update).not.toHaveBeenCalled();
   forgetProgress(old);
   expect(readProgress(old)).toBeNull();
+});
+
+it("allows a safe scene number and hides provider details", () => {
+  const msg =
+    "Scene 15 has an unreadable image. Replace or regenerate this scene, then retry Render MP4.";
+  expect(editorFailureMessage(msg)).toBe(msg);
+  for (const value of ["TopAPI SECRET_ERROR", msg + " internal", msg.replace("15", "61"), null]) {
+    expect(editorFailureMessage(value)).toBe("Could not complete. Please try again.");
+  }
 });

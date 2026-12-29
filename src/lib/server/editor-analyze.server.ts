@@ -1,3 +1,4 @@
+import { editorFailureMessage } from "../render-progress";
 import { readProgress } from "./render-progress.server";
 // Editor analysis pipeline: Whisper transcription in a Docker Cloud Sandbox,
 // then GPT-6.3 Astra (text) storyboard through the chosen gateway.
@@ -330,16 +331,7 @@ export async function getEditorProject(
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     renderProgress: readProgress(row),
-    errorMessage:
-      row.error_message === "Insufficient credits. Top up and retry missing scenes." ||
-      row.error_message === "Render failed. Retry Render MP4 using your existing scenes." ||
-      /^Scene [1-9]\d? has an unreadable image\. Replace or regenerate this scene, then retry Render MP4\.$/.test(
-        row.error_message ?? "",
-      )
-        ? row.error_message
-        : row.error_message
-          ? "Could not complete. Please try again."
-          : null,
+    errorMessage: row.error_message ? editorFailureMessage(row.error_message) : null,
     transcript: row.transcript,
     assets: row.assets ?? [],
     scriptDraft: row.script_draft ?? null,
