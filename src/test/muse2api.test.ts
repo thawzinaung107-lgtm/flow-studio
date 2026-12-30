@@ -1,6 +1,8 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import {
   createMuseVideo,
+  createMuseImageTask,
+  pollMuseImageTask,
   deleteMuse2ApiKey,
   downloadMuseMedia,
   generateMuseImage,
@@ -190,18 +192,23 @@ it("sends the exact video contract and URL-encodes task identifiers", async () =
     value: { taskId: "task/a?x=1", status: "queued" },
   });
   expect(JSON.parse(String(send.mock.calls[0]?.[1]?.body))).toEqual({
+    model: "muse-video",
     prompt: video.prompt,
     duration: 5,
+    aspect_ratio: "9:16",
     size: "9:16",
   });
   send.mockResolvedValueOnce(Response.json({ status: "pending" }));
   expect(await pollMuseVideo("task/a?x=1", deps)).toEqual({ state: "pending", pollAfterMs: null });
   expect(send.mock.calls[1]?.[0]).toBe(config.baseUrl + "/videos/task%2Fa%3Fx%3D1");
 });
-it.each(["queued", "pending"])("recognizes only documented pending state %s", async (status) => {
-  send.mockResolvedValue(Response.json({ status }));
-  expect(await pollMuseVideo("task", deps)).toEqual({ state: "pending", pollAfterMs: null });
-});
+it.each(["queued", "pending", "processing"])(
+  "recognizes documented pending state %s",
+  async (status) => {
+    send.mockResolvedValue(Response.json({ status }));
+    expect(await pollMuseVideo("task", deps)).toEqual({ state: "pending", pollAfterMs: null });
+  },
+);
 it("recognizes success and failure but treats unknown or missing media as uncertain", async () => {
   send.mockResolvedValueOnce(
     Response.json({ status: "succeeded", result: { url: "/v1/media/result.mp4" } }),
@@ -219,6 +226,8 @@ it("recognizes success and failure but treats unknown or missing media as uncert
   });
   for (const body of [
     { status: "running" },
+    { status: ["queued"] },
+    { status: ["completed"], url: "/v1/media/x" },
     { status: "completed" },
     { status: "succeeded" },
     { status: "succeeded", result: { url: "/other/file" } },
@@ -229,7 +238,11 @@ it("recognizes success and failure but treats unknown or missing media as uncert
   }
 });
 it("never automatically redispatches ambiguous POSTs or reflects upstream errors", async () => {
-  for (const action of [() => generateMuseImage(image, deps), () => createMuseVideo(video, deps)]) {
+  for (const action of [
+    () => generateMuseImage(image, deps),
+    () => createMuseVideo(video, deps),
+    () => createMuseImageTask({ ...image, idempotencyKey: "job-123" }, deps),
+  ]) {
     for (const status of [200, 302, 408, 500, 503]) {
       send.mockReset().mockResolvedValue(new Response(config.apiKey, { status }));
       expect(await action()).toMatchObject({ kind: "uncertain" });
@@ -435,4 +448,238 @@ it("supports object-shaped connection tests and embedded save keys", async () =>
   expect(await testMuse2ApiConnection(config, send)).toEqual({ ok: true });
   rpc.mockResolvedValue({ data: { ok: true } });
   expect(await saveMuse2ApiConfig("actor", { ...meta, key: config.apiKey })).toEqual({ ok: true });
+});
+
+it.each(["queued", "processing"])("accepts video task_id and %s create status", async (status) => {
+  send.mockResolvedValue(Response.json({ task_id: "video-123", status }, { status: 202 }));
+  expect(await createMuseVideo({ ...video, duration: 5 }, deps)).toEqual({
+    kind: "accepted",
+    value: { taskId: "video-123", status },
+  });
+  expect(send.mock.calls[0]?.[1]?.headers).not.toHaveProperty("Idempotency-Key");
+});
+it.each(["completed", "succeeded", "success", "done"])(
+  "recognizes video terminal %s with URL fallbacks",
+  async (status) => {
+    for (const result of [
+      { result: { url: "/v1/media/v.mp4" } },
+      { video: { url: "http://internal:8080/v1/media/v.mp4" } },
+      { url: "/v1/media/v.mp4" },
+    ]) {
+      send.mockResolvedValueOnce(Response.json({ status, ...result }));
+      expect(await pollMuseVideo("video", deps)).toEqual({
+        state: "completed",
+        videoUrl: "https://muse.example.org/v1/media/v.mp4",
+      });
+    }
+  },
+);
+it.each([200, 202])(
+  "creates async image tasks on HTTP %s without downloading or resending",
+  async (httpStatus) => {
+    for (const status of ["queued", "processing", "completed"]) {
+      send
+        .mockReset()
+        .mockResolvedValue(Response.json({ task_id: "image/a?b", status }, { status: httpStatus }));
+      expect(
+        await createMuseImageTask({ ...image, idempotencyKey: "job-image-123" }, deps),
+      ).toEqual({
+        kind: "accepted",
+        value: { taskId: "image/a?b", status },
+      });
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(send.mock.calls[0]?.[0]).toBe(config.baseUrl + "/images/tasks");
+      expect(send.mock.calls[0]?.[1]).toMatchObject({
+        method: "POST",
+        redirect: "manual",
+        credentials: "omit",
+        headers: { Authorization: `Bearer ${config.apiKey}`, "Idempotency-Key": "job-image-123" },
+      });
+      expect(JSON.parse(String(send.mock.calls[0]?.[1]?.body))).toEqual({
+        model: "muse-image",
+        prompt: image.prompt,
+        aspect_ratio: "4:3",
+        size: "4:3",
+        response_format: "url",
+      });
+    }
+  },
+);
+it("prefers id over task_id for both create APIs", async () => {
+  send.mockImplementation(async () =>
+    Response.json({ id: "preferred", task_id: "fallback", status: "queued" }),
+  );
+  expect(await createMuseImageTask({ ...image, idempotencyKey: "job" }, deps)).toMatchObject({
+    value: { taskId: "preferred" },
+  });
+  expect(await createMuseVideo(video, deps)).toMatchObject({ value: { taskId: "preferred" } });
+});
+it.each(["", " ", "x\r\nInjected: value", "x\t", "x\x7f", "မြန်မာ", "x".repeat(201)])(
+  "rejects unsafe image idempotency key %j before sending",
+  async (idempotencyKey) => {
+    expect(await createMuseImageTask({ ...image, idempotencyKey }, deps)).toMatchObject({
+      kind: "rejected",
+      code: "invalid_input",
+    });
+    expect(send).not.toHaveBeenCalled();
+  },
+);
+it("accepts the maximum printable idempotency key and rejects invalid image inputs/config", async () => {
+  send.mockResolvedValue(Response.json({ id: "image", status: "queued" }));
+  expect(
+    await createMuseImageTask({ ...image, idempotencyKey: "x".repeat(200) }, deps),
+  ).toMatchObject({ kind: "accepted" });
+  send.mockClear();
+  for (const input of [
+    { ...image, prompt: " " },
+    { ...image, aspectRatio: "3:2" },
+  ]) {
+    expect(await createMuseImageTask({ ...input, idempotencyKey: "job" }, deps)).toMatchObject({
+      kind: "rejected",
+      code: "invalid_input",
+    });
+  }
+  expect(
+    await createMuseImageTask({ ...image, idempotencyKey: "job" }, { ...deps, config: null }),
+  ).toMatchObject({ kind: "rejected", code: "muse2api_not_configured" });
+  expect(send).not.toHaveBeenCalled();
+});
+it("rejects ambiguous async image create statuses, HTTP codes and invalid identifiers without resend", async () => {
+  for (const body of [
+    {},
+    { status: "completed" },
+    { id: "x", status: "succeeded" },
+    { id: "..", status: "queued" },
+    { id: "a\n", status: "queued" },
+    { id: config.apiKey, status: "queued" },
+    { id: "x".repeat(501), status: "queued" },
+    { id: "", task_id: "fallback", status: "queued" },
+  ]) {
+    send.mockReset().mockResolvedValue(Response.json(body));
+    expect(await createMuseImageTask({ ...image, idempotencyKey: "job" }, deps)).toMatchObject({
+      kind: "uncertain",
+    });
+    expect(send).toHaveBeenCalledTimes(1);
+  }
+  send.mockReset().mockResolvedValue(Response.json({ id: "x", status: "queued" }, { status: 201 }));
+  expect(await createMuseImageTask({ ...image, idempotencyKey: "job" }, deps)).toMatchObject({
+    kind: "uncertain",
+  });
+  expect(send).toHaveBeenCalledTimes(1);
+});
+it.each(["queued", "pending", "processing"])(
+  "polls encoded image task ids and recognizes %s",
+  async (status) => {
+    send.mockResolvedValue(Response.json({ status }));
+    expect(await pollMuseImageTask("image/a?b=1", deps)).toEqual({
+      state: "pending",
+      pollAfterMs: null,
+    });
+    expect(send.mock.calls[0]?.[0]).toBe(config.baseUrl + "/images/tasks/image%2Fa%3Fb%3D1");
+    expect(send.mock.calls[0]?.[1]).toMatchObject({
+      method: "GET",
+      headers: { Authorization: `Bearer ${config.apiKey}` },
+    });
+    expect(send.mock.calls[0]?.[1]?.headers).not.toHaveProperty("Idempotency-Key");
+  },
+);
+it.each(["completed", "succeeded"])(
+  "resolves safe image %s URL fallbacks without a media fetch",
+  async (status) => {
+    for (const body of [
+      { result: { url: "/v1/media/i.png" } },
+      { data: [{ url: "http://127.0.0.1:8080/v1/media/i.png" }] },
+      { url: "/v1/media/i.png" },
+    ]) {
+      send.mockReset().mockResolvedValue(Response.json({ status, ...body }));
+      expect(await pollMuseImageTask("image", deps)).toEqual({
+        state: "completed",
+        imageUrl: "https://muse.example.org/v1/media/i.png",
+      });
+      expect(send).toHaveBeenCalledTimes(1);
+    }
+  },
+);
+it("classifies image failures and malformed/unsafe statuses conservatively", async () => {
+  send.mockResolvedValue(Response.json({ status: "failed", error: config.apiKey }));
+  expect(await pollMuseImageTask("image", deps)).toEqual({
+    state: "failed",
+    code: "provider_failed",
+    message: "Muse2API generation failed",
+    retryable: false,
+  });
+  for (const body of [
+    {},
+    { status: "running" },
+    { status: "done", url: "/v1/media/i.png" },
+    { status: "completed" },
+    { status: "succeeded", result: { url: "/v1/media/%252e%252e/secret" } },
+    { status: "completed", url: "https://evil.org/not-media/x" },
+  ]) {
+    send.mockResolvedValue(Response.json(body));
+    expect(await pollMuseImageTask("image", deps)).toMatchObject({ state: "unrecognized" });
+  }
+  for (const status of [302, 401, 404, 500]) {
+    send.mockResolvedValue(new Response(config.apiKey, { status }));
+    expect(await pollMuseImageTask("image", deps)).toEqual({
+      state: "unknown",
+      reason: "Muse2API status check unavailable",
+      pollAfterMs: null,
+    });
+  }
+  send.mockRejectedValue(new Error(config.apiKey));
+  expect(await pollMuseImageTask("image", deps)).toMatchObject({ state: "unknown" });
+  expect(await pollMuseImageTask("image", { ...deps, config: null })).toMatchObject({
+    state: "unknown",
+  });
+});
+it("blocks dot and control task ids on both async poll APIs without network calls", async () => {
+  for (const poll of [pollMuseImageTask, pollMuseVideo]) {
+    for (const id of ["", ".", "..", "...", "a\n", "x".repeat(501)]) {
+      expect(await poll(id, deps)).toMatchObject({ state: "unrecognized" });
+    }
+  }
+  expect(send).not.toHaveBeenCalled();
+});
+it("bounds image create and poll JSON and never resends oversized responses", async () => {
+  for (const [action, expected] of [
+    [() => createMuseImageTask({ ...image, idempotencyKey: "job" }, deps), { kind: "uncertain" }],
+    [() => pollMuseImageTask("image", deps), { state: "unrecognized" }],
+  ] as const) {
+    send
+      .mockReset()
+      .mockImplementation(
+        async () => new Response("{}", { headers: { "content-length": "2000001" } }),
+      );
+    expect(await action()).toMatchObject(expected);
+    expect(send).toHaveBeenCalledTimes(1);
+  }
+});
+it("times out image task creation and polling without automatic resend", async () => {
+  vi.useFakeTimers();
+  try {
+    for (const [action, timeoutMs, expected] of [
+      [
+        () => createMuseImageTask({ ...image, idempotencyKey: "job" }, deps),
+        60_000,
+        { kind: "uncertain" },
+      ],
+      [() => pollMuseImageTask("image", deps), 15_000, { state: "unknown" }],
+    ] as const) {
+      send.mockReset().mockImplementation(
+        (_url, init) =>
+          new Promise((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => reject(new Error("aborted")), {
+              once: true,
+            });
+          }),
+      );
+      const result = action();
+      await vi.advanceTimersByTimeAsync(timeoutMs);
+      expect(await result).toMatchObject(expected);
+      expect(send).toHaveBeenCalledTimes(1);
+    }
+  } finally {
+    vi.useRealTimers();
+  }
 });

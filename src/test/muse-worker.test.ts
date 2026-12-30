@@ -85,7 +85,8 @@ function world(patch: Partial<JobRow> = {}) {
     reportSandbox: vi.fn(async () => {}),
   };
   const muse = {
-    generateImage: vi.fn<MuseClient["generateImage"]>(),
+    createImageTask: vi.fn<MuseClient["createImageTask"]>(),
+    pollImageTask: vi.fn<MuseClient["pollImageTask"]>(),
     createVideo: vi.fn<MuseClient["createVideo"]>(),
     pollVideo: vi.fn<MuseClient["pollVideo"]>(),
   };
@@ -100,7 +101,7 @@ function world(patch: Partial<JobRow> = {}) {
     media: {
       saveFromUrl: vi.fn(async () => ({
         ok: true as const,
-        path: "owner/muse/result.mp4",
+        path: `owner/muse/result.${job.kind === "image" ? "png" : "mp4"}`,
         mime: job.kind === "image" ? "image/png" : "video/mp4",
         bytes: 42,
       })),
@@ -150,80 +151,100 @@ describe("Muse worker lifecycle", () => {
       commercial_terms_verified: true,
     });
     expect((await runTick(w.deps)).results).toEqual({ held_disabled: 1 });
-    expect(w.muse.generateImage).not.toHaveBeenCalled();
+    expect(w.muse.createImageTask).not.toHaveBeenCalled();
   });
-  it("saves a synchronous image to private storage and finalizes exactly once", async () => {
+  it.each(["stored-key", null, undefined, ""])(
+    "persists an accepted image task using deterministic key %s and polls on a later pass",
+    async (key) => {
+      const w = world(key === undefined ? {} : { idempotency_key: key });
+      w.muse.createImageTask.mockResolvedValue({
+        kind: "accepted",
+        value: { taskId: "image/task" },
+      });
+      w.muse.pollImageTask
+        .mockResolvedValueOnce({ state: "pending", pollAfterMs: null })
+        .mockResolvedValueOnce({ state: "completed", imageUrl: "https://muse.example/image.png" });
+      await Promise.all([runTick(w.deps), runTick(w.deps)]);
+      expect(w.muse.createImageTask).toHaveBeenCalledExactlyOnceWith({
+        prompt: "Stored prompt",
+        aspectRatio: "16:9",
+        idempotencyKey: key || w.job.id,
+      });
+      expect(w.store.markRunning).toHaveBeenCalledWith(w.job.id, "image/task", expect.any(Date));
+      expect(w.job.provider_job_id).toBe("image/task");
+      expect(w.muse.pollImageTask).not.toHaveBeenCalled();
+      expect(w.deps.media.saveFromUrl).not.toHaveBeenCalled();
+      expect(w.finalized).toEqual([]);
+      w.advance();
+      expect((await runTick(w.deps)).results).toEqual({ polling: 1 });
+      w.advance();
+      expect((await runTick(w.deps)).results).toEqual({ succeeded: 1 });
+      w.advance();
+      await runTick(w.deps);
+      expect(w.muse.createImageTask).toHaveBeenCalledTimes(1);
+      expect(w.muse.pollImageTask).toHaveBeenNthCalledWith(2, "image/task");
+      expect(w.deps.media.saveFromUrl).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ id: w.job.id }),
+        "https://muse.example/image.png",
+        [],
+      );
+      expect(w.finalized).toEqual(["succeeded"]);
+    },
+  );
+
+  it("persists an immediate completed create task before polling or downloading", async () => {
     const w = world();
-    w.muse.generateImage.mockResolvedValue({
-      kind: "accepted",
-      value: { imageUrl: "https://muse.example/v1/media/image.png" },
-    });
-    await Promise.all([runTick(w.deps), runTick(w.deps)]);
-    expect(w.muse.generateImage).toHaveBeenCalledExactlyOnceWith({
-      prompt: "Stored prompt",
-      aspectRatio: "16:9",
-    });
-    expect(w.deps.media.saveFromUrl).toHaveBeenCalledWith(
-      expect.objectContaining({ id: w.job.id }),
-      "https://muse.example/v1/media/image.png",
-      [],
-    );
-    expect(w.finalized).toEqual(["succeeded"]);
-    expect(w.store.finalize).toHaveBeenCalledWith(
-      w.job.id,
-      "succeeded",
-      expect.objectContaining({ path: "owner/muse/result.mp4", bytes: 42 }),
-    );
+    // The async adapter accepts completed creation answers only when they contain a task id.
+    const value = {
+      taskId: "already-complete",
+      status: "completed" as const,
+      imageUrl: "https://muse.example/image.png",
+    };
+    w.muse.createImageTask.mockResolvedValue({ kind: "accepted", value });
+    w.muse.pollImageTask.mockResolvedValue({ state: "completed", imageUrl: value.imageUrl });
+    expect((await runTick(w.deps)).results).toEqual({ dispatched: 1 });
+    expect(w.job.provider_job_id).toBe("already-complete");
+    expect(w.store.markRunning).toHaveBeenCalledTimes(1);
+    expect(w.muse.pollImageTask).not.toHaveBeenCalled();
+    expect(w.deps.media.saveFromUrl).not.toHaveBeenCalled();
+    expect(w.finalized).toEqual([]);
+    w.advance();
+    expect((await runTick(w.deps)).results).toEqual({ succeeded: 1 });
+    expect(w.muse.pollImageTask).toHaveBeenCalledExactlyOnceWith("already-complete");
+    expect(w.muse.createImageTask).toHaveBeenCalledTimes(1);
   });
 
   it.each(["image", "video"])(
     "refunds definitive %s dispatch failures through finalize",
     async (kind) => {
       const w = world({ kind, provider_model: kind === "image" ? "muse-image" : "muse-video" });
-      w.muse.generateImage.mockResolvedValue({
+      w.muse.createImageTask.mockResolvedValue({
         kind: "rejected",
         code: "failed",
         message: "failed",
       });
       w.muse.createVideo.mockResolvedValue({ kind: "rejected", code: "failed", message: "failed" });
       expect((await runTick(w.deps)).results).toEqual({ failed_refunded: 1 });
+      w.advance();
+      await runTick(w.deps);
       expect(w.finalized).toEqual(["failed"]);
+      expect(w.store.finalize).toHaveBeenCalledTimes(1);
     },
   );
 
   it.each(["uncertain", "throw"])("never retries or refunds an %s image dispatch", async (mode) => {
     const w = world();
     if (mode === "throw")
-      w.muse.generateImage.mockRejectedValue(new Error("secret https://private.example/input"));
-    else w.muse.generateImage.mockResolvedValue({ kind: "uncertain", reason: "unknown" });
+      w.muse.createImageTask.mockRejectedValue(new Error("secret https://private.example/input"));
+    else w.muse.createImageTask.mockResolvedValue({ kind: "uncertain", reason: "unknown" });
     await runTick(w.deps);
     w.advance();
     await runTick(w.deps);
     expect(w.job.status).toBe("needs_review");
     expect(w.job.dispatch_state).toBe("uncertain");
-    expect(w.muse.generateImage).toHaveBeenCalledTimes(1);
+    expect(w.muse.createImageTask).toHaveBeenCalledTimes(1);
     expect(w.finalized).toEqual([]);
     expect(JSON.stringify(vi.mocked(w.store.holdForReview).mock.calls)).not.toContain("secret");
-  });
-
-  it("does not regenerate a synchronous image when storage fails", async () => {
-    const w = world();
-    w.muse.generateImage.mockResolvedValue({
-      kind: "accepted",
-      value: { imageUrl: "https://muse.example/v1/media/image.png" },
-    });
-    vi.mocked(w.deps.media.saveFromUrl).mockResolvedValue({
-      ok: false,
-      code: "unavailable",
-      message: "storage down",
-      transient: true,
-    });
-    await runTick(w.deps);
-    w.advance();
-    await runTick(w.deps);
-    expect(w.job.status).toBe("needs_review");
-    expect(w.muse.generateImage).toHaveBeenCalledTimes(1);
-    expect(w.finalized).toEqual([]);
   });
 
   it("persists video task id, polls pending, then saves and completes without resubmitting", async () => {
@@ -247,98 +268,133 @@ describe("Muse worker lifecycle", () => {
     expect(w.finalized).toEqual(["succeeded"]);
   });
 
-  it.each(["failed", "uncertain", "throw"])(
-    "handles terminal/unknown video poll %s without redispatch",
-    async (mode) => {
+  it.each(
+    ["image", "video"].flatMap((kind) =>
+      ["failed", "uncertain", "throw", "unknown"].map((mode) => ({ kind, mode })),
+    ),
+  )("handles $kind poll $mode without redispatch", async ({ kind, mode }) => {
+    const w = world({
+      kind,
+      provider_model: `muse-${kind}`,
+      status: "running",
+      dispatch_state: "confirmed",
+      provider_job_id: "task",
+    });
+    const poll = kind === "image" ? w.muse.pollImageTask : w.muse.pollVideo;
+    if (mode === "throw") poll.mockRejectedValue(new Error("secret transport"));
+    else
+      poll.mockResolvedValue(
+        mode === "failed"
+          ? { state: "failed", code: "failed", message: "failed", retryable: false }
+          : mode === "unknown"
+            ? { state: "unknown", reason: "secret", pollAfterMs: null }
+            : { state: "unrecognized", reason: "secret" },
+      );
+    await runTick(w.deps);
+    w.advance();
+    await runTick(w.deps);
+    expect(w.job.status).toBe(mode === "failed" ? "failed" : "needs_review");
+    expect(w.finalized).toEqual(mode === "failed" ? ["failed"] : []);
+    expect(w.muse.createVideo).not.toHaveBeenCalled();
+    expect(w.muse.createImageTask).not.toHaveBeenCalled();
+    expect(poll).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(vi.mocked(w.store.holdForReview).mock.calls)).not.toContain("secret");
+  });
+
+  it.each(["image", "video"])(
+    "holds running %s without an id for review instead of dispatching",
+    async (kind) => {
       const w = world({
-        kind: "video",
-        provider_model: "muse-video",
+        kind,
+        provider_model: `muse-${kind}`,
+        status: "running",
+        dispatch_state: "confirmed",
+      });
+      await runTick(w.deps);
+      expect(w.job.status).toBe("needs_review");
+      expect(w.muse.createVideo).not.toHaveBeenCalled();
+      expect(w.muse.createImageTask).not.toHaveBeenCalled();
+      expect(w.muse.pollVideo).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["image", "video"])(
+    "bounds pending %s polls and reviews timed out work without refund",
+    async (kind) => {
+      const w = world({
+        kind,
+        provider_model: `muse-${kind}`,
+        status: "running",
+        dispatch_state: "confirmed",
+        provider_job_id: "task",
+        dispatched_at: "2026-12-30T04:00:00Z",
+      });
+      const poll = kind === "image" ? w.muse.pollImageTask : w.muse.pollVideo;
+      poll.mockResolvedValue({ state: "pending", pollAfterMs: null });
+      await runTick(w.deps);
+      expect(w.job.status).toBe("needs_review");
+      expect(w.finalized).toEqual([]);
+    },
+  );
+
+  it.each(["image", "video"])(
+    "retries only media retrieval on a persisted successful %s",
+    async (kind) => {
+      const w = world({
+        kind,
+        provider_model: `muse-${kind}`,
         status: "running",
         dispatch_state: "confirmed",
         provider_job_id: "task",
       });
-      if (mode === "throw") w.muse.pollVideo.mockRejectedValue(new Error("transport"));
+      const poll = kind === "image" ? w.muse.pollImageTask : w.muse.pollVideo;
+      if (kind === "image")
+        w.muse.pollImageTask.mockResolvedValue({
+          state: "completed",
+          imageUrl: "https://muse.example/image.png",
+        });
       else
-        w.muse.pollVideo.mockResolvedValue(
-          mode === "failed"
-            ? { state: "failed", code: "failed", message: "failed", retryable: false }
-            : { state: "unrecognized", reason: "unknown" },
-        );
-      await runTick(w.deps);
+        w.muse.pollVideo.mockResolvedValue({
+          state: "completed",
+          videoUrl: "https://muse.example/video.mp4",
+        });
+      vi.mocked(w.deps.media.saveFromUrl).mockResolvedValueOnce({
+        ok: false,
+        code: "network",
+        message: "down",
+        transient: true,
+      });
+      expect((await runTick(w.deps)).results).toEqual({ retry_media: 1 });
       w.advance();
       await runTick(w.deps);
-      expect(w.job.status).toBe(mode === "failed" ? "failed" : "needs_review");
-      expect(w.finalized).toEqual(mode === "failed" ? ["failed"] : []);
+      expect(w.finalized).toEqual(["succeeded"]);
+      expect(w.job.provider_job_id).toBe("task");
+      expect(poll).toHaveBeenCalledTimes(2);
+      expect(poll).toHaveBeenNthCalledWith(2, "task");
       expect(w.muse.createVideo).not.toHaveBeenCalled();
+      expect(w.muse.createImageTask).not.toHaveBeenCalled();
     },
   );
 
-  it("holds running video without an id for review instead of dispatching", async () => {
+  it.each(["image", "video"])("reviews %s media after the bounded retry budget", async (kind) => {
     const w = world({
-      kind: "video",
-      provider_model: "muse-video",
-      status: "running",
-      dispatch_state: "confirmed",
-    });
-    await runTick(w.deps);
-    expect(w.job.status).toBe("needs_review");
-    expect(w.muse.createVideo).not.toHaveBeenCalled();
-    expect(w.muse.pollVideo).not.toHaveBeenCalled();
-  });
-
-  it("bounds pending polls and reviews timed out work without refund", async () => {
-    const w = world({
-      kind: "video",
-      provider_model: "muse-video",
-      status: "running",
-      dispatch_state: "confirmed",
-      provider_job_id: "task",
-      dispatched_at: "2026-12-30T04:00:00Z",
-    });
-    w.muse.pollVideo.mockResolvedValue({ state: "pending", pollAfterMs: null });
-    await runTick(w.deps);
-    expect(w.job.status).toBe("needs_review");
-    expect(w.finalized).toEqual([]);
-  });
-
-  it("retries only media retrieval on a persisted successful video", async () => {
-    const w = world({
-      kind: "video",
-      provider_model: "muse-video",
-      status: "running",
-      dispatch_state: "confirmed",
-      provider_job_id: "task",
-    });
-    w.muse.pollVideo.mockResolvedValue({
-      state: "completed",
-      videoUrl: "https://muse.example/v1/media/video.mp4",
-    });
-    vi.mocked(w.deps.media.saveFromUrl).mockResolvedValueOnce({
-      ok: false,
-      code: "network",
-      message: "down",
-      transient: true,
-    });
-    expect((await runTick(w.deps)).results).toEqual({ retry_media: 1 });
-    w.advance();
-    await runTick(w.deps);
-    expect(w.finalized).toEqual(["succeeded"]);
-    expect(w.muse.createVideo).not.toHaveBeenCalled();
-  });
-
-  it("reviews media after the bounded retry budget", async () => {
-    const w = world({
-      kind: "video",
-      provider_model: "muse-video",
+      kind,
+      provider_model: `muse-${kind}`,
       status: "running",
       dispatch_state: "confirmed",
       provider_job_id: "task",
       attempts: LIMITS.maxMediaAttempts - 1,
     });
-    w.muse.pollVideo.mockResolvedValue({
-      state: "completed",
-      videoUrl: "https://muse.example/v1/media/video.mp4",
-    });
+    if (kind === "image")
+      w.muse.pollImageTask.mockResolvedValue({
+        state: "completed",
+        imageUrl: "https://muse.example/image.png",
+      });
+    else
+      w.muse.pollVideo.mockResolvedValue({
+        state: "completed",
+        videoUrl: "https://muse.example/video.mp4",
+      });
     vi.mocked(w.deps.media.saveFromUrl).mockResolvedValue({
       ok: false,
       code: "network",
@@ -354,7 +410,7 @@ describe("Muse worker lifecycle", () => {
     const w = world();
     vi.mocked(w.store.markDispatching).mockResolvedValue(false);
     expect((await runTick(w.deps)).results).toEqual({ skipped: 1 });
-    expect(w.muse.generateImage).not.toHaveBeenCalled();
+    expect(w.muse.createImageTask).not.toHaveBeenCalled();
   });
 
   it("rejects unsupported stored inputs before any provider request", async () => {
@@ -362,7 +418,7 @@ describe("Muse worker lifecycle", () => {
     await runTick(w.deps);
     expect(w.finalized).toEqual(["failed"]);
     expect(w.store.markDispatching).not.toHaveBeenCalled();
-    expect(w.muse.generateImage).not.toHaveBeenCalled();
+    expect(w.muse.createImageTask).not.toHaveBeenCalled();
   });
   it("never resends or refunds an ambiguous video submission", async () => {
     const w = world({ kind: "video", provider_model: "muse-video" });
@@ -394,46 +450,23 @@ describe("Muse worker lifecycle", () => {
     expect(w.muse.createVideo).not.toHaveBeenCalled();
     expect(w.finalized).toEqual([]);
   });
-  it("uploads validated image bytes directly without a second media download", async () => {
-    const w = world();
-    const bytes = new Uint8Array([1, 2, 3]);
-    const value = { imageUrl: "https://muse.example/v1/media/image.png", bytes, mime: "image/png" };
-    w.muse.generateImage.mockResolvedValue({ kind: "accepted", value });
-    w.deps.media.saveBytes = vi.fn(async () => ({
-      ok: true as const,
-      path: "owner/result.png",
-      mime: "image/png",
-      bytes: bytes.length,
-    }));
-    await runTick(w.deps);
-    expect(w.deps.media.saveBytes).toHaveBeenCalledWith(
-      expect.objectContaining({ id: w.job.id }),
-      bytes,
-    );
-    expect(w.deps.media.saveFromUrl).not.toHaveBeenCalled();
-    expect(w.finalized).toEqual(["succeeded"]);
-  });
-
-  it("does not regenerate or refund when direct image-byte storage fails", async () => {
-    const w = world();
-    const value = {
-      imageUrl: "https://muse.example/v1/media/image.png",
-      bytes: new Uint8Array([1]),
-      mime: "image/png",
-    };
-    w.muse.generateImage.mockResolvedValue({ kind: "accepted", value });
-    w.deps.media.saveBytes = vi.fn(async () => ({
-      ok: false as const,
-      code: "storage",
-      message: "down",
-      transient: true,
-    }));
-    await runTick(w.deps);
-    w.advance();
-    await runTick(w.deps);
-    expect(w.job.status).toBe("needs_review");
-    expect(w.muse.generateImage).toHaveBeenCalledTimes(1);
-    expect(w.deps.media.saveFromUrl).not.toHaveBeenCalled();
-    expect(w.finalized).toEqual([]);
+  it.each(["image", "video"])("never resends %s after task-id persistence fails", async (kind) => {
+    const w = world({ kind, provider_model: `muse-${kind}` });
+    const create = kind === "image" ? w.muse.createImageTask : w.muse.createVideo;
+    create.mockResolvedValue({ kind: "accepted", value: { taskId: "accepted-task" } });
+    vi.mocked(w.store.markRunning).mockRejectedValue(new Error("database unavailable"));
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect((await runTick(w.deps)).results).toEqual({ worker_error: 1 });
+      // A recovered dispatch remains sending/uncertain, never queued with dispatch_state none.
+      vi.mocked(w.store.claim).mockResolvedValue([{ ...w.job }]);
+      w.advance();
+      expect((await runTick(w.deps)).results).toEqual({ skipped: 1 });
+      expect(create).toHaveBeenCalledTimes(1);
+      expect(w.finalized).toEqual([]);
+      expect(w.deps.media.saveFromUrl).not.toHaveBeenCalled();
+    } finally {
+      log.mockRestore();
+    }
   });
 });

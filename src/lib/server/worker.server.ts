@@ -12,6 +12,7 @@ import { imagePlan } from "../video-inputs";
 export interface JobRow {
   id: string;
   user_id: string;
+  idempotency_key?: string | null;
   kind: string;
   /** Fixed at submit. The worker routes on this and never moves a job to another provider. */
   provider: string;
@@ -104,7 +105,8 @@ export interface InputSigner {
 
 /** Muse methods are injected so lifecycle tests never call a live provider. */
 export interface MuseClient {
-  generateImage: typeof import("./muse2api.server").generateMuseImage;
+  createImageTask: typeof import("./muse2api.server").createMuseImageTask;
+  pollImageTask: typeof import("./muse2api.server").pollMuseImageTask;
   createVideo: typeof import("./muse2api.server").createMuseVideo;
   pollVideo: typeof import("./muse2api.server").pollMuseVideo;
 }
@@ -203,7 +205,7 @@ async function processJob(
   const route = routeOf(job);
   if (job.status === "running") {
     if (route === "premium_video" || route === "premium_image") return processPremium(deps, job);
-    if (route === "muse2api_video") return pollMuse(deps, job);
+    if (route === "muse2api_video" || route === "muse2api_image") return pollMuse(deps, job);
     if (route === "topapi_image") return pollImage(deps, job);
     if (route === "topapi_video") return pollTopapiVideo(deps, job);
     await deps.store.holdForReview(
@@ -304,47 +306,33 @@ async function dispatchMuse(deps: WorkerDeps, job: JobRow): Promise<string> {
   }
   if (!(await store.markDispatching(job.id, deps.workerId, null))) return "skipped";
   let result:
-    | Awaited<ReturnType<MuseClient["generateImage"]>>
+    | Awaited<ReturnType<MuseClient["createImageTask"]>>
     | Awaited<ReturnType<MuseClient["createVideo"]>>;
   try {
     const request = { prompt: job.prompt, aspectRatio: job.aspect_ratio };
     result =
       job.kind === "image"
-        ? await muse2api.generateImage(request)
+        ? await muse2api.createImageTask({
+            ...request,
+            idempotencyKey: job.idempotency_key || job.id,
+          })
         : await muse2api.createVideo(request);
   } catch {
     return reviewMuse(deps, job, true);
   }
   if (result.kind === "rejected") {
     await store.finalize(job.id, "failed", {
-      code: "muse_failed",
+      code: "generation_failed",
       message: "The generation service could not produce this result.",
     });
     return "failed_refunded";
   }
   if (result.kind === "uncertain") return reviewMuse(deps, job, true);
-  if ("taskId" in result.value) {
-    if (job.kind !== "video" || !result.value.taskId.trim()) return reviewMuse(deps, job, true);
-    await store.markRunning(job.id, result.value.taskId, later(deps.now(), 10));
-    return "dispatched";
-  }
-  if (job.kind !== "image" || !result.value.imageUrl) return reviewMuse(deps, job, true);
-  if ("bytes" in result.value && result.value.bytes instanceof Uint8Array) {
-    if (!deps.media.saveBytes) return reviewMuse(deps, job, false);
-    try {
-      const saved = await deps.media.saveBytes(job, result.value.bytes);
-      if (!saved.ok) return reviewMuse(deps, job, false);
-      await store.finalize(job.id, "succeeded", {
-        path: saved.path,
-        mime: saved.mime,
-        bytes: saved.bytes,
-      });
-      return "succeeded";
-    } catch {
-      return reviewMuse(deps, job, false);
-    }
-  }
-  return saveMuseResult(deps, job, { url: result.value.imageUrl }, false);
+  // A task id is persisted even if creation already reports completion. The next pass polls it.
+  // Idempotency keys do not make an unknown request safe to resend.
+  if (!result.value.taskId?.trim()) return reviewMuse(deps, job, true);
+  await store.markRunning(job.id, result.value.taskId, later(deps.now(), 10));
+  return "dispatched";
 }
 
 async function pollMuse(deps: WorkerDeps, job: JobRow): Promise<string> {
@@ -353,24 +341,29 @@ async function pollMuse(deps: WorkerDeps, job: JobRow): Promise<string> {
     await deps.store.reschedule(job.id, later(deps.now(), 120), {});
     return "held_unconfigured";
   }
-  let result: Awaited<ReturnType<MuseClient["pollVideo"]>>;
+  let result:
+    Awaited<ReturnType<MuseClient["pollImageTask"]>> | Awaited<ReturnType<MuseClient["pollVideo"]>>;
   try {
-    result = await deps.muse2api.pollVideo(job.provider_job_id);
+    result =
+      job.kind === "image"
+        ? await deps.muse2api.pollImageTask(job.provider_job_id)
+        : await deps.muse2api.pollVideo(job.provider_job_id);
   } catch {
     return reviewMuse(deps, job, false);
   }
   if (result.state === "failed") {
     await deps.store.finalize(job.id, "failed", {
-      code: "muse_failed",
-      message: "The generation service could not produce this clip.",
+      code: "generation_failed",
+      message: "The generation service could not produce this result.",
     });
     return "failed_refunded";
   }
   if (result.state === "unknown" || result.state === "unrecognized")
     return reviewMuse(deps, job, false);
   if (result.state === "completed") {
-    if (!result.videoUrl) return reviewMuse(deps, job, false);
-    return saveMuseResult(deps, job, { url: result.videoUrl }, true);
+    const url = "imageUrl" in result ? result.imageUrl : result.videoUrl;
+    if (!url) return reviewMuse(deps, job, false);
+    return saveMuseResult(deps, job, url);
   }
   const elapsed = deps.now().getTime() - Date.parse(job.dispatched_at ?? job.created_at);
   if (!Number.isFinite(elapsed) || elapsed > LIMITS.maxPollMs || job.poll_count >= 120)
@@ -385,25 +378,17 @@ async function pollMuse(deps: WorkerDeps, job: JobRow): Promise<string> {
 async function reviewMuse(deps: WorkerDeps, job: JobRow, uncertain: boolean): Promise<string> {
   await deps.store.holdForReview(
     job.id,
-    uncertain ? "dispatch_uncertain" : "muse_unconfirmed",
+    uncertain ? "dispatch_uncertain" : "generation_unconfirmed",
     "Check the generation result before any further action. Not resent.",
     uncertain,
   );
   return "needs_review";
 }
 
-async function saveMuseResult(
-  deps: WorkerDeps,
-  job: JobRow,
-  result: { url: string } | { base64: string },
-  polling: boolean,
-): Promise<string> {
+async function saveMuseResult(deps: WorkerDeps, job: JobRow, url: string): Promise<string> {
   let saved: SaveResult;
   try {
-    saved =
-      "url" in result
-        ? await deps.media.saveFromUrl(job, result.url, [])
-        : await deps.media.saveInline(job, result.base64);
+    saved = await deps.media.saveFromUrl(job, url, []);
   } catch {
     return reviewMuse(deps, job, false);
   }
@@ -415,8 +400,8 @@ async function saveMuseResult(
     });
     return "succeeded";
   }
-  // Only a persisted video id makes another media read safe; never re-generate a sync image.
-  if (polling && saved.transient && job.attempts + 1 < LIMITS.maxMediaAttempts) {
+  // Both image and video polls reuse the persisted task id, never another creation request.
+  if (saved.transient && job.attempts + 1 < LIMITS.maxMediaAttempts) {
     await deps.store.reschedule(job.id, later(deps.now(), 15), { attempts: job.attempts + 1 });
     return "retry_media";
   }

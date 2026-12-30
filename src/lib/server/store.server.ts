@@ -1,5 +1,6 @@
 import {
-  generateMuseImage,
+  createMuseImageTask,
+  pollMuseImageTask,
   createMuseVideo,
   pollMuseVideo,
   downloadMuseMedia,
@@ -355,7 +356,8 @@ export async function runWorkerOnce(): Promise<TickReport & { heartbeats: number
     jcsdo: recovery ? createJcsdo(recovery) : null,
     muse2api: museConfig
       ? {
-          generateImage: (request) => generateMuseImage(request, { config: museConfig }),
+          createImageTask: (request) => createMuseImageTask(request, { config: museConfig }),
+          pollImageTask: (id) => pollMuseImageTask(id, { config: museConfig }),
           createVideo: (request) => createMuseVideo(request, { config: museConfig }),
           pollVideo: (id) => pollMuseVideo(id, { config: museConfig }),
         }

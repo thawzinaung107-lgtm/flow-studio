@@ -30,6 +30,9 @@ export interface MuseImageRequest {
   prompt: string;
   aspectRatio: string;
 }
+export interface MuseImageTaskRequest extends MuseImageRequest {
+  idempotencyKey: string;
+}
 export interface MuseVideoRequest {
   prompt: string;
   aspectRatio: string;
@@ -41,6 +44,9 @@ export type MuseVideoPollOutcome =
   | { state: "failed"; code: string; message: string; retryable: false }
   | { state: "unrecognized"; reason: string }
   | { state: "unknown"; reason: string; pollAfterMs: number | null };
+
+export type MuseImagePollOutcome =
+  Exclude<MuseVideoPollOutcome, { state: "completed" }> | { state: "completed"; imageUrl: string };
 
 const validKey = (key: string) => /^[\x21-\x7e]{10,2048}$/.test(key);
 /** The socket lookup additionally rejects private DNS answers and rebinding. */
@@ -185,6 +191,7 @@ async function apiRequest(
   path: string,
   send: FetchLike,
   body?: object,
+  idempotencyKey?: string,
 ): Promise<ApiResult> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), body ? 60_000 : 15_000);
@@ -198,6 +205,7 @@ async function apiRequest(
         Authorization: `Bearer ${config.apiKey}`,
         Accept: "application/json",
         "Content-Type": "application/json",
+        ...(idempotencyKey !== undefined ? { "Idempotency-Key": idempotencyKey } : {}),
       },
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
@@ -327,10 +335,93 @@ export async function generateMuseImage(
     ? { kind: "accepted", value: { imageUrl, bytes: media.bytes, mime: media.mime } }
     : uncertain();
 }
+/** Creates durable image work once; even immediate completion is subsequently polled by id. */
+export async function createMuseImageTask(
+  req: MuseImageTaskRequest,
+  deps: Muse2ApiDependencies = {},
+): Promise<DispatchOutcome<{ taskId: string; status?: "queued" | "processing" | "completed" }>> {
+  if (
+    !req.prompt.trim() ||
+    !["1:1", "16:9", "9:16", "4:3"].includes(req.aspectRatio) ||
+    typeof req.idempotencyKey !== "string" ||
+    !/^[\x20-\x7e]{1,200}$/.test(req.idempotencyKey) ||
+    !req.idempotencyKey.trim()
+  )
+    return { kind: "rejected", code: "invalid_input", message: "Unsupported image input" };
+  const config = await configFor(deps);
+  if (!config)
+    return {
+      kind: "rejected",
+      code: "muse2api_not_configured",
+      message: "Muse2API is not configured",
+    };
+  const out = await apiRequest(
+    config,
+    "/images/tasks",
+    deps.fetchImpl ?? fetch,
+    {
+      model: "muse-image",
+      prompt: req.prompt,
+      aspect_ratio: req.aspectRatio,
+      size: req.aspectRatio,
+      response_format: "url",
+    },
+    req.idempotencyKey,
+  );
+  const failed = failure(out);
+  if (failed) return failed;
+  if (out.type !== "response" || ![200, 202].includes(out.status)) return uncertain();
+  const row = asRecord(out.body);
+  const taskId = asString(row?.["id"] ?? row?.["task_id"]);
+  const status = row?.["status"];
+  return taskId &&
+    validTaskId(taskId) &&
+    !taskId.includes(config.apiKey) &&
+    (status === "queued" || status === "processing" || status === "completed")
+    ? { kind: "accepted", value: { taskId, status } }
+    : uncertain();
+}
+export async function pollMuseImageTask(
+  taskId: string,
+  deps: Muse2ApiDependencies = {},
+): Promise<MuseImagePollOutcome> {
+  if (!validTaskId(taskId)) return { state: "unrecognized", reason: "Invalid task identifier" };
+  const config = await configFor(deps);
+  if (!config) return { state: "unknown", reason: "Muse2API is not configured", pollAfterMs: null };
+  const out = await apiRequest(
+    config,
+    `/images/tasks/${encodeURIComponent(taskId)}`,
+    deps.fetchImpl ?? fetch,
+  );
+  if (out.type !== "response" || out.status < 200 || out.status >= 300)
+    return { state: "unknown", reason: "Muse2API status check unavailable", pollAfterMs: null };
+  const row = asRecord(out.body);
+  const status = row?.["status"];
+  if (status === "queued" || status === "pending" || status === "processing")
+    return { state: "pending", pollAfterMs: null };
+  if (status === "failed")
+    return {
+      state: "failed",
+      code: "provider_failed",
+      message: "Muse2API generation failed",
+      retryable: false,
+    };
+  if (status === "completed" || status === "succeeded") {
+    const data = row?.["data"];
+    const raw = asString(
+      asRecord(row?.["result"])?.["url"] ??
+        (Array.isArray(data) ? asRecord(data[0])?.["url"] : undefined) ??
+        row?.["url"],
+    );
+    const imageUrl = raw ? resolveMuseMediaUrl(raw, config.baseUrl) : null;
+    if (imageUrl) return { state: "completed", imageUrl };
+  }
+  return { state: "unrecognized", reason: "Unrecognized Muse2API status or missing result" };
+}
 export async function createMuseVideo(
   req: MuseVideoRequest,
   deps: Muse2ApiDependencies = {},
-): Promise<DispatchOutcome<{ taskId: string; status?: "queued" }>> {
+): Promise<DispatchOutcome<{ taskId: string; status?: "queued" | "processing" }>> {
   if (
     !req.prompt.trim() ||
     !["16:9", "9:16", "1:1"].includes(req.aspectRatio) ||
@@ -345,19 +436,22 @@ export async function createMuseVideo(
       message: "Muse2API is not configured",
     };
   const out = await apiRequest(config, "/videos", deps.fetchImpl ?? fetch, {
+    model: "muse-video",
     prompt: req.prompt,
-    duration: 5,
+    duration: req.duration ?? 5,
+    aspect_ratio: req.aspectRatio,
     size: req.aspectRatio,
   });
   const failed = failure(out);
   if (failed) return failed;
   const row = out.type === "response" ? asRecord(out.body) : null;
-  const taskId = asString(row?.["id"]);
+  const taskId = asString(row?.["id"] ?? row?.["task_id"]);
+  const status = row?.["status"];
   return taskId &&
     validTaskId(taskId) &&
     !taskId.includes(config.apiKey) &&
-    row?.["status"] === "queued"
-    ? { kind: "accepted", value: { taskId, status: "queued" } }
+    (status === "queued" || status === "processing")
+    ? { kind: "accepted", value: { taskId, status } }
     : uncertain();
 }
 export async function pollMuseVideo(
@@ -375,7 +469,8 @@ export async function pollMuseVideo(
   if (out.type !== "response" || out.status < 200 || out.status >= 300)
     return { state: "unknown", reason: "Muse2API status check unavailable", pollAfterMs: null };
   const row = asRecord(out.body);
-  if (row?.["status"] === "queued" || row?.["status"] === "pending")
+  const status = row?.["status"];
+  if (status === "queued" || status === "pending" || status === "processing")
     return { state: "pending", pollAfterMs: null };
   if (row?.["status"] === "failed")
     return {
@@ -384,8 +479,15 @@ export async function pollMuseVideo(
       message: "Muse2API generation failed",
       retryable: false,
     };
-  if (row?.["status"] === "succeeded") {
-    const raw = asString(asRecord(row["result"])?.["url"]);
+  if (
+    status === "completed" ||
+    status === "succeeded" ||
+    status === "success" ||
+    status === "done"
+  ) {
+    const raw = asString(
+      asRecord(row?.["result"])?.["url"] ?? asRecord(row?.["video"])?.["url"] ?? row?.["url"],
+    );
     const videoUrl = raw ? resolveMuseMediaUrl(raw, config.baseUrl) : null;
     if (videoUrl) return { state: "completed", videoUrl };
   }
