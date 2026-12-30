@@ -170,15 +170,22 @@ it("keeps the generated script editable and sends the chosen music setting on th
     target: { value: "Edited script" },
   });
   fireEvent.click(screen.getByText("Generate Voiceover"));
-  await waitFor(() => expect(screen.getByText("Generate Music")).toBeEnabled());
+  await waitFor(() => expect(screen.getByText("Regenerate Music")).toBeEnabled());
   expect(api.generateProjectVoiceoverFn).toHaveBeenCalledWith({
-    data: { projectId: "abc", script: "Edited script", languageCode: "en" },
+    data: {
+      projectId: "abc",
+      script: "Edited script",
+      languageCode: "en",
+      conceptLanguage: "en",
+      followConcept: true,
+      voiceSettings: { stability: 0.5, speed: 1 },
+    },
   });
   fireEvent.click(screen.getByLabelText("Instrumental"));
-  fireEvent.click(screen.getByText("Generate Music"));
+  fireEvent.click(screen.getByText("Regenerate Music"));
   await waitFor(() =>
     expect(api.generateProjectBgmFn).toHaveBeenCalledWith({
-      data: { projectId: "abc", prompt: "Airy", instrumental: false },
+      data: { projectId: "abc", mode: "simple", prompt: "Airy", instrumental: false },
     }),
   );
   expect(api.createHarnessProjectFn).toHaveBeenCalledTimes(1);
@@ -223,7 +230,15 @@ it("browses neutral voice labels, selects a voice and generates in the selected 
   fireEvent.click(screen.getByText("Generate Voiceover"));
   await waitFor(() =>
     expect(api.generateProjectVoiceoverFn).toHaveBeenCalledWith({
-      data: { projectId: "abc", voiceId: "b", languageCode: "my", script: "မင်္ဂလာပါ" },
+      data: {
+        projectId: "abc",
+        voiceId: "b",
+        languageCode: "my",
+        script: "မင်္ဂလာပါ",
+        conceptLanguage: "my",
+        followConcept: true,
+        voiceSettings: { stability: 0.5, speed: 1 },
+      },
     }),
   );
 });
@@ -263,6 +278,150 @@ async function openProject(p = detail()) {
   return p;
 }
 const primary = (name: RegExp) => screen.getAllByRole("button", { name })[0]!;
+
+it("keeps spoken language independent and reuses voice tuning on regeneration", async () => {
+  await openProject(detail({ voiceoverMode: "ai", languageCode: "my", voiceId: "a" }));
+  await screen.findByLabelText("Visual prompt 1");
+  fireEvent.click(primary(/1\s*Setup/));
+  expect(screen.getByLabelText("Spoken Language")).toHaveValue("my");
+  fireEvent.change(screen.getByLabelText("Spoken Language"), { target: { value: "ja" } });
+  fireEvent.change(screen.getByLabelText("Language"), { target: { value: "en" } });
+  fireEvent.click(screen.getByText("Voice tuning"));
+  fireEvent.change(screen.getByLabelText("Stability"), { target: { value: "0" } });
+  fireEvent.change(screen.getByLabelText("Speed"), { target: { value: "0.85" } });
+  fireEvent.click(primary(/3\s*Produce/));
+  fireEvent.click(screen.getByText("Audio Mix"));
+  api.generateProjectVoiceoverFn.mockResolvedValue({ ok: true });
+  fireEvent.click(await screen.findByText("Generate Voiceover"));
+  await waitFor(() =>
+    expect(api.generateProjectVoiceoverFn).toHaveBeenCalledWith({
+      data: {
+        projectId: "0",
+        script: "A flight",
+        voiceId: "a",
+        languageCode: "ja",
+        conceptLanguage: "en",
+        followConcept: false,
+        voiceSettings: { stability: 0, speed: 0.85 },
+      },
+    }),
+  );
+});
+
+it("round-trips custom music between setup and audio mix and omits hidden lyrics", async () => {
+  const prompt = "soft ".repeat(100).trim();
+  await openProject(
+    detail({
+      bgmMode: "ai",
+      bgmPrompt: prompt,
+      bgmVolumeDb: -6,
+      instrumental: false,
+      musicSettings: {
+        mode: "custom",
+        title: "Sunset",
+        tags: "Jazz",
+        negativeTags: "Drums",
+        lyrics: "Stay",
+      },
+      bgmPath: "https://example.org/music",
+      voiceoverMode: "ai",
+      languageCode: "",
+      conceptLanguage: "my",
+      followConcept: false,
+      voiceSettings: { stability: 1, speed: 1.15 },
+    }),
+  );
+  await screen.findByLabelText("Visual prompt 1");
+  fireEvent.click(primary(/1\s*Setup/));
+  expect(screen.getByLabelText("Language")).toHaveValue("my");
+  expect(screen.getByLabelText("Spoken Language")).toHaveValue("");
+  expect(screen.getByLabelText("Speed")).toHaveValue("1.15");
+  expect(screen.getByLabelText("Track Title")).toHaveValue("Sunset");
+  expect(screen.getByLabelText("Lyrics")).toHaveValue("Stay");
+  fireEvent.click(screen.getByText("Warm Acoustic"));
+  fireEvent.change(screen.getByLabelText("Track Title"), { target: { value: "Dawn" } });
+  fireEvent.click(primary(/3\s*Produce/));
+  fireEvent.click(screen.getByText("Audio Mix"));
+  expect(await screen.findByLabelText("Style & Tempo Tags")).toHaveValue("Warm Acoustic");
+  expect(screen.getByLabelText("Track Title")).toHaveValue("Dawn");
+  expect(screen.getByLabelText("BGM volume")).toHaveValue("-6");
+  expect(document.body.textContent).not.toMatch(/Vibi|ElevenLabs|MySandbox|Suno|TopAPI/i);
+  fireEvent.change(screen.getByLabelText("Exclude (Negative Tags)"), { target: { value: "Bass" } });
+  fireEvent.change(screen.getByLabelText("Lyrics"), { target: { value: "Sky" } });
+  api.generateProjectBgmFn.mockResolvedValue({ ok: true });
+  fireEvent.click(screen.getByText("Regenerate Music"));
+  const options = { mode: "custom", title: "Dawn", tags: "Warm Acoustic", negativeTags: "Bass" };
+  await waitFor(() =>
+    expect(api.generateProjectBgmFn).toHaveBeenCalledWith({
+      data: {
+        projectId: "0",
+        ...options,
+        prompt,
+        instrumental: false,
+        lyrics: "Sky",
+      },
+    }),
+  );
+  await waitFor(() => expect(screen.getByLabelText("Instrumental")).toBeEnabled());
+  fireEvent.click(screen.getByLabelText("Instrumental"));
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  fireEvent.click(primary(/1\s*Setup/));
+  expect(screen.queryByLabelText("Lyrics")).not.toBeInTheDocument();
+  expect(screen.getByLabelText("Exclude (Negative Tags)")).toHaveValue("Bass");
+  fireEvent.click(screen.getByText("Regenerate Music"));
+  await waitFor(() =>
+    expect(api.generateProjectBgmFn).toHaveBeenLastCalledWith({
+      data: {
+        projectId: "0",
+        ...options,
+        prompt,
+        instrumental: true,
+      },
+    }),
+  );
+  await waitFor(() => expect(screen.getByLabelText("BGM volume")).toBeEnabled());
+  api.updateProjectAudioMixFn.mockResolvedValue({ ok: true, revision: "mixed" });
+  fireEvent.change(screen.getByLabelText("BGM volume"), { target: { value: "-36" } });
+  fireEvent.pointerUp(screen.getByLabelText("BGM volume"));
+  await waitFor(() =>
+    expect(api.updateProjectAudioMixFn).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        bgmVolumeDb: -36,
+        bgmPrompt: prompt,
+        instrumental: true,
+        musicSettings: options,
+        revision: "rev1",
+      }),
+    }),
+  );
+});
+
+it("keeps a new project's volume local until creation and generates from tags alone", async () => {
+  api.createHarnessProjectFn.mockResolvedValue({ ok: true, projectId: "abc", uploads: [] });
+  api.getEditorProjectFn.mockResolvedValue({ id: "abc", status: "uploaded", assets: [] });
+  api.generateProjectBgmFn.mockResolvedValue({ ok: true });
+  studio();
+  fireEvent.change(screen.getByLabelText("BGM volume"), { target: { value: "0" } });
+  fireEvent.keyUp(screen.getByLabelText("BGM volume"));
+  expect(api.createHarnessProjectFn).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText("Custom"));
+  fireEvent.click(screen.getByText("Lofi Chill"));
+  fireEvent.click(screen.getByText("Generate Music"));
+  await waitFor(() =>
+    expect(api.generateProjectBgmFn).toHaveBeenCalledWith({
+      data: {
+        projectId: "abc",
+        mode: "custom",
+        tags: "Lofi Chill",
+        prompt: "Lofi Chill",
+        instrumental: true,
+      },
+    }),
+  );
+  expect(api.createHarnessProjectFn).toHaveBeenCalledWith({
+    data: expect.objectContaining({ bgmVolumeDb: 0 }),
+  });
+});
 
 it("opens projects directly in the four-stage Studio and switches storyboard layouts", async () => {
   await openProject();

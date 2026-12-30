@@ -1,4 +1,5 @@
 import { editorFailureMessage } from "../render-progress";
+import { audioPreferences, type AudioPreferences } from "../editor-audio";
 import { readProgress } from "./render-progress.server";
 // Editor analysis pipeline: Whisper transcription in a Docker Cloud Sandbox,
 // then GPT-6.3 Astra (text) storyboard through the chosen gateway.
@@ -245,9 +246,8 @@ export async function startEditorAnalysis(
   return { ok: true, status: willWait ? "queued" : "analyzing" };
 }
 
-export interface EditorProjectDetail {
+export interface EditorProjectDetail extends Omit<AudioPreferences, "voiceId"> {
   voiceId: string | null;
-  languageCode: "my" | "en";
   voiceoverMode: Project["voiceover_mode"];
   bgmMode: Project["bgm_mode"];
   bgmVolumeDb: number;
@@ -365,10 +365,11 @@ export async function getEditorProject(
     )
       ? row.result_path
       : null;
+  const preferences = audioPreferences.safeParse(row.harness_meta).data;
   return {
     id: row.id,
-    voiceId: typeof row.harness_meta?.["voiceId"] === "string" ? row.harness_meta["voiceId"] : null,
-    languageCode: row.harness_meta?.["languageCode"] === "my" ? "my" : "en",
+    ...preferences,
+    voiceId: preferences?.voiceId ?? null,
     voiceoverMode: row.voiceover_mode ?? (row.audio_path ? "upload" : "off"),
     bgmMode: row.bgm_mode ?? "off",
     bgmVolumeDb: row.bgm_volume_db ?? (row.voiceover_mode === "off" ? -4 : -22),

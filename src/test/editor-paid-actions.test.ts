@@ -83,6 +83,45 @@ it.each(["suspended", "rate_limited", "unavailable"])(
     expect(mocks.put).not.toHaveBeenCalled();
   },
 );
+it.each(["my", "th", ""] as const)(
+  "normalizes only spoken Burmese and keeps the draft for %s",
+  async (languageCode) => {
+    const script = "**သြော်** ။";
+    const voiceSettings = { stability: 1, speed: 0.85 } as const;
+    expect(
+      await generateProjectVoiceover(
+        "owner",
+        "project",
+        script,
+        "chosen",
+        languageCode,
+        voiceSettings,
+      ),
+    ).toEqual({ ok: true });
+    expect(mocks.createTask).toHaveBeenCalledWith({
+      voiceId: "chosen",
+      modelId: "model",
+      text: languageCode === "my" ? "ဪ။" : script,
+      ...(languageCode && { languageCode }),
+      voiceSettings,
+    });
+    expect(mocks.change).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        script_draft: script,
+        harness_meta: expect.objectContaining({ languageCode, voiceSettings }),
+      }),
+    );
+  },
+);
+it("does not reserve a paid attempt for empty cleaned narration", async () => {
+  expect(await generateProjectVoiceover("owner", "project", "[00:00]", "chosen", "my")).toEqual({
+    ok: false,
+    code: "invalid_input",
+  });
+  expect(mocks.reserve).not.toHaveBeenCalled();
+  expect(mocks.createTask).not.toHaveBeenCalled();
+});
 it("returns conflict when VO loses CAS instead of reporting success", async () => {
   mocks.change.mockResolvedValue(null);
   expect(await generateProjectVoiceover("owner", "project", "script")).toEqual({

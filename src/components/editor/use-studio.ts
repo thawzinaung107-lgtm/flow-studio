@@ -17,10 +17,13 @@ import {
   updateProjectAudioMixFn,
 } from "@/lib/editor.functions";
 import type { EditorAsset, Storyboard } from "@/lib/editor-storyboard";
+import { musicSettings } from "@/lib/editor-audio";
 import type { HarnessMode, Stage } from "./studio-types";
 import { initialSetup, type Setup } from "./stage-setup";
 import {
   applyText,
+  audioDraft,
+  voicePreferences,
   check,
   create,
   outline,
@@ -63,17 +66,28 @@ export function useStudio(initial: Detail | null) {
     initial?.voiceoverMode ?? (initial ? "upload" : "ai"),
   );
   const [music, setMusic] = useState<HarnessMode>(initial?.bgmMode ?? (initial ? "off" : "ai"));
-  const [setup, setSetup] = useState<Setup>({
+  const [setup, setSetup] = useState<Setup>(() => ({
     ...initialSetup,
     voiceId: initial?.voiceId ?? "",
-    language: initial?.languageCode ?? "en",
+    language: initial?.conceptLanguage ?? (initial?.languageCode === "my" ? "my" : "en"),
+    spokenLanguage:
+      initial?.followConcept === false ||
+      (initial?.languageCode !== undefined && !["my", "en"].includes(initial.languageCode))
+        ? (initial.languageCode ?? null)
+        : null,
+    voiceSettings: { ...initialSetup.voiceSettings, ...initial?.voiceSettings },
+    mode: initial?.musicSettings?.mode ?? "simple",
+    title: initial?.musicSettings?.title ?? "",
+    tags: initial?.musicSettings?.tags ?? "",
+    negativeTags: initial?.musicSettings?.negativeTags ?? "",
+    lyrics: initial?.musicSettings?.lyrics ?? "",
     topic: initial?.topicPrompt ?? "",
     shots: initial?.storyboard?.scenes.map((s) => s.visualPrompt).join("\n") ?? "",
     script: initial?.scriptDraft ?? "",
     prompt: initial?.bgmPrompt ?? "",
     instrumental: initial?.instrumental ?? true,
     seconds: initial?.storyboard?.scenes.at(-1)?.end ?? 30,
-  });
+  }));
   const [draft, board] = useState<Storyboard | null>(null);
   const [cast, assets] = useState<EditorAsset[] | null>(null);
   const [pending, setPending] = useState("");
@@ -92,6 +106,7 @@ export function useStudio(initial: Detail | null) {
     voiceoverMode: voice,
     bgmMode: music,
     bgmPrompt: setup.prompt,
+    bgmVolumeDb: data?.bgmVolumeDb ?? setup.volume ?? (voice === "off" ? -4 : -22),
     assets: cast ?? data?.assets ?? [],
     storyboard: draft ?? data?.storyboard ?? null,
     audioUrl: data?.audioPath ?? null,
@@ -168,11 +183,10 @@ export function useStudio(initial: Detail | null) {
         revision: p.revision,
         voiceoverMode: voice,
         bgmMode: music,
-        bgmVolumeDb: p.bgmVolumeDb ?? (voice === "off" ? -4 : -22),
+        bgmVolumeDb: project.bgmVolumeDb,
         topicPrompt: setup.topic,
         targetSeconds: !p.storyboard && voice === "off" ? setup.seconds : undefined,
-        bgmPrompt: setup.prompt,
-        instrumental: setup.instrumental,
+        ...audioDraft(setup),
         ...patch,
         brandColor: patch.brandColor ?? undefined,
       },
@@ -251,23 +265,24 @@ export function useStudio(initial: Detail | null) {
           data: {
             projectId: p.id,
             script: setup.script,
-            languageCode: setup.language,
-            ...(setup.voiceId ? { voiceId: setup.voiceId } : {}),
+            ...voicePreferences(setup),
           },
         }),
       );
       await refresh(p.id);
     }, "Generating voiceover");
   }
-  function score(prompt = setup.prompt || "Gentle background music") {
+  function score() {
     run(async () => {
+      const options = musicSettings(setup.instrumental, setup);
+      const prompt = setup.prompt.trim() || options.tags?.trim() || "Gentle background music";
       const p = await ensure();
       check(
         await generateProjectBgmFn({
-          data: { projectId: p.id, prompt, instrumental: setup.instrumental },
+          data: { projectId: p.id, prompt, instrumental: setup.instrumental, ...options },
         }),
       );
-      edit({ prompt });
+      if (!setup.prompt.trim()) edit({ prompt });
       await refresh(p.id);
     }, "Generating music");
   }
@@ -304,10 +319,7 @@ export function useStudio(initial: Detail | null) {
       return;
     }
     run(async () => {
-      const p = await persist(
-        await ensure(),
-        !data ? { bgmVolumeDb: voice === "off" ? -4 : -22 } : {},
-      );
+      const p = await persist(await ensure());
       const existing = project.storyboard;
       const nextBoard =
         draft || setup.shots || (setup.script !== data?.scriptDraft && !!setup.script)
@@ -511,7 +523,7 @@ export function useStudio(initial: Detail | null) {
     overlays,
     primary,
     label,
-    volume: (bgmVolumeDb: number) => mix({ bgmVolumeDb }),
+    volume: (bgmVolumeDb: number) => (data ? mix({ bgmVolumeDb }) : edit({ volume: bgmVolumeDb })),
     saveCast: () =>
       run(async () => {
         await save(await ensure(), null, true);

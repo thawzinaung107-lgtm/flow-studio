@@ -1,11 +1,13 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
+import { audioFields, audioPreferences, bgmSchema, voiceoverSchema } from "./editor-audio";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { EDITOR_RATIO_IDS, EDITOR_STYLE_IDS, MAX_AUDIO_SECONDS } from "./editor";
 import {
   confirmEditorUploads,
   createEditorProject,
   generateGuardedHarnessPlan,
+  generateProjectVoiceover,
   editorAnalysisConfigured,
   listEditorProjects,
 } from "./server/editor.server";
@@ -16,6 +18,7 @@ import {
   startEditorAnalysis,
 } from "./server/editor-analyze.server";
 import { generateScenes, regenerateScene, startRender } from "./server/editor-generate.server";
+import { generateProjectBgm } from "./server/music-router.server";
 import {
   editorLlmStatus,
   extractProjectAssetsWithLlm,
@@ -245,7 +248,9 @@ const harnessCreateSchema = z
     voiceoverMode: harnessMode,
     bgmMode: harnessMode,
     topicPrompt: z.string().max(2000).optional(),
-    bgmPrompt: z.string().max(300).optional(),
+    bgmPrompt: z.string().max(3000).optional(),
+    bgmVolumeDb: z.number().min(-36).max(0).optional(),
+    ...audioFields,
     audio: uploadFile.extend({ seconds: z.number().positive().max(3600).optional() }).optional(),
     logo: uploadFile.optional(),
     references: z.array(uploadFile).max(8).optional(),
@@ -277,18 +282,10 @@ export const generateHarnessPlanFn = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => generateGuardedHarnessPlan(context.userId, data));
 export const generateProjectBgmFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((d) =>
-    z
-      .object({
-        projectId: z.string().uuid(),
-        prompt: z.string().trim().min(1).max(3000),
-        instrumental: z.boolean().optional(),
-      })
-      .parse(d),
-  )
+  .inputValidator((d) => bgmSchema.parse(d))
   .handler(async ({ data, context }) => {
-    const { generateProjectBgm } = await import("./server/music-router.server");
-    return generateProjectBgm(context.userId, data.projectId, data.prompt, data.instrumental);
+    const { projectId, prompt, instrumental, ...options } = data;
+    return generateProjectBgm(context.userId, projectId, prompt, instrumental, options);
   });
 export const uploadProjectBgmFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
@@ -339,12 +336,12 @@ export const updateProjectAudioMixFn = createServerFn({ method: "POST" })
         voiceoverMode: harnessMode,
         bgmMode: harnessMode,
         bgmVolumeDb: z.number().min(-36).max(0),
-        bgmPrompt: z.string().max(300).nullable().optional(),
+        bgmPrompt: z.string().max(3000).nullable().optional(),
         topicPrompt: z.string().max(2000).optional(),
         targetSeconds: z.number().min(10).max(300).optional(),
         subtitles: z.boolean().optional(),
         logoOverlay: z.boolean().optional(),
-        instrumental: z.boolean().optional(),
+        ...audioFields,
         brandColor: z
           .string()
           .regex(/^#[0-9a-fA-F]{6}$/)
@@ -375,7 +372,7 @@ export const updateProjectAudioMixFn = createServerFn({ method: "POST" })
         ...project.harness_meta,
         subtitles: data.subtitles ?? project.harness_meta?.["subtitles"],
         logoOverlay: data.logoOverlay ?? project.harness_meta?.["logoOverlay"],
-        instrumental: data.instrumental ?? project.harness_meta?.["instrumental"],
+        ...audioPreferences.parse(data),
       },
     });
     return updated
@@ -391,23 +388,15 @@ export const listEditorVoicesFn = createServerFn({ method: "POST" })
   });
 export const generateProjectVoiceoverFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((d) =>
-    z
-      .object({
-        projectId: z.string().uuid(),
-        script: z.string().trim().min(1).max(20000),
-        voiceId: z.string().trim().min(1).max(200).optional(),
-        languageCode: z.enum(["my", "en"]).optional(),
-      })
-      .parse(d),
-  )
+  .inputValidator((d) => voiceoverSchema.parse(d))
   .handler(async ({ data, context }) => {
-    const { generateProjectVoiceover } = await import("./server/editor.server");
     return generateProjectVoiceover(
       context.userId,
       data.projectId,
       data.script,
       data.voiceId,
       data.languageCode,
+      data.voiceSettings,
+      { conceptLanguage: data.conceptLanguage, followConcept: data.followConcept },
     );
   });

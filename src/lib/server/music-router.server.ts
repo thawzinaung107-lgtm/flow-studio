@@ -1,3 +1,4 @@
+import { musicSettings, type MusicOptions } from "../editor-audio";
 import { reserveHarnessAttempt } from "./harness-rate-guard.server";
 import { fetchSafeAudio, isDefiniteAudioRejection } from "./safe-audio-fetch.server";
 import { createTopApi } from "./topapi.server";
@@ -14,6 +15,7 @@ export async function generateProjectBgm(
   projectId: string,
   prompt: string,
   instrumental = true,
+  options: MusicOptions = {},
 ) {
   const project = await loadProject(userId, projectId);
   if (!project) return { ok: false as const, code: "not_found" };
@@ -41,6 +43,7 @@ export async function generateProjectBgm(
       }
       const api = createMySandboxSuno({ apiKey: String(row["secret"]) });
       const sent = await api.submit({
+        ...options,
         orderId: crypto.randomUUID(),
         prompt,
         instrumental,
@@ -91,9 +94,11 @@ export async function generateProjectBgm(
       const changed = await changeProject(project, {
         bgm_path: path,
         bgm_mode: "ai",
-        bgm_prompt: prompt.slice(0, 300),
+        bgm_prompt: prompt,
         harness_meta: {
           ...project.harness_meta,
+          instrumental,
+          musicSettings: musicSettings(instrumental, options),
           musicTrace: [...trace, { provider, state: "completed" }],
         },
       });
@@ -113,9 +118,21 @@ export async function generateProjectBgm(
         return response;
       },
     });
+    const { mode, tags, negativeTags, lyrics, title } = options;
     const sent = await api.generateMusic({
       idempotencyKey: crypto.randomUUID(),
-      prompt,
+      prompt:
+        mode === "custom"
+          ? [
+              tags || prompt,
+              negativeTags ? `Avoid: ${negativeTags}` : "",
+              !instrumental && lyrics ? lyrics : "",
+            ]
+              .filter(Boolean)
+              .join("\n\n")
+              .slice(0, 3000)
+          : prompt,
+      ...(mode === "custom" && title ? { title } : {}),
       instrumental,
     });
     if (
@@ -171,9 +188,11 @@ export async function generateProjectBgm(
     const changed = await changeProject(project, {
       bgm_path: path,
       bgm_mode: "ai",
-      bgm_prompt: prompt.slice(0, 300),
+      bgm_prompt: prompt,
       harness_meta: {
         ...project.harness_meta,
+        instrumental,
+        musicSettings: musicSettings(instrumental, options),
         musicTrace: [...trace, { provider, state: "completed" }],
       },
     });

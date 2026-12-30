@@ -1,13 +1,135 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { StudioSheet, type PreviewProject } from "./preview-drawer";
+import type { MusicDraft } from "./studio-types";
+
+const moods = ["Cinematic", "Lofi Chill", "Warm Acoustic", "Upbeat Tech", "Dramatic Suspense"];
+const field =
+  "mt-1 block w-full min-w-0 rounded-md border border-[#292f38] bg-[#0b0d10] p-2 text-sm";
+
+export function MusicControls({
+  value,
+  edit,
+  onGenerate,
+  hasTrack,
+}: {
+  value: MusicDraft;
+  edit: (patch: Partial<MusicDraft>) => void;
+  onGenerate: (() => void) | undefined;
+  hasTrack: boolean;
+}) {
+  const custom = value.mode === "custom";
+  const style = custom ? value.tags : value.prompt;
+  return (
+    <div className="min-w-0 space-y-2 text-xs text-slate-300">
+      <div role="group" aria-label="Music settings" className="flex items-center gap-1">
+        {(["simple", "custom"] as const).map((mode) => (
+          <button
+            key={mode}
+            type="button"
+            aria-pressed={value.mode === mode}
+            className="rounded-md px-3 py-2 aria-pressed:bg-[#292f38] aria-pressed:text-[#b8f229]"
+            onClick={() => edit({ mode })}
+          >
+            {mode === "simple" ? "Simple" : "Custom"}
+          </button>
+        ))}
+        <label className="ml-auto flex items-center gap-1.5 py-2">
+          <input
+            type="checkbox"
+            className="size-4 accent-[#b8f229]"
+            checked={value.instrumental}
+            onChange={(e) => edit({ instrumental: e.target.checked })}
+          />
+          Instrumental
+        </label>
+      </div>
+      <div className="flex flex-wrap gap-1">
+        {moods.map((mood) => (
+          <button
+            key={mood}
+            type="button"
+            aria-pressed={style === mood}
+            className="rounded-full border border-[#303641] px-2 py-1.5 hover:bg-white/5 aria-pressed:border-[#b8f229] aria-pressed:text-[#b8f229]"
+            onClick={() => edit(custom ? { tags: mood } : { prompt: mood })}
+          >
+            {mood}
+          </button>
+        ))}
+      </div>
+      {custom ? (
+        <>
+          <label className="block">
+            Track Title
+            <input
+              className={field}
+              value={value.title}
+              maxLength={80}
+              onChange={(e) => edit({ title: e.target.value })}
+            />
+          </label>
+          <label className="block">
+            Style &amp; Tempo Tags
+            <textarea
+              className={field}
+              rows={2}
+              maxLength={1000}
+              value={value.tags}
+              placeholder={value.prompt || "Acoustic guitar, warm, 90 BPM"}
+              onChange={(e) => edit({ tags: e.target.value })}
+            />
+          </label>
+          <label className="block">
+            Exclude (Negative Tags)
+            <input
+              className={field}
+              maxLength={1000}
+              value={value.negativeTags}
+              placeholder="Heavy drums, distortion"
+              onChange={(e) => edit({ negativeTags: e.target.value })}
+            />
+          </label>
+          {!value.instrumental && (
+            <label className="block">
+              Lyrics
+              <textarea
+                className={field}
+                rows={4}
+                maxLength={5000}
+                value={value.lyrics}
+                onChange={(e) => edit({ lyrics: e.target.value })}
+              />
+            </label>
+          )}
+        </>
+      ) : (
+        <textarea
+          className={field}
+          aria-label="BGM mood prompt"
+          placeholder="Music mood and tempo"
+          rows={2}
+          maxLength={3000}
+          value={value.prompt}
+          onChange={(e) => edit({ prompt: e.target.value })}
+        />
+      )}
+      <Button
+        variant="outline"
+        disabled={!style.trim() && !value.prompt.trim()}
+        onClick={onGenerate}
+      >
+        {hasTrack ? "Regenerate Music" : "Generate Music"}
+      </Button>
+    </div>
+  );
+}
 
 export function BgmVolume({
   project,
   onVolume,
   disabled,
 }: {
-  project: PreviewProject;
+  project: Pick<PreviewProject, "bgmMode" | "voiceoverMode" | "bgmVolumeDb">;
   onVolume: (db: number) => void;
   disabled?: boolean;
 }) {
@@ -47,6 +169,8 @@ export function AudioMixDrawer({
   onVolume,
   onRegenerateVoice,
   onRegenerateBgm,
+  value,
+  onEdit,
   onBgmUpload,
   onSubtitles,
   busy,
@@ -56,16 +180,19 @@ export function AudioMixDrawer({
   onClose: () => void;
   onVolume: (value: number) => void;
   onRegenerateVoice: () => void;
-  onRegenerateBgm: (prompt: string) => void;
+  onRegenerateBgm: () => void;
+  value: MusicDraft;
+  onEdit: (patch: Partial<MusicDraft>) => void;
   onBgmUpload: (file: File) => void;
   onSubtitles: (enabled: boolean) => void;
   busy?: boolean;
 }) {
-  const [mood, setMood] = useState<string | null>(null);
-  const prompt = mood ?? project.bgmPrompt ?? "Instrumental background music";
   return (
     <StudioSheet open={open} title="Audio Mix" onClose={onClose}>
-      <fieldset className="space-y-4 text-sm" disabled={busy || project.status === "rendering"}>
+      <fieldset
+        className="min-w-0 space-y-4 text-sm"
+        disabled={busy || project.status === "rendering"}
+      >
         {project.voiceoverMode !== "off" && (
           <section className="space-y-2">
             <h3 className="font-medium">Voiceover</h3>
@@ -86,24 +213,12 @@ export function AudioMixDrawer({
               <audio className="h-10 w-full" controls preload="none" src={project.bgmUrl} />
             )}
             {project.bgmMode === "ai" && (
-              <>
-                <label className="block text-xs">
-                  BGM mood
-                  <input
-                    className="mt-2 block w-full rounded border border-[#1e232c] bg-[#0b0d10] p-3 text-base"
-                    value={prompt}
-                    maxLength={300}
-                    onChange={(event) => setMood(event.target.value)}
-                  />
-                </label>
-                <Button
-                  variant="outline"
-                  disabled={!prompt.trim()}
-                  onClick={() => onRegenerateBgm(prompt.trim())}
-                >
-                  {project.bgmUrl ? "Regenerate Music" : "Generate Music"}
-                </Button>
-              </>
+              <MusicControls
+                value={value}
+                edit={onEdit}
+                onGenerate={onRegenerateBgm}
+                hasTrack={!!project.bgmUrl}
+              />
             )}
             <label className="block text-xs">
               Upload Music

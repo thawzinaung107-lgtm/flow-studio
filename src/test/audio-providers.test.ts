@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createVibiTts } from "../lib/server/vibi-tts.server";
+import { bgmSchema, voiceoverSchema, audioPreferences } from "../lib/editor-audio";
 import { createMySandboxSuno } from "../lib/server/mysandbox-suno.server";
 import {
   AUDIO_MAX_BYTES,
@@ -174,6 +175,85 @@ describe("Vibi TTS", () => {
     },
   );
 
+  it.each(["", "my", "en", "th", "zh", "ja", "ko", "vi", "id"] as const)(
+    "passes voice tuning and only explicit languages (%s)",
+    async (languageCode) => {
+      const fetchImpl = vi.fn().mockResolvedValue(reply(200, { history_id: "id" }));
+      const api = createVibiTts({ apiKey: "test", fetchImpl });
+      const voiceSettings = { stability: 0, speed: 1.15 } as const;
+      const data = voiceoverSchema.parse({
+        projectId: "123e4567-e89b-12d3-a456-426614174000",
+        script: "Hi",
+        languageCode,
+        voiceSettings,
+      });
+      await api.createTask({
+        voiceId: "a/b",
+        modelId: "eleven_v3",
+        text: data.script,
+        languageCode: data.languageCode!,
+        voiceSettings: data.voiceSettings!,
+      });
+      const [url, init] = fetchImpl.mock.calls[0]!;
+      expect(url).toBe("https://api.vibi.pro/v1/text-to-speech/a%2Fb");
+      expect(init.method).toBe("POST");
+      expect(JSON.parse(init.body)).toEqual({
+        model_id: "eleven_v3",
+        text: "Hi",
+        provider: "elevenlabs",
+        export_transcript: true,
+        voice_settings: voiceSettings,
+        ...(languageCode ? { language_code: languageCode } : {}),
+      });
+    },
+  );
+  it.each([{}, { stability: 0.5 }, { speed: 1.1 }] as const)(
+    "accepts optional tuning fields independently: %j",
+    async (voiceSettings) => {
+      const data = voiceoverSchema.parse({
+        projectId: "123e4567-e89b-12d3-a456-426614174000",
+        script: "မင်္ဂလာပါ။",
+        languageCode: "my",
+        voiceSettings,
+      });
+      const fetchImpl = vi.fn().mockResolvedValue(reply(200, { history_id: "h" }));
+      const api = createVibiTts({ apiKey: "test", fetchImpl });
+      await api.createTask({
+        voiceId: "voice",
+        modelId: "eleven_v3",
+        text: data.script,
+        languageCode: data.languageCode!,
+        voiceSettings: data.voiceSettings!,
+      });
+      expect(JSON.parse(fetchImpl.mock.calls[0]![1].body)).toMatchObject({
+        language_code: "my",
+        voice_settings: voiceSettings,
+      });
+    },
+  );
+  it.each([
+    { languageCode: "de" },
+    { languageCode: "MY" },
+    { languageCode: "en-US" },
+    { voiceSettings: { speed: 1, stability: 0.25 } },
+    { voiceSettings: { speed: 1.16, stability: 1 } },
+    { voiceSettings: { speed: 0.84, stability: 0 } },
+    { voiceSettings: { speed: 1, stability: 0.5, other: true } },
+  ])("rejects unsupported voice settings before submission: %j", async (invalid) => {
+    const fetchImpl = vi.fn();
+    expect(
+      voiceoverSchema.safeParse({
+        projectId: "123e4567-e89b-12d3-a456-426614174000",
+        script: "Hello",
+        ...invalid,
+      }).success,
+    ).toBe(false);
+    const api = createVibiTts({ apiKey: "test", fetchImpl });
+    const input = { modelId: "test", text: "Hi", voiceId: "voice", ...invalid };
+    expect(await api.createTask(input as Parameters<typeof api.createTask>[0])).toBeNull();
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
   it("does not submit an empty model", async () => {
     const fetchImpl = vi.fn();
     const api = createVibiTts({ apiKey: "test-key", fetchImpl });
@@ -218,6 +298,77 @@ describe("Vibi TTS", () => {
 });
 
 describe("MySandbox Suno", () => {
+  it("sends only the selected mode's fields and applies provider limits", async () => {
+    const fetchImpl = vi.fn().mockImplementation(async () => reply(202, { task_id: "id" }));
+    const api = createMySandboxSuno({ apiKey: "test", fetchImpl });
+    const input = {
+      orderId: "order-1234",
+      model: "v6-mini",
+      prompt: "p".repeat(3001),
+      title: "t".repeat(101),
+      tags: "a".repeat(1001),
+      negativeTags: "b".repeat(1001),
+      lyrics: "c".repeat(5001),
+    };
+    await api.submit({ ...input, mode: "simple", instrumental: false });
+    await api.submit({ ...input, mode: "custom", instrumental: false });
+    await api.submit({
+      ...input,
+      mode: "custom",
+      title: "",
+      tags: "",
+      negativeTags: "",
+      instrumental: true,
+    });
+    expect(fetchImpl.mock.calls.map(([, init]) => JSON.parse(init.body))).toEqual([
+      { mode: "simple", model: "v6-mini", description: "p".repeat(3000), instrumental: false },
+      {
+        mode: "custom",
+        model: "v6-mini",
+        title: "t".repeat(100),
+        tags: "a".repeat(1000),
+        negative_tags: "b".repeat(1000),
+        instrumental: false,
+        lyrics: "c".repeat(5000),
+      },
+      { mode: "custom", model: "v6-mini", tags: "p".repeat(1000), instrumental: true },
+    ]);
+  });
+  it("enforces music input limits and keeps inactive lyrics out of saved preferences", () => {
+    const data = {
+      projectId: "123e4567-e89b-12d3-a456-426614174000",
+      prompt: "p".repeat(3000),
+      mode: "custom",
+      instrumental: false,
+      title: "t".repeat(80),
+      tags: "a".repeat(1000),
+      negativeTags: "b".repeat(1000),
+      lyrics: "c".repeat(5000),
+    };
+    expect(bgmSchema.parse(data)).toEqual(data);
+    for (const key of ["prompt", "title", "tags", "negativeTags", "lyrics"] as const) {
+      expect(bgmSchema.safeParse({ ...data, [key]: data[key] + "x" }).success).toBe(false);
+    }
+    for (const patch of [
+      { mode: "invalid" },
+      { mode: "simple" },
+      { instrumental: true },
+      { instrumental: undefined },
+    ]) {
+      expect(bgmSchema.safeParse({ ...data, ...patch }).success).toBe(false);
+    }
+    expect(
+      audioPreferences.parse({ musicSettings: data, instrumental: true, musicTrace: ["private"] }),
+    ).toEqual({
+      instrumental: true,
+      musicSettings: {
+        mode: "custom",
+        title: data.title,
+        tags: data.tags,
+        negativeTags: data.negativeTags,
+      },
+    });
+  });
   it("submits simple instrumental with only documented fields and polls completed", async () => {
     const calls: Array<{ url: string; init?: RequestInit | undefined }> = [];
     const send = vi.fn(async (url: string, init?: RequestInit) => {
@@ -519,6 +670,75 @@ describe("music routing fail closed and CAS", () => {
       music_fallback_enabled: true,
       mysandbox_suno: { enabled: true, secret: "s" },
     });
+  it.each([true, false])(
+    "preserves custom style on definite fallback (instrumental: %s)",
+    async (instrumental) => {
+      configure("mysandbox_suno");
+      const send = vi
+        .fn()
+        .mockResolvedValueOnce(reply(422, {}))
+        .mockResolvedValueOnce(reply(409, {}));
+      vi.stubGlobal("fetch", send);
+      const options = {
+        mode: "custom" as const,
+        title: "Rain",
+        tags: instrumental ? "" : "Jazz",
+        negativeTags: "brass",
+        lyrics: "la".repeat(2000),
+      };
+      expect(await generateProjectBgm("u", "p", "Folk", instrumental, options)).toEqual({
+        ok: false,
+        code: "pending_review",
+      });
+      expect(send).toHaveBeenCalledTimes(2);
+      expect(JSON.parse(send.mock.calls[1]![1].body)).toEqual({
+        title: "Rain",
+        instrumental,
+        makeInstrumental: instrumental,
+        prompt: instrumental
+          ? "Folk\n\nAvoid: brass"
+          : ("Jazz\n\nAvoid: brass\n\n" + options.lyrics).slice(0, 3000),
+      });
+    },
+  );
+  it.each(["mysandbox_suno", "topapi"])(
+    "saves full music preferences with %s audio in the same CAS",
+    async (primary) => {
+      configure(primary);
+      const prompt = "p".repeat(3000);
+      const options = {
+        mode: "custom" as const,
+        title: "Rain",
+        tags: "Jazz",
+        negativeTags: "brass",
+        lyrics: "la",
+      };
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (url: string, init?: RequestInit) =>
+          init?.method === "POST"
+            ? reply(202, { task_id: "t", job_id: "j" })
+            : url.includes("cdn.example")
+              ? new Response(id3())
+              : reply(200, {
+                  status: "completed",
+                  audio_url: "https://cdn.example/a",
+                  clips: [{ audio_url: "https://cdn.example/a" }],
+                }),
+        ),
+      );
+      expect(await generateProjectBgm("u", "p", prompt, false, options)).toEqual({ ok: true });
+      expect(routerMocks.change).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ id: "p" }),
+        expect.objectContaining({
+          bgm_prompt: prompt,
+          bgm_mode: "ai",
+          bgm_path: routerMocks.put.mock.calls[0]![1],
+          harness_meta: expect.objectContaining({ instrumental: false, musicSettings: options }),
+        }),
+      );
+    },
+  );
   it.each(["mysandbox_suno", "topapi"])(
     "holds exhausted pending %s without fallback",
     async (primary) => {

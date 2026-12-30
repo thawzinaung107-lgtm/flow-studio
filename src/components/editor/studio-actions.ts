@@ -9,6 +9,7 @@ import {
   getEditorProjectFn,
 } from "@/lib/editor.functions";
 import type { Storyboard } from "@/lib/editor-storyboard";
+import { musicSettings } from "@/lib/editor-audio";
 import type { Setup } from "./stage-setup";
 import type { HarnessMode, StudioModeQuote } from "./studio-types";
 export type Detail = NonNullable<Awaited<ReturnType<typeof getEditorProjectFn>>>;
@@ -44,6 +45,23 @@ function fileMeta(file: File) {
   };
 }
 
+export function voicePreferences(setup: Setup) {
+  return {
+    ...(setup.voiceId && { voiceId: setup.voiceId }),
+    conceptLanguage: setup.language,
+    followConcept: setup.spokenLanguage === null,
+    languageCode: setup.spokenLanguage ?? setup.language,
+    voiceSettings: setup.voiceSettings,
+  };
+}
+export function audioDraft(setup: Setup) {
+  return {
+    ...voicePreferences(setup),
+    bgmPrompt: setup.prompt,
+    instrumental: setup.instrumental,
+    musicSettings: musicSettings(setup.instrumental, setup),
+  };
+}
 export async function create(
   setup: Setup,
   voiceoverMode: HarnessMode,
@@ -58,7 +76,8 @@ export async function create(
         data: {
           ...base,
           topicPrompt: setup.topic,
-          bgmPrompt: setup.prompt,
+          ...audioDraft(setup),
+          bgmVolumeDb: setup.volume,
           voiceoverMode,
           bgmMode,
         },
@@ -101,12 +120,14 @@ export function outline(
   plan: Extract<Awaited<ReturnType<typeof generateHarnessPlanFn>>, { ok: true }>,
 ): Storyboard {
   let cursor = 0;
+  let elapsed = 0;
   return {
     title: plan.title,
     summary: "",
     scenes: plan.sceneOutline.map((s) => {
       const start = cursor;
-      cursor = Math.round((start + s.durationSec) * 100) / 100;
+      elapsed += s.durationSec;
+      cursor = Math.round(elapsed * 100) / 100;
       return {
         start,
         end: cursor,

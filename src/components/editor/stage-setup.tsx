@@ -3,19 +3,50 @@ import { VoicePicker } from "../voice-picker";
 import { listEditorVoicesFn } from "@/lib/editor.functions";
 import { Button } from "@/components/ui/button";
 import { EDITOR_STYLES, type EditorRatioId, type EditorStyleId } from "@/lib/editor";
-import type { HarnessMode, HarnessProject } from "./studio-types";
+import { BgmVolume, MusicControls } from "./audio-mix-drawer";
+import type { HarnessMode, HarnessProject, MusicDraft, VoiceDraft } from "./studio-types";
+import { spokenLanguage, type SpokenLanguage, type VoiceSettings } from "@/lib/editor-audio";
 
-export const initialSetup = {
+const languages: Record<SpokenLanguage, string> = {
+  "": "Auto",
+  my: "Burmese",
+  en: "English",
+  th: "Thai",
+  zh: "Chinese",
+  ja: "Japanese",
+  ko: "Korean",
+  vi: "Vietnamese",
+  id: "Indonesian",
+};
+
+export const initialSetup: VoiceDraft &
+  MusicDraft & {
+    topic: string;
+    script: string;
+    shots: string;
+    language: "my" | "en";
+    seconds: number;
+    ratio: EditorRatioId;
+    style: EditorStyleId;
+    volume?: number;
+  } = {
   voiceId: "",
+  spokenLanguage: null,
+  voiceSettings: { stability: 0.5, speed: 1 },
+  mode: "simple",
+  title: "",
+  tags: "",
+  negativeTags: "",
+  lyrics: "",
   topic: "",
   script: "",
   shots: "",
   prompt: "",
   instrumental: true,
-  language: "en" as "my" | "en",
+  language: "en",
   seconds: 30,
-  ratio: "9:16" as EditorRatioId,
-  style: "professional-motion" as EditorStyleId,
+  ratio: "9:16",
+  style: "professional-motion",
 };
 export type Setup = typeof initialSetup;
 const presets = [
@@ -41,14 +72,14 @@ function Segments({
     <div
       role="group"
       aria-label={music ? "Music" : "Voiceover"}
-      className="flex flex-1 items-center gap-1"
+      className="flex min-w-0 flex-1 items-center gap-1"
     >
       <span className="w-20 text-xs text-slate-400">{music ? "Music" : "Voiceover mode"}</span>
       {(["ai", "upload", "off"] as const).map((id, i) => (
         <button
           key={id}
           aria-pressed={value === id}
-          className={`${chip} flex-1`}
+          className={`${chip} flex-1 whitespace-nowrap max-sm:px-2`}
           onClick={() => change(id)}
         >
           {[music ? "AI Music" : "AI Voice", "Upload", "Off"][i]}
@@ -126,6 +157,7 @@ export function StageSetup({
   onVoiceoverUpload,
   onBgmGenerate,
   onBgmUpload,
+  onVolume,
   value,
   onEdit,
 }: {
@@ -138,7 +170,8 @@ export function StageSetup({
   onPlan: (topic: string, lang: "en" | "my", duration: number) => void;
   onNext: () => void;
   onVoiceoverGenerate?: (s: string) => void;
-  onBgmGenerate?: (s: string) => void;
+  onBgmGenerate?: (() => void) | undefined;
+  onVolume?: (db: number) => void;
   onVoiceoverUpload?: (f: File) => void;
   onBgmUpload?: (f: File) => void;
   value?: Setup;
@@ -273,6 +306,69 @@ export function StageSetup({
                 {voiceoverMode === "ai" ? (
                   <>
                     <VoiceBrowser value={v.voiceId} select={(voiceId) => edit({ voiceId })} />
+                    <label className="flex items-center justify-between gap-2 text-xs text-slate-300">
+                      Spoken Language
+                      <select
+                        className={`${field} max-w-[55%]`}
+                        value={v.spokenLanguage ?? v.language}
+                        onChange={(e) => edit({ spokenLanguage: e.target.value as SpokenLanguage })}
+                      >
+                        {spokenLanguage.options.map((code) => (
+                          <option key={code} value={code}>
+                            {languages[code]}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <details className="text-xs text-slate-300">
+                      <summary className="cursor-pointer py-1">Voice tuning</summary>
+                      <div className="mt-2 grid grid-cols-2 gap-3">
+                        <label>
+                          Stability
+                          <select
+                            className={`${field} mt-1`}
+                            value={v.voiceSettings.stability}
+                            onChange={(e) =>
+                              edit({
+                                voiceSettings: {
+                                  ...v.voiceSettings,
+                                  stability: Number(e.target.value) as NonNullable<
+                                    VoiceSettings["stability"]
+                                  >,
+                                },
+                              })
+                            }
+                          >
+                            <option value={0}>Creative (0.0)</option>
+                            <option value={0.5}>Natural (0.5)</option>
+                            <option value={1}>Robust (1.0)</option>
+                          </select>
+                        </label>
+                        <label>
+                          Speed{" "}
+                          <span className="float-right tabular-nums">
+                            {(v.voiceSettings.speed ?? 1).toFixed(2)}×
+                          </span>
+                          <input
+                            type="range"
+                            aria-label="Speed"
+                            min={0.85}
+                            max={1.15}
+                            step={0.01}
+                            className="block h-10 w-full accent-[#b8f229]"
+                            value={v.voiceSettings.speed}
+                            onChange={(e) =>
+                              edit({
+                                voiceSettings: {
+                                  ...v.voiceSettings,
+                                  speed: Number(e.target.value),
+                                },
+                              })
+                            }
+                          />
+                        </label>
+                      </div>
+                    </details>
                     <Button
                       variant="outline"
                       disabled={!v.script.trim()}
@@ -293,35 +389,26 @@ export function StageSetup({
               <section className={surface}>
                 <h2 className="font-semibold">Background Music</h2>
                 {bgmMode === "ai" ? (
-                  <>
-                    <input
-                      className={field}
-                      aria-label="BGM mood prompt"
-                      placeholder="Music mood and tempo"
-                      maxLength={300}
-                      value={v.prompt}
-                      onChange={(e) => edit({ prompt: e.target.value })}
-                    />
-                    <label className="flex items-center gap-2 text-sm">
-                      <input
-                        type="checkbox"
-                        checked={v.instrumental}
-                        onChange={(e) => edit({ instrumental: e.target.checked })}
-                      />
-                      Instrumental
-                    </label>
-                    <Button
-                      variant="outline"
-                      disabled={!v.prompt.trim()}
-                      onClick={() => onBgmGenerate?.(v.prompt)}
-                    >
-                      Generate Music
-                    </Button>
-                  </>
+                  <MusicControls
+                    value={v}
+                    edit={edit}
+                    onGenerate={onBgmGenerate}
+                    hasTrack={!!project?.bgmPath}
+                  />
                 ) : (
                   <Picker label="Choose music file" upload={onBgmUpload} />
                 )}
-                {project?.bgmPath && <audio className="w-full" controls src={project.bgmPath} />}
+                {project?.bgmPath && (
+                  <audio className="h-10 w-full" controls preload="none" src={project.bgmPath} />
+                )}
+                <BgmVolume
+                  project={{
+                    bgmMode,
+                    voiceoverMode,
+                    bgmVolumeDb: project?.bgmVolumeDb ?? v.volume ?? (silent ? -4 : -22),
+                  }}
+                  onVolume={onVolume ?? ((volume) => edit({ volume }))}
+                />
               </section>
             )}
           </div>

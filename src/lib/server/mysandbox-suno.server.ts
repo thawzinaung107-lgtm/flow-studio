@@ -1,3 +1,4 @@
+import type { MusicOptions } from "../editor-audio";
 import { fetchSafeAudio, safeAudioUrl, isDefiniteAudioRejection } from "./safe-audio-fetch.server";
 import { asRecord, asString, requestJson, type FetchLike } from "./http.server";
 export const SUNO_BASE = "https://global-api.mysandbox.vip/v1/suno";
@@ -28,14 +29,30 @@ export function createMySandboxSuno(opts: {
       );
       return r.type === "response" && r.status >= 200 && r.status < 300;
     },
-    async submit(req: {
-      orderId: string;
-      prompt: string;
-      model: string;
-      instrumental?: boolean;
-    }): Promise<SunoSubmit> {
+    async submit(
+      req: MusicOptions & {
+        orderId: string;
+        prompt: string;
+        model: string;
+        instrumental?: boolean;
+      },
+    ): Promise<SunoSubmit> {
       if (!/^[A-Za-z0-9._:-]{8,128}$/.test(req.orderId))
         return { state: "uncertain", fallbackEligible: false };
+      const { model, prompt, title, tags, negativeTags, lyrics } = req;
+      const instrumental = req.instrumental ?? true;
+      const body =
+        req.mode === "custom"
+          ? {
+              mode: "custom",
+              model,
+              ...(title ? { title: title.slice(0, 100) } : {}),
+              tags: (tags || prompt).slice(0, 1000),
+              ...(negativeTags ? { negative_tags: negativeTags.slice(0, 1000) } : {}),
+              instrumental,
+              ...(!instrumental && lyrics ? { lyrics: lyrics.slice(0, 5000) } : {}),
+            }
+          : { mode: "simple", model, description: prompt.slice(0, 3000), instrumental };
       const r = await requestJson(
         send,
         `${SUNO_BASE}/generate`,
@@ -46,12 +63,7 @@ export function createMySandboxSuno(opts: {
             "Content-Type": "application/json",
             "Idempotency-Key": req.orderId,
           },
-          body: JSON.stringify({
-            mode: "simple",
-            model: req.model,
-            description: req.prompt.slice(0, 3000),
-            instrumental: req.instrumental ?? true,
-          }),
+          body: JSON.stringify(body),
         },
         timeout,
       );

@@ -1,4 +1,10 @@
 import { fetchSafeAudio, safeAudioUrl } from "./safe-audio-fetch.server";
+import {
+  spokenLanguage,
+  voiceSettingsSchema,
+  type SpokenLanguage,
+  type VoiceSettings,
+} from "../editor-audio";
 import { asRecord, asString, requestJson, type FetchLike } from "./http.server";
 
 export const VIBI_BASE = "https://api.vibi.pro";
@@ -88,11 +94,18 @@ export function createVibiTts(opts: { apiKey: string; fetchImpl?: FetchLike; tim
       voiceId: string;
       text: string;
       modelId: string;
-      languageCode?: "my" | "en";
-      voiceSettings?: Record<string, unknown>;
+      languageCode?: SpokenLanguage;
+      voiceSettings?: VoiceSettings;
     }) {
       const modelId = input.modelId.trim();
-      if (!modelId) return null;
+      if (
+        !modelId ||
+        (input.languageCode !== undefined &&
+          !spokenLanguage.safeParse(input.languageCode).success) ||
+        (input.voiceSettings !== undefined &&
+          !voiceSettingsSchema.safeParse(input.voiceSettings).success)
+      )
+        return null;
       const provider = modelId.startsWith("speech-")
         ? "minimax"
         : modelId === "capcut"

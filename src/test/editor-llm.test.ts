@@ -3,6 +3,7 @@ import {
   editorLlmMetadata,
   editorLlmStatus,
   extractProjectAssetsWithLlm,
+  generateHarnessPlan,
   planStoryboardFromScriptWithLlm,
   polishScenePromptWithLlm,
   resolveEditorLlmConfig,
@@ -222,6 +223,113 @@ it("polishes using only tagged assets and project styles and keeps Burmese text"
   expect(body).toContain("Nwe");
   expect(body).toContain("Noir");
   expect(body).not.toMatch(/Unused|private-upload|synthetic-secret/);
+});
+
+const harness = {
+  topic: "A flight",
+  language: "my",
+  targetSeconds: 30,
+  style: "film",
+  voiceoverMode: "off",
+  bgmMode: "off",
+} as const;
+const silentPlan = (...durations: number[]) => ({
+  title: "Flight",
+  script: null,
+  bgmPrompt: null,
+  sceneOutline: durations.map((durationSec) => ({ durationSec, visualPrompt: "Sky" })),
+});
+
+it.each(["ai", "upload"] as const)(
+  "gives Burmese %s narration spoken examples separate from display captions",
+  async (voiceoverMode) => {
+    const narrated = {
+      ...silentPlan(30),
+      script: "အေအိုင်",
+      sceneOutline: [{ durationSec: 30, visualPrompt: "Sky", caption: "AI" }],
+    };
+    send.mockResolvedValue(response(narrated));
+    expect(await generateHarnessPlan({ ...harness, voiceoverMode }, send)).toEqual({
+      ok: true,
+      ...narrated,
+    });
+    const { messages } = JSON.parse(String(send.mock.calls[0]?.[1]?.body));
+    expect(messages[0].role).toBe("system");
+    const prompt = messages[0].content;
+    expect(prompt).toContain("Burmese TTS Pronunciation Rules");
+    expect(prompt).toMatch(/single-take.*3000.*directions.*labels.*headers.*timecodes/);
+    expect(prompt).toMatch(/numbers.*times.*years.*currency.*percent.*acronyms/);
+    for (const spoken of [
+      "အေအိုင်",
+      "ငါးနာရီခွဲ",
+      "တစ်ထောင်",
+      "နှစ်ထောင့်နှစ်ဆယ့်ခြောက်",
+      "အိုင်ပီအို",
+    ])
+      expect(prompt).toContain(spoken);
+    expect(prompt).toMatch(/sceneOutline\[\]\.caption.*AI.*၅:၃၀.*၁,၀၀၀/);
+    expect(prompt).toMatch(/ဩ.*not သြ.*particles.*တယ်.*ပါ.*နဲ့.*မှာ.*literary/);
+  },
+);
+
+it("omits Burmese pronunciation instructions for English and silent plans", async () => {
+  send
+    .mockResolvedValueOnce(response(silentPlan(30)))
+    .mockResolvedValueOnce(response({ ...silentPlan(30), script: "Hello" }));
+  await generateHarnessPlan(harness, send);
+  await generateHarnessPlan({ ...harness, language: "en", voiceoverMode: "ai" }, send);
+  for (const [, init] of send.mock.calls) {
+    const { messages } = JSON.parse(String(init?.body));
+    expect(messages[0].content).not.toMatch(/Burmese TTS Pronunciation Rules|အေအိုင်/);
+  }
+});
+
+it("bounds model titles and music prompts without returning a partial surrogate pair", async () => {
+  const title = "a".repeat(79);
+  const bgmPrompt = "b".repeat(300);
+  send.mockResolvedValue(
+    response({ ...silentPlan(30), title: ` ${title}𐐀 extra`, bgmPrompt: `  ${bgmPrompt} extra` }),
+  );
+  expect(await generateHarnessPlan({ ...harness, bgmMode: "ai" }, send)).toEqual({
+    ok: true,
+    ...silentPlan(30),
+    title,
+    bgmPrompt,
+  });
+});
+
+it.each([9.8, 10.2])(
+  "reconciles a silent final scene of %s seconds without shifting earlier cuts",
+  async (last) => {
+    send.mockResolvedValue(response(silentPlan(10.1, 9.9, last)));
+    expect(await generateHarnessPlan(harness, send)).toEqual({
+      ok: true,
+      ...silentPlan(10.1, 9.9, 10),
+    });
+  },
+);
+
+it("rejects material duration drift, invalid scenes and corrections that erase the last scene", async () => {
+  for (const durations of [
+    [15, 10],
+    [15, 20],
+    [0, 30],
+    [-1, 31],
+    [0.001, 30],
+    [30, 0.2],
+  ]) {
+    send.mockResolvedValueOnce(response(silentPlan(...durations)));
+    expect(await generateHarnessPlan(harness, send)).toEqual(failure);
+  }
+});
+
+it("still rejects blank required plan text and mismatched track modes", async () => {
+  for (const fields of [{ title: "  " }, { script: "Hello" }, { bgmPrompt: "Waltz" }]) {
+    send.mockResolvedValueOnce(response({ ...silentPlan(30), ...fields }));
+    expect(await generateHarnessPlan(harness, send)).toEqual(failure);
+  }
+  send.mockResolvedValueOnce(response({ ...silentPlan(30), bgmPrompt: " " }));
+  expect(await generateHarnessPlan({ ...harness, bgmMode: "ai" }, send)).toEqual(failure);
 });
 
 it.each([401, 500, 302, 200])(

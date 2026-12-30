@@ -1,4 +1,11 @@
-import { voiceSettings } from "./voice-catalog.server";
+import { voiceSettings as loadVoiceSettings } from "./voice-catalog.server";
+import { normalizeBurmeseForTts } from "./burmese-tts-normalize.server";
+import {
+  audioPreferences,
+  type AudioPreferences,
+  type SpokenLanguage,
+  type VoiceSettings,
+} from "../editor-audio";
 import { createVibiTts } from "./vibi-tts.server";
 import { reserveHarnessAttempt } from "./harness-rate-guard.server";
 // Audio-Driven Video Editor projects. Media uploads go browser -> R2 directly on
@@ -226,7 +233,9 @@ export function editorAnalysisConfigured(): boolean {
   return !!(editorAiKey() && dockerSandboxCreds() && r2Env());
 }
 
-export interface HarnessCreateInput extends Omit<CreateEditorProjectInput, "audio"> {
+export interface HarnessCreateInput
+  extends Omit<CreateEditorProjectInput, "audio">, AudioPreferences {
+  bgmVolumeDb?: number | undefined;
   voiceoverMode: "ai" | "upload" | "off";
   bgmMode: "ai" | "upload" | "off";
   topicPrompt?: string | undefined;
@@ -235,6 +244,12 @@ export interface HarnessCreateInput extends Omit<CreateEditorProjectInput, "audi
 }
 
 export async function createHarnessProject(userId: string, input: HarnessCreateInput) {
+  const audio = {
+    bgm_mode: input.bgmMode,
+    bgm_volume_db: input.bgmVolumeDb ?? (input.voiceoverMode === "off" ? -4 : -22),
+    bgm_prompt: input.bgmPrompt ?? null,
+    harness_meta: audioPreferences.parse(input),
+  };
   if (input.voiceoverMode === "upload") {
     if (!input.audio) return { ok: false as const, code: "invalid_input" };
     const made = await createEditorProject(userId, { ...input, audio: input.audio });
@@ -243,9 +258,8 @@ export async function createHarnessProject(userId: string, input: HarnessCreateI
       .from("editor_projects")
       .update({
         voiceover_mode: "upload",
-        bgm_mode: input.bgmMode,
+        ...audio,
         topic_prompt: input.topicPrompt?.slice(0, 2000) ?? null,
-        bgm_prompt: input.bgmPrompt?.slice(0, 300) ?? null,
       })
       .eq("id", made.projectId)
       .eq("user_id", userId);
@@ -281,10 +295,8 @@ export async function createHarnessProject(userId: string, input: HarnessCreateI
     reference_paths: referencePaths,
     status: "uploaded",
     voiceover_mode: input.voiceoverMode,
-    bgm_mode: input.bgmMode,
-    bgm_volume_db: input.voiceoverMode === "off" ? -4 : -22,
+    ...audio,
     topic_prompt: input.topicPrompt?.slice(0, 2000) ?? null,
-    bgm_prompt: input.bgmPrompt?.slice(0, 300) ?? null,
   });
   if (error) throw new Error("The project could not be saved");
   const uploads: Array<{ kind: "logo" | "reference"; index: number; url: string }> = [];
@@ -386,20 +398,25 @@ export async function generateProjectVoiceover(
   projectId: string,
   script: string,
   voiceId?: string,
-  languageCode?: "my" | "en",
+  languageCode?: SpokenLanguage,
+  voiceSettings?: VoiceSettings,
+  languagePrefs?: Pick<AudioPreferences, "conceptLanguage" | "followConcept">,
 ) {
+  const text = languageCode === "my" ? normalizeBurmeseForTts(script) : script.slice(0, 20000);
+  if (!text.trim()) return { ok: false as const, code: "invalid_input" };
   const project = await loadProject(userId, projectId);
   if (!project) return { ok: false as const, code: "not_found" };
   const guard = await reserveHarnessAttempt(userId, "vo");
   if (!guard.ok) return guard;
-  const settings = await voiceSettings();
+  const settings = await loadVoiceSettings();
   const selected = voiceId?.trim() || settings.defaultVoiceId;
   const unavailable = { ok: false as const, code: "unavailable" };
   if (!settings.enabled || !settings.apiKey || !selected) return unavailable;
   const api = createVibiTts({ apiKey: settings.apiKey });
   const history = await api.createTask({
     voiceId: selected,
-    text: script.slice(0, 20000),
+    text,
+    ...(voiceSettings && { voiceSettings }),
     modelId: settings.modelId,
     ...(languageCode ? { languageCode } : {}),
   });
@@ -428,7 +445,9 @@ export async function generateProjectVoiceover(
     harness_meta: {
       ...project.harness_meta,
       voiceId: selected,
-      languageCode: languageCode ?? "en",
+      ...languagePrefs,
+      languageCode: languageCode ?? "",
+      voiceSettings,
     },
   });
   return updated ? { ok: true as const } : { ok: false as const, code: "conflict" };

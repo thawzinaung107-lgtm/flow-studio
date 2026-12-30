@@ -327,11 +327,17 @@ export function polishScenePromptWithLlm(
   );
 }
 
+const burmeseTtsRules = `Burmese TTS Pronunciation Rules:
+- script is a single-take spoken Burmese script under 3000 characters. Include only words to be spoken: no stage directions, labels, headers, markdown or timecodes.
+- In script, spell out numbers, times, years, currency, percentages and acronyms as spoken Burmese. Examples: AI → အေအိုင်, 5:30 → ငါးနာရီခွဲ, 1,000 → တစ်ထောင်, 2026 → နှစ်ထောင့်နှစ်ဆယ့်ခြောက်, IPO → အိုင်ပီအို, 500 ကျပ် → ငါးရာကျပ်, 10% → ဆယ်ရာခိုင်နှုန်း.
+- Keep sceneOutline[].caption separate from script: use crisp on-screen display forms such as AI, ၅:၃၀ and ၁,၀၀၀ instead of phonetic spellings.
+- Use ဩ, not သြ, and ဪ, not သြော်. Use clean ၊ and ။ punctuation for natural pauses, with no spaces before punctuation or between a word and its particles. Prefer conversational တယ်, ပါ, နဲ့ and မှာ unless a literary style is requested.`;
+
 const harnessPlanSchema = z
   .object({
-    title: z.string().trim().min(1).max(80),
+    title: requiredText(80),
     script: z.string().max(20000).nullable(),
-    bgmPrompt: z.string().max(300).nullable(),
+    bgmPrompt: requiredText(300).nullable(),
     sceneOutline: z
       .array(
         z.object({
@@ -358,22 +364,35 @@ export async function generateHarnessPlan(
   send: FetchLike = fetch,
 ) {
   const targetSeconds = Math.max(10, Math.min(300, Math.round(input.targetSeconds)));
+  const pronunciation =
+    input.language === "my" && input.voiceoverMode !== "off" ? `\n${burmeseTtsRules}` : "";
   return chat(
     send,
-    `Create an original short-video plan. Language: ${input.language}; duration: ${targetSeconds} seconds; style: ${input.style}; tone: ${input.tone ?? "natural"}; voiceover mode: ${input.voiceoverMode}; BGM mode: ${input.bgmMode}. Return exactly title, script, bgmPrompt, sceneOutline. Narration must fit the duration. Myanmar means natural spoken Burmese with TTS-friendly punctuation. When voiceover is off, script must be null and sceneOutline durations must sum exactly to ${targetSeconds}. BGM prompt is concise English instrumental only when BGM mode is ai, otherwise null. Each scene has durationSec, visualPrompt, optional caption.`,
+    `Create an original short-video plan. Language: ${input.language}; duration: ${targetSeconds} seconds; style: ${input.style}; tone: ${input.tone ?? "natural"}; voiceover mode: ${input.voiceoverMode}; BGM mode: ${input.bgmMode}.
+Return exactly title (up to 80 characters), script, bgmPrompt, sceneOutline. Narration must fit the duration. When voiceover is off, script must be null and sceneOutline durations must sum exactly to ${targetSeconds}. BGM prompt is concise English instrumental (up to 300 characters) only when BGM mode is ai, otherwise null. Each scene has durationSec, visualPrompt, optional caption.${pronunciation}`,
     { topic: input.topic.slice(0, 2000) },
     (json) => {
       const p = harnessPlanSchema.safeParse(json);
       if (!p.success) return null;
       const x = p.data;
-      if (input.voiceoverMode === "off" && x.script !== null) return null;
       if (input.bgmMode !== "ai" && x.bgmPrompt !== null) return null;
       if (input.bgmMode === "ai" && !x.bgmPrompt) return null;
-      if (
-        input.voiceoverMode === "off" &&
-        Math.abs(x.sceneOutline.reduce((a, s) => a + s.durationSec, 0) - targetSeconds) > 0.01
-      )
-        return null;
+      if (input.voiceoverMode === "off") {
+        if (x.script !== null) return null;
+        // Match the editor's centisecond timeline. Only the last scene may absorb
+        // rounding drift, and never more than one second or its full duration.
+        let drift = targetSeconds * 100;
+        for (const scene of x.sceneOutline) {
+          const ticks = Math.round(scene.durationSec * 100);
+          if (ticks <= 0) return null;
+          scene.durationSec = ticks / 100;
+          drift -= ticks;
+        }
+        const last = x.sceneOutline.at(-1)!;
+        const corrected = Math.round(last.durationSec * 100) + drift;
+        if (Math.abs(drift) > 100 || corrected <= 0) return null;
+        last.durationSec = corrected / 100;
+      }
       return x;
     },
   );

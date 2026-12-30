@@ -120,6 +120,7 @@ function Studio({ initial, open }: { initial: Detail | null; open: (id: string) 
               onVoiceoverGenerate={s.speak}
               onVoiceoverUpload={(f) => s.file("voice-over", f)}
               onBgmGenerate={s.score}
+              onVolume={s.volume}
               onBgmUpload={(f) => s.file("bgm", f)}
             />
           </fieldset>
@@ -197,6 +198,8 @@ function Studio({ initial, open }: { initial: Detail | null; open: (id: string) 
         onVolume={s.volume}
         onRegenerateVoice={s.speak}
         onRegenerateBgm={s.score}
+        value={s.setup}
+        onEdit={s.edit}
         onBgmUpload={(f) => s.file("bgm", f)}
         onSubtitles={s.overlays.onSubtitles}
       />
