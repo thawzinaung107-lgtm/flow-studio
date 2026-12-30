@@ -26,6 +26,7 @@ BAKED_FONT_PATH = "/opt/editor/fonts/NotoSansMyanmar-Regular.ttf"
 SYSTEM_FONT_PATH = "/usr/share/fonts/truetype/noto/NotoSansMyanmar-Regular.ttf"
 RUNTIME_FONT_DIR = "/tmp/editor-fonts"
 FONT_DIR = RUNTIME_FONT_DIR
+TITLE_EM_FACTOR = 0.68
 
 
 class Progress:
@@ -317,11 +318,15 @@ def write_captions(manifest, ass):
     color = str(manifest.get("brandColor", ""))
     title_color = color[5:7] + color[3:5] + color[1:3] if re.fullmatch(r"#[0-9a-fA-F]{6}", color) else "FFFFFF"
     margin = w // 13
-    limit = (w - 2 * margin) * 2.05 / size
+    max_box_w = w - 2 * margin
+    limit = max_box_w * 2.05 / size
     title_size = int(size * 0.85)
     top_y = max(h // 7, min(w, h) // 8 + 48)
     pad_x, pad_y = int(title_size * 0.55), int(title_size * 0.24)
-    line_h = int(title_size * 1.05)
+    inner = max_box_w - 2 * pad_x
+    title_limit = max(6.0, inner / (title_size * TITLE_EM_FACTOR))
+    # Let a lone word shrink to 28px before resorting to cluster-safe breaks.
+    word_limit = max(title_limit, inner / (28 * TITLE_EM_FACTOR))
     cx = w // 2
     with open(ass, "w", encoding="utf-8") as f:
         f.write(
@@ -343,18 +348,27 @@ def write_captions(manifest, ass):
             title = ass_text(scene.get("onScreenText"))
             start, end = scene["start"], scene["end"]
             if title and title.strip(" ။၊.…!?") != text.strip(" ။၊.…!?"):
-                for a, b, page in caption_pages(title, limit, start, end):
+                pages = (caption_pages(title, title_limit, start, end) if " " in title else
+                         caption_pages(title, word_limit, start, end))
+                for a, b, page in pages:
                     lines = page.split(r"\N")
-                    max_units = max((units(line) for line in lines), default=1.0)
-                    box_w = min(w - 2 * margin, max(int(title_size * 3.5),
-                                math.ceil(max_units * title_size * 0.56) + pad_x * 2))
-                    box_h = len(lines) * line_h + pad_y * 2
+                    max_units = max(units(line) for line in lines)
+                    effective_title_size = title_size
+                    override = ""
+                    if max_units * title_size * TITLE_EM_FACTOR > inner:
+                        fit = inner / (max_units * TITLE_EM_FACTOR)
+                        # A single cluster can have no safe break, even at 28px.
+                        effective_title_size = int(fit) or fit
+                        override = rf"{{\fs{effective_title_size}}}"
+                    box_w = min(max_box_w, max(int(effective_title_size * 3.5),
+                                math.ceil(max_units * effective_title_size * TITLE_EM_FACTOR) + 2 * pad_x))
+                    box_h = len(lines) * int(effective_title_size * 1.05) + 2 * pad_y
                     box_x = (w - box_w) // 2
                     cy = top_y + box_h // 2
                     path = rounded_rect_ass(box_w, box_h, max(12, title_size // 4))
                     times = f"{ass_time(a)},{ass_time(b)}"
                     f.write(f"Dialogue: 1,{times},TitleBg,{{\\an7\\pos({box_x},{top_y})\\p1}}{path}{{\\p0}}\n"
-                            f"Dialogue: 2,{times},Title,{{\\an5\\pos({cx},{cy})}}{page}\n")
+                            f"Dialogue: 2,{times},Title,{{\\an5\\pos({cx},{cy})}}{override}{page}\n")
             for a, b, page in timed_caption_pages(text, limit, start, end, manifest.get("transcriptSegments")):
                 f.write(f"Dialogue: 0,{ass_time(a)},{ass_time(b)},Default,{page}\n")
 

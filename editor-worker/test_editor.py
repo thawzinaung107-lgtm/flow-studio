@@ -1,5 +1,7 @@
 import shutil
 import json
+import math
+import re
 import sys
 import subprocess
 import tempfile
@@ -14,7 +16,7 @@ from unittest.mock import patch
 from render import (ass_text, caption_filter, caption_pages, ink_for, write_captions,
                     ensure_font, timed_caption_pages, motion_filter, scene_plan, join_scenes,
                     audio_duration, run, FPS, OVERLAP, Progress, audio_filter_plan,
-                    rescale_scenes_to_duration, rounded_rect_ass)
+                    rescale_scenes_to_duration, rounded_rect_ass, units, TITLE_EM_FACTOR)
 from transcribe import piece_boundaries
 
 
@@ -411,9 +413,9 @@ class EditorTests(unittest.TestCase):
     def test_title_pill_styles_geometry_and_timing(self):
         # At 540x960 the title is 45px with 24px horizontal and 10px vertical padding.
         cases = [
-            ("၅:၃၀ နေထွက်ချိန်", 309, 67),
-            ("နှစ် ၁,၀၀၀ ကျော် သမိုင်း", 386, 67),
-            (r"ABCDEFGHIJKL\N123456789", 366, 114),
+            ("၅:၃၀ နေထွက်ချိန်", 364, 67),
+            ("နှစ် ၁,၀၀၀ ကျော် သမိုင်း", 458, 67),
+            (r"ABCDEFGHIJKL\N123456789", 434, 114),
         ]
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / "test.ass"
@@ -475,13 +477,104 @@ class EditorTests(unittest.TestCase):
         self.assertNotIn(b"failed to find any fallback", result.stderr.lower())
         self.assertIn(b"NotoSansMyanmar", result.stderr)
         stride = 540 * 960
-        for i, (x, height) in enumerate([(115, 67), (77, 67), (87, 114)]):
+        for i, (x, height) in enumerate([(88, 67), (41, 67), (53, 114)]):
             frame = memoryview(result.stdout)[i*stride:(i+1)*stride]
             # Rounded corner leaves the source visible; just inside it is the dark fill.
             self.assertAlmostEqual(frame[137*540 + x], 128, delta=3)
             self.assertLess(frame[147*540 + x + 10], 80)
             for y in range(147, 137 + height - 10, 47):
                 self.assertGreater(max(frame[y*540:(y+47)*540]), 220, titles[i])
+
+    def test_portrait_title_wrap_and_fit(self):
+        # At 1080x1920 the base size is 91px, with 50px padding on each side.
+        self.assertEqual(TITLE_EM_FACTOR, 0.68)
+        word = "SUPERCALIFRAGILISTICEXPIALIDOCIOUS"
+        cases = [r"GALLARDO\NREFORGED", r"FORGED IN\NCARBON", "THE BASE", "SCAN & DESIGN",
+                 "ပုဂံ ၅:၃၀", "နှစ် ၁,၀၀၀", word, "W" * 200]
+        for expected in cases:
+            title = expected.replace(r"\N", " ")
+            with self.subTest(title=title), tempfile.TemporaryDirectory() as d:
+                path = Path(d) / "title.ass"
+                write_captions({"width": 1080, "height": 1920, "scenes": [
+                    {"start": 0, "end": 6, "onScreenText": title}]}, path)
+                events = [line.split(",", 4) for line in path.read_text().splitlines()
+                          if line.startswith("Dialogue:")]
+                pages = []
+                for bg, text in zip(events[::2], events[1::2], strict=True):
+                    self.assertEqual(bg[1:3], text[1:3])
+                    _, page = text[4].split("}", 1)
+                    override = re.match(r"\{\\fs(\d+)\}", page)
+                    size = int(override[1]) if override else 91
+                    if override:
+                        page = page[override.end():]
+                    pages.append(page)
+                    if title == word:
+                        self.assertLess(size, 91)
+                    elif " " in title:
+                        self.assertIsNone(override)
+                    lines = page.split(r"\N")
+                    widths = [units(line) * size * TITLE_EM_FACTOR for line in lines]
+                    width = min(914, max(int(size * 3.5), math.ceil(max(widths)) + 100))
+                    height = len(lines) * int(size * 1.05) + 42
+                    for line_width in widths:
+                        self.assertLessEqual(line_width + 100, width)
+                    drawing = rounded_rect_ass(width, height, 22)
+                    self.assertEqual(bg[4], rf"{{\an7\pos({(1080-width)//2},274)\p1}}{drawing}{{\p0}}")
+                    self.assertTrue(text[4].startswith(rf"{{\an5\pos(540,{274+height//2})}}"))
+                if title == "W" * 200:
+                    self.assertEqual("".join(pages).replace(r"\N", ""), title)
+                else:
+                    self.assertEqual(pages, [expected])
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "requires the editor worker's ffmpeg")
+    def test_uppercase_title_pixels_inside_pill(self):
+        titles = ["GALLARDO REFORGED", "FORGED IN CARBON"]
+        w, h = 1080, 1920
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "titles.ass"
+            write_captions({"width": w, "height": h, "scenes": [
+                {"start": i, "end": i + 1, "onScreenText": title}
+                for i, title in enumerate(titles)]}, path)
+            ass = path.read_text().splitlines()
+            fonts = ensure_font()
+
+            def render_layer(layer):
+                path.write_text("\n".join(line for line in ass if not line.startswith("Dialogue:")
+                                          or line.startswith(f"Dialogue: {layer},")) + "\n")
+                result = subprocess.run([
+                    "ffmpeg", "-hide_banner", "-f", "lavfi", "-i", f"color=gray:s={w}x{h}:r=1,format=rgb24",
+                    "-vf", caption_filter(path, fonts) + ",extractplanes=r", "-frames:v", str(len(titles)),
+                    "-f", "rawvideo", "-",
+                ], check=True, capture_output=True)
+                self.assertNotIn(b"failed to find any fallback", result.stderr.lower())
+                if layer == 2:
+                    self.assertRegex(result.stderr, rb"fontselect: .*NotoSansMyanmar-Bold")
+                self.assertEqual(len(result.stdout), w * h * len(titles))
+                return result.stdout
+
+            pill, glyphs = render_layer(1), render_layer(2)
+
+        # Every change from gray counts, including the outline and faint antialiasing.
+        # Only dark fill counts as interior, not the light stroke or source gray.
+        gray = glyphs[:1]
+        for i, title in enumerate(titles):
+            occupied = []
+            for y in range(h):
+                start = (i * h + y) * w
+                row = glyphs[start:start+w]
+                ink = row.strip(gray)
+                if not ink:
+                    continue
+                occupied.append(y)
+                left = w - len(row.lstrip(gray))
+                right = left + len(ink)
+                self.assertTrue(0 < left and right < w and 0 < y < h-1, (title, y))
+                # Require a one-pixel erosion in both axes, even at rounded corners.
+                for offset in (-w, 0, w):
+                    base = start + offset
+                    self.assertLess(max(pill[base+left-1:base+right+1]), gray[0], (title, y))
+            self.assertTrue(occupied, title)
+            self.assertEqual(sum(b > a + 1 for a, b in zip(occupied, occupied[1:])), 1, title)
 
     def test_title_contrast(self):
         self.assertEqual(ink_for("#ffea00"), "000000")
