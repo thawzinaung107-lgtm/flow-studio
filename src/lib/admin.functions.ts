@@ -413,15 +413,52 @@ export const removeTopApiKeyFn = createServerFn({ method: "POST" })
     return removeTopApiKey(await requireAdmin(context), data.allowPending);
   });
 
-export const audioProviderMetadataFn=createServerFn({method:"GET"}).middleware([requireSupabaseAuth]).handler(async({context})=>{await requireAdmin(context);const {audioProviderMetadata}=await import("./server/admin.server");return audioProviderMetadata();});
-export const audioProviderActionFn=createServerFn({method:"POST"}).middleware([requireSupabaseAuth]).inputValidator(d=>z.object({action:z.enum(["save","settings","remove","test"]),provider:z.enum(["vibi","mysandbox_suno"]),version:z.number().int().nonnegative(),key:z.string().min(10).max(2048).optional(),enabled:z.boolean().optional(),voice:z.string().max(200).optional(),model:z.string().max(100).optional(),musicPrimary:z.enum(["mysandbox_suno","topapi"]).optional(),fallback:z.boolean().optional()}).strict().parse(d)).handler(async({data,context})=>{const actor=await requireAdmin(context);const {audioProviderAction}=await import("./server/admin.server");return audioProviderAction(actor,data);});
+export const audioProviderMetadataFn = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }) => {
+    await requireAdmin(context);
+    const { audioProviderMetadata } = await import("./server/admin.server");
+    return audioProviderMetadata();
+  });
+export const audioProviderActionFn = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((d) =>
+    z
+      .object({
+        action: z.enum(["save", "settings", "remove", "test"]),
+        provider: z.enum(["vibi", "mysandbox_suno"]),
+        version: z.number().int().nonnegative(),
+        key: z.string().min(10).max(2048).optional(),
+        enabled: z.boolean().optional(),
+        voice: z.string().max(200).optional(),
+        model: z.string().max(100).optional(),
+        musicPrimary: z.enum(["mysandbox_suno", "topapi"]).optional(),
+        fallback: z.boolean().optional(),
+      })
+      .strict()
+      .parse(d),
+  )
+  .handler(async ({ data, context }) => {
+    const actor = await requireAdmin(context);
+    const { audioProviderAction } = await import("./server/admin.server");
+    return audioProviderAction(actor, data);
+  });
 
-export const listAdminVibiCatalogFn=createServerFn({method:'POST'})
- .middleware([requireSupabaseAuth])
- .inputValidator(d=>z.object({apiKey:z.string().trim().min(10).max(2048).optional(),search:z.string().trim().max(120).optional(),refresh:z.boolean().optional()}).strict().parse(d??{}))
- .handler(async({data,context})=>{
- setResponseHeader('Cache-Control','private, no-store');
- await requireAdmin(context);
- const {listAdminVibiCatalog}=await import('./server/admin.server');
- return listAdminVibiCatalog(data);
- });
+export const listAdminVibiCatalogFn = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((d) =>
+    z
+      .object({
+        apiKey: z.string().trim().min(10).max(2048).optional(),
+        search: z.string().trim().max(120).optional(),
+        refresh: z.boolean().optional(),
+      })
+      .strict()
+      .parse(d ?? {}),
+  )
+  .handler(async ({ data, context }) => {
+    setResponseHeader("Cache-Control", "private, no-store");
+    await requireAdmin(context);
+    const { listAdminVibiCatalog } = await import("./server/admin.server");
+    return listAdminVibiCatalog(data);
+  });

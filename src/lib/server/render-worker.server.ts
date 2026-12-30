@@ -93,6 +93,11 @@ export function dockerClient(): Sandboxes {
   return new Docker({ auth: pat({ username: creds.username, personalAccessToken: creds.pat }) });
 }
 
+async function deleteWorker(attemptId: string) {
+  const { error } = await workers().delete().eq("attempt_id", attemptId);
+  if (error) throw error;
+}
+
 async function uploaded(w: Worker, r2: R2Config) {
   return ((await r2Head(r2, outputKey(w))) ?? 0) > 0;
 }
@@ -312,8 +317,7 @@ export async function followRender(
           box = await client.get(w.sandbox_name, { timeoutMs: 10000 });
         }
         if (box) await box.delete({}, { timeoutMs: 10000 });
-        const { error } = await workers().delete().eq("attempt_id", w.attempt_id);
-        if (error) throw error;
+        await deleteWorker(w.attempt_id);
       }
     } catch (error) {
       if (

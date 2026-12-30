@@ -666,13 +666,63 @@ export async function removeTopApiKey(_adminId: string, _allowPending: boolean) 
   return unavailableKeyAction();
 }
 
-export async function audioProviderMetadata(){
- const {vaultRpc}=await import("./vault-rpc.server");const row=await vaultRpc("get_audio_provider_secret",{});if(!row)return null;const clean=(value:unknown)=>{const x=(value&&typeof value==="object"?value:{}) as Record<string,unknown>;return {enabled:x["enabled"]===true,configured:x["configured"]===true,defaultVoiceId:typeof x["default_voice_id"]==="string"?x["default_voice_id"]:"",defaultModelId:typeof x["default_model_id"]==="string"?x["default_model_id"]:"eleven_v3",defaultModel:typeof x["default_model"]==="string"?x["default_model"]:"v6-mini"};};return {version:Number(row["version"]??0),musicPrimary:row["music_primary"]==="topapi"?"topapi":"mysandbox_suno",musicFallbackEnabled:row["music_fallback_enabled"]!==false,vibi:clean(row["vibi"]),mysandboxSuno:clean(row["mysandbox_suno"])};
+export async function audioProviderMetadata() {
+  const { vaultRpc } = await import("./vault-rpc.server");
+  const row = await vaultRpc("get_audio_provider_secret", {});
+  if (!row) return null;
+  const clean = (value: unknown) => {
+    const x = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
+    return {
+      enabled: x["enabled"] === true,
+      configured: x["configured"] === true,
+      defaultVoiceId: typeof x["default_voice_id"] === "string" ? x["default_voice_id"] : "",
+      defaultModelId:
+        typeof x["default_model_id"] === "string" ? x["default_model_id"] : "eleven_v3",
+      defaultModel: typeof x["default_model"] === "string" ? x["default_model"] : "v6-mini",
+    };
+  };
+  return {
+    version: Number(row["version"] ?? 0),
+    musicPrimary: row["music_primary"] === "topapi" ? "topapi" : "mysandbox_suno",
+    musicFallbackEnabled: row["music_fallback_enabled"] !== false,
+    vibi: clean(row["vibi"]),
+    mysandboxSuno: clean(row["mysandbox_suno"]),
+  };
 }
-export async function audioProviderAction(actor:string,input:{action:"save"|"settings"|"remove"|"test";provider:"vibi"|"mysandbox_suno";version:number;key?:string|undefined;enabled?:boolean|undefined;voice?:string|undefined;model?:string|undefined;musicPrimary?:"vibi"|"mysandbox_suno"|"topapi"|undefined;fallback?:boolean|undefined}){
- const {vaultChange,vaultRpc}=await import("./vault-rpc.server");const {createVibiTts}=await import("./vibi-tts.server");const {createMySandboxSuno}=await import("./mysandbox-suno.server");
- if(input.action==="test"){const r=await vaultRpc("get_audio_provider_secret",{});const obj=r?.[input.provider] as Record<string,unknown>|undefined;const key=input.key??(typeof obj?.["secret"]==="string"?obj["secret"]:"");if(!key)return {ok:false,code:"missing"};const ok=input.provider==="vibi"?await createVibiTts({apiKey:key}).test():await createMySandboxSuno({apiKey:key}).test();return {ok,code:ok?undefined:"unavailable"};}
- if(input.action==="remove")return vaultChange("remove_audio_provider_secret",{_actor:actor,_provider:input.provider,_version:input.version});
+export async function audioProviderAction(
+  actor: string,
+  input: {
+    action: "save" | "settings" | "remove" | "test";
+    provider: "vibi" | "mysandbox_suno";
+    version: number;
+    key?: string | undefined;
+    enabled?: boolean | undefined;
+    voice?: string | undefined;
+    model?: string | undefined;
+    musicPrimary?: "vibi" | "mysandbox_suno" | "topapi" | undefined;
+    fallback?: boolean | undefined;
+  },
+) {
+  const { vaultChange, vaultRpc } = await import("./vault-rpc.server");
+  const { createVibiTts } = await import("./vibi-tts.server");
+  const { createMySandboxSuno } = await import("./mysandbox-suno.server");
+  if (input.action === "test") {
+    const r = await vaultRpc("get_audio_provider_secret", {});
+    const obj = r?.[input.provider] as Record<string, unknown> | undefined;
+    const key = input.key ?? (typeof obj?.["secret"] === "string" ? obj["secret"] : "");
+    if (!key) return { ok: false, code: "missing" };
+    const ok =
+      input.provider === "vibi"
+        ? await createVibiTts({ apiKey: key }).test()
+        : await createMySandboxSuno({ apiKey: key }).test();
+    return { ok, code: ok ? undefined : "unavailable" };
+  }
+  if (input.action === "remove")
+    return vaultChange("remove_audio_provider_secret", {
+      _actor: actor,
+      _provider: input.provider,
+      _version: input.version,
+    });
   const args = {
     _actor: actor,
     _provider: input.provider,
@@ -694,13 +744,19 @@ export async function audioProviderAction(actor:string,input:{action:"save"|"set
   });
 }
 
-export async function listAdminVibiCatalog(input:{apiKey?:string|undefined;search?:string|undefined;refresh?:boolean|undefined}){
- try{
- const {catalog,voiceSettings}=await import('./voice-catalog.server');
- const settings=input.apiKey?{apiKey:input.apiKey,version:null}:await voiceSettings();
- if(!settings.apiKey)return {ok:false as const,code:'missing'};
- const client=catalog(settings,input.search,input.refresh);
- const [models,voices]=await Promise.all([client.models(),client.voices()]);
- return {ok:true as const,models,voices};
- }catch{return {ok:false as const,code:'unavailable'}}
+export async function listAdminVibiCatalog(input: {
+  apiKey?: string | undefined;
+  search?: string | undefined;
+  refresh?: boolean | undefined;
+}) {
+  try {
+    const { catalog, voiceSettings } = await import("./voice-catalog.server");
+    const settings = input.apiKey ? { apiKey: input.apiKey, version: null } : await voiceSettings();
+    if (!settings.apiKey) return { ok: false as const, code: "missing" };
+    const client = catalog(settings, input.search, input.refresh);
+    const [models, voices] = await Promise.all([client.models(), client.voices()]);
+    return { ok: true as const, models, voices };
+  } catch {
+    return { ok: false as const, code: "unavailable" };
+  }
 }

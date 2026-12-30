@@ -154,11 +154,21 @@ async function runAnalysis(row: Project): Promise<void> {
     const scenes = Array.from({ length: count }, (_, i) => ({
       start: Math.round(i * each * 100) / 100,
       end: i === count - 1 ? duration : Math.round((i + 1) * each * 100) / 100,
-      narration: "", visualPrompt: `${row.topic_prompt ?? row.title ?? "Create a coherent visual scene"}; shot ${i + 1} of ${count}`,
-      onScreenText: "", motion: "", assetIds: [],
+      narration: "",
+      visualPrompt: `${row.topic_prompt ?? row.title ?? "Create a coherent visual scene"}; shot ${i + 1} of ${count}`,
+      onScreenText: "",
+      motion: "",
+      assetIds: [],
     }));
     const storyboard: Storyboard = { title: row.title, summary: row.topic_prompt ?? "", scenes };
-    await changeProject(row, { status: "storyboard", storyboard, transcript: null, audio_seconds: duration, error_message: null, harness_stage: "storyboard" });
+    await changeProject(row, {
+      status: "storyboard",
+      storyboard,
+      transcript: null,
+      audio_seconds: duration,
+      error_message: null,
+      harness_stage: "storyboard",
+    });
     return;
   }
   const r2 = r2Env();
@@ -194,8 +204,10 @@ export async function startEditorAnalysis(
 ): Promise<StartAnalysisResult> {
   const project = await loadProject(userId, projectId);
   if (!project) return { ok: false, code: "not_found" };
-  if (project.voiceover_mode !== "off" && project.audio_path && !dockerSandboxCreds()) return { ok: false, code: "not_configured" };
-  if (project.voiceover_mode !== "off" && project.audio_path && !editorAiKey()) return { ok: false, code: "not_configured" };
+  if (project.voiceover_mode !== "off" && project.audio_path && !dockerSandboxCreds())
+    return { ok: false, code: "not_configured" };
+  if (project.voiceover_mode !== "off" && project.audio_path && !editorAiKey())
+    return { ok: false, code: "not_configured" };
   const status = project.status;
   if (status === "queued" || status === "analyzing") return { ok: true, status };
   if (project.storyboard || !["uploaded", "failed"].includes(status))
@@ -236,8 +248,8 @@ export async function startEditorAnalysis(
 export interface EditorProjectDetail {
   voiceId: string | null;
   languageCode: "my" | "en";
-  voiceoverMode: Project['voiceover_mode'];
-  bgmMode: Project['bgm_mode'];
+  voiceoverMode: Project["voiceover_mode"];
+  bgmMode: Project["bgm_mode"];
   bgmVolumeDb: number;
   bgmPrompt: string | null;
   topicPrompt: string | null;
@@ -334,7 +346,10 @@ export async function getEditorProject(
         kind,
         createdAt: job?.created_at ?? null,
         updatedAt: job?.updated_at ?? null,
-        clipUrl: r2 && safeResult && kind === 'video' && job?.status === 'succeeded' ? presignGet(r2,safeResult,600) : null,
+        clipUrl:
+          r2 && safeResult && kind === "video" && job?.status === "succeeded"
+            ? presignGet(r2, safeResult, 600)
+            : null,
         previewUrl,
         previewType,
       };
@@ -352,19 +367,19 @@ export async function getEditorProject(
       : null;
   return {
     id: row.id,
-    voiceId: typeof row.harness_meta?.['voiceId']==='string'?row.harness_meta['voiceId']:null,
-    languageCode: row.harness_meta?.['languageCode']==='my'?'my':'en',
-    voiceoverMode: row.voiceover_mode ?? (row.audio_path ? 'upload' : 'off'),
-    bgmMode: row.bgm_mode ?? 'off',
-    bgmVolumeDb: row.bgm_volume_db ?? (row.voiceover_mode === 'off' ? -4 : -22),
+    voiceId: typeof row.harness_meta?.["voiceId"] === "string" ? row.harness_meta["voiceId"] : null,
+    languageCode: row.harness_meta?.["languageCode"] === "my" ? "my" : "en",
+    voiceoverMode: row.voiceover_mode ?? (row.audio_path ? "upload" : "off"),
+    bgmMode: row.bgm_mode ?? "off",
+    bgmVolumeDb: row.bgm_volume_db ?? (row.voiceover_mode === "off" ? -4 : -22),
     bgmPrompt: row.bgm_prompt,
     topicPrompt: row.topic_prompt,
-    audioPath: r2 && row.audio_path ? presignGet(r2, projectFile(row,'voice-over'),3600) : null,
-    bgmPath: r2 && row.bgm_path ? presignGet(r2, projectFile(row,'bgm'),3600) : null,
-    logoUrl: r2 && row.logo_path ? presignGet(r2, projectFile(row,'logo'),3600) : null,
-    subtitles: row.harness_meta?.['subtitles'] !== false,
-    logoOverlay: !!row.logo_path && row.harness_meta?.['logoOverlay'] !== false,
-    instrumental: row.harness_meta?.['instrumental'] !== false,
+    audioPath: r2 && row.audio_path ? presignGet(r2, projectFile(row, "voice-over"), 3600) : null,
+    bgmPath: r2 && row.bgm_path ? presignGet(r2, projectFile(row, "bgm"), 3600) : null,
+    logoUrl: r2 && row.logo_path ? presignGet(r2, projectFile(row, "logo"), 3600) : null,
+    subtitles: row.harness_meta?.["subtitles"] !== false,
+    logoOverlay: !!row.logo_path && row.harness_meta?.["logoOverlay"] !== false,
+    instrumental: row.harness_meta?.["instrumental"] !== false,
     brandColor: row.brand_color,
     aspectRatio: row.aspect_ratio,
     style: row.custom_style || editorStyleLabel(row.style),
@@ -383,7 +398,8 @@ export async function getEditorProject(
     scriptDraft: row.script_draft ?? null,
     storyboard: row.storyboard,
     sceneMode: row.scene_mode,
-    sceneModelKey: row.scene_jobs && !Array.isArray(row.scene_jobs) ? row.scene_jobs.modelKey : null,
+    sceneModelKey:
+      row.scene_jobs && !Array.isArray(row.scene_jobs) ? row.scene_jobs.modelKey : null,
     scenes,
     sceneItems,
     quote:
@@ -402,8 +418,15 @@ function validTiming(project: Project, storyboard: Storyboard, studio = false) {
   // A Studio outline owns its timeline. Recorded projects retain the original
   // duration guard unless the caller explicitly requests an edited timeline.
   if (studio) {
-    return (storyboard.scenes.at(-1)?.end ?? Infinity) <= MAX_AUDIO_SECONDS &&
-      storyboard.scenes.every((scene,i) => scene.start === (storyboard.scenes[i-1]?.end ?? 0) && scene.end > scene.start && !!scene.visualPrompt.trim());
+    return (
+      (storyboard.scenes.at(-1)?.end ?? Infinity) <= MAX_AUDIO_SECONDS &&
+      storyboard.scenes.every(
+        (scene, i) =>
+          scene.start === (storyboard.scenes[i - 1]?.end ?? 0) &&
+          scene.end > scene.start &&
+          !!scene.visualPrompt.trim(),
+      )
+    );
   }
   const saved = project.storyboard;
   if (!saved) {
@@ -488,9 +511,11 @@ export async function saveEditorStoryboard(
   if (progress?.active || progress?.review) return { ok: false } as const;
   const updated = await changeProject(project, {
     storyboard,
-    ...(studio && project.storyboard?.scenes.length !== storyboard.scenes.length ? {scene_jobs:null,scene_mode:null,result_path:null}:{}),
-    ...(studio && !project.audio_path ? {audio_seconds: storyboard.scenes.at(-1)!.end}:{}),
-    ...(studio ? {harness_meta:{...project.harness_meta,studioTimeline:true}}:{}),
+    ...(studio && project.storyboard?.scenes.length !== storyboard.scenes.length
+      ? { scene_jobs: null, scene_mode: null, result_path: null }
+      : {}),
+    ...(studio && !project.audio_path ? { audio_seconds: storyboard.scenes.at(-1)!.end } : {}),
+    ...(studio ? { harness_meta: { ...project.harness_meta, studioTimeline: true } } : {}),
     status: "storyboard",
     error_message: null,
   });

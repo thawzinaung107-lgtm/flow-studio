@@ -94,11 +94,16 @@ export async function changeProject(
 }
 
 export function projectFile(project: Project, name: "voice-over" | "logo" | "bgm") {
-  const path = name === "logo" ? project.logo_path : name === "bgm" ? project.bgm_path : project.audio_path;
-  const prefix = `${project.user_id}/editor/${project.id}/${name}.`;
-  if (!path?.startsWith(prefix) || !/^[a-z0-9]+$/.test(path.slice(prefix.length)) ||
-      (name === "bgm" && !/\.(mp3|wav|m4a|aac|ogg|flac)$/.test(path)) ||
-      (name === "voice-over" && !/\.(mp3|wav|m4a|aac|ogg|flac)$/.test(path)))
+  const path =
+    name === "logo" ? project.logo_path : name === "bgm" ? project.bgm_path : project.audio_path;
+  const prefix = `${project.user_id}/editor/${project.id}/`;
+  // Uploaded assets use legacy names; generated audio has a unique attempt UUID.
+  const uuid = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+  const filename =
+    name === "logo"
+      ? /^logo\.(jpg|png|webp)$/
+      : new RegExp(`^${name}(?:-${uuid})?\\.(mp3|wav|m4a|aac|ogg|flac)$`);
+  if (!path?.startsWith(prefix) || !filename.test(path.slice(prefix.length)))
     throw new Error("Invalid project file");
   return path;
 }

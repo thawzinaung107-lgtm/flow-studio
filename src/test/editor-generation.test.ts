@@ -692,25 +692,39 @@ describe("Editor model selection and quotes", () => {
       starterEnabled: false,
       ready: { topapiVideo: true, flowVideo: true },
       models: [
-        { ...models[1], model_key: "omni-1.2-flash", provider: "topapi", credits: 20, label: "TopAPI · Omni 1.2 Flash" },
+        {
+          ...models[1],
+          model_key: "omni-1.2-flash",
+          provider: "topapi",
+          credits: 20,
+          label: "TopAPI · Omni 1.2 Flash",
+        },
         { ...models[1], model_key: "video.omni-1.2-flash", label: "Flow2API · Omni Flash" },
       ],
     });
     const quotes = await sceneQuote(project as Project, null);
     expect(quotes.video?.models.map((model) => model.modelKey)).toEqual([
-      "video.omni-1.2-flash", "omni-1.2-flash",
+      "video.omni-1.2-flash",
+      "omni-1.2-flash",
     ]);
     expect(quotes.video?.models[1]).toMatchObject({
-      modelKey: "omni-1.2-flash", label: "Omni 1.2 Flash", perScene: 20, credits: 20,
+      modelKey: "omni-1.2-flash",
+      label: "Omni 1.2 Flash",
+      perScene: 20,
+      credits: 20,
     });
     const original = { ...project, status: "storyboard", scene_jobs: null };
     mocks.load.mockResolvedValueOnce(original).mockResolvedValue(null);
     mocks.change.mockResolvedValue(original);
-    expect(await generateScenes("owner", "project", "video", "rev1", 20, "omni-1.2-flash"))
-      .toMatchObject({ ok: true, total: 20 });
-    expect(mocks.change).toHaveBeenCalledWith(original, expect.objectContaining({
-      scene_jobs: expect.objectContaining({ modelKey: "omni-1.2-flash", perScene: 20 }),
-    }));
+    expect(
+      await generateScenes("owner", "project", "video", "rev1", 20, "omni-1.2-flash"),
+    ).toMatchObject({ ok: true, total: 20 });
+    expect(mocks.change).toHaveBeenCalledWith(
+      original,
+      expect.objectContaining({
+        scene_jobs: expect.objectContaining({ modelKey: "omni-1.2-flash", perScene: 20 }),
+      }),
+    );
   });
   it("applies allowance and reusable scene counts to each model quote", async () => {
     setup();

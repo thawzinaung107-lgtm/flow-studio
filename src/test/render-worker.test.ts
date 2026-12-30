@@ -151,3 +151,27 @@ it("stops a silent worker after checking storage and never publishes an old MP4"
   expect(m.head).toHaveBeenCalled();
   expect(m.save).toHaveBeenCalledWith(project, expect.objectContaining({ health: "reconnecting" }));
 });
+it("contains worker deletion failures during cleanup and allows a later recovery", async () => {
+  const w = worker();
+  const box = { delete: vi.fn().mockResolvedValue(undefined) };
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  m.load.mockResolvedValue(null);
+  m.get.mockResolvedValue(box);
+  m.remove
+    .mockResolvedValueOnce({ error: Error("database unavailable") })
+    .mockResolvedValue({ error: null });
+  await expect(followRender(w, vi.fn(), vi.fn())).resolves.toBeUndefined();
+  expect(warn).toHaveBeenCalledWith("[editor] cleanup pending", w.project_id);
+  await followRender(w, vi.fn(), vi.fn());
+  expect(m.remove).toHaveBeenCalledTimes(2);
+  expect(box.delete).toHaveBeenCalledTimes(2);
+});
+it("removes the worker after its sandbox is already gone", async () => {
+  const w = worker();
+  const box = { delete: vi.fn().mockRejectedValue({ status: 404 }) };
+  m.load.mockResolvedValue(null);
+  m.get.mockResolvedValue(box);
+  m.remove.mockResolvedValue({ error: null });
+  await expect(followRender(w, vi.fn(), vi.fn())).resolves.toBeUndefined();
+  expect(m.remove).toHaveBeenCalledWith("attempt_id", w.attempt_id);
+});

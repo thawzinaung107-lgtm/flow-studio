@@ -526,7 +526,8 @@ def main():
     inputs = ["-i", joined]
     out_total = total + 0.5
     out_frames = total_frames + round(0.5 * FPS)
-    filters = [f"[0:v]{caption_filter(ass, font_dir)},trim=end_frame={total_frames},setpts=N/30/TB,tpad=stop_mode=clone:stop_duration=0.5[v0]"]
+    tail_frames = out_frames - total_frames
+    filters = [f"[0:v]{caption_filter(ass, font_dir)},trim=end_frame={total_frames},tpad=stop_mode=clone:stop={tail_frames},setpts=N/30/TB[v0]"]
     last = "[v0]"
     next_input_idx = 1
     if audio:

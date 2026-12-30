@@ -1,8 +1,18 @@
+import { voiceSettings } from "./voice-catalog.server";
+import { createVibiTts } from "./vibi-tts.server";
+import { reserveHarnessAttempt } from "./harness-rate-guard.server";
 // Audio-Driven Video Editor projects. Media uploads go browser -> R2 directly on
 // short-lived presigned PUT links issued here; the server verifies each object
 // landed (HEAD) before a project counts as uploaded. Analysis (GPT-6.3 Astra)
 // is wired separately and reports not_configured until EDITOR_AI_API_KEY is set.
-import { loadProject, changeProject, db, projectFile, projectReferences, type Project as Row } from "./editor-project.server";
+import {
+  loadProject,
+  changeProject,
+  db,
+  projectFile,
+  projectReferences,
+  type Project as Row,
+} from "./editor-project.server";
 import {
   AUDIO_MIME_EXT,
   IMAGE_MIME_EXT,
@@ -14,7 +24,7 @@ import {
   type EditorStyleId,
 } from "../editor";
 import { dockerSandboxCreds, editorAiKey, r2Env } from "./env.server";
-import { presignPut, r2Head } from "./r2.server";
+import { presignPut, r2Head, r2Put } from "./r2.server";
 
 const UPLOAD_LINK_SECONDS = 900;
 
@@ -133,7 +143,10 @@ export async function confirmEditorUploads(
   const row = data as Row;
   if (row.status !== "draft") return { ok: true };
 
-  const paths = [...(row.audio_path && row.voiceover_mode !== "off" ? [projectFile(row, "voice-over")] : []), ...projectReferences(row)];
+  const paths = [
+    ...(row.audio_path && row.voiceover_mode !== "off" ? [projectFile(row, "voice-over")] : []),
+    ...projectReferences(row),
+  ];
   if (row.logo_path) paths.push(projectFile(row, "logo"));
   for (const path of paths) {
     const size = await r2Head(r2, path);
@@ -226,63 +239,208 @@ export async function createHarnessProject(userId: string, input: HarnessCreateI
     if (!input.audio) return { ok: false as const, code: "invalid_input" };
     const made = await createEditorProject(userId, { ...input, audio: input.audio });
     if (!made.ok) return made;
-    await db.from("editor_projects").update({ voiceover_mode: "upload", bgm_mode: input.bgmMode, topic_prompt: input.topicPrompt?.slice(0,2000) ?? null, bgm_prompt: input.bgmPrompt?.slice(0,300) ?? null }).eq("id", made.projectId).eq("user_id",userId);
+    await db
+      .from("editor_projects")
+      .update({
+        voiceover_mode: "upload",
+        bgm_mode: input.bgmMode,
+        topic_prompt: input.topicPrompt?.slice(0, 2000) ?? null,
+        bgm_prompt: input.bgmPrompt?.slice(0, 300) ?? null,
+      })
+      .eq("id", made.projectId)
+      .eq("user_id", userId);
     return made;
   }
-  const r2 = r2Env(); if (!r2) return { ok:false as const, code:"storage_not_configured" };
-  if (input.logo) { const e=checkFile(input.logo,IMAGE_MIME_EXT,MAX_BRAND_IMAGE_BYTES); if(e)return {ok:false as const,code:e}; }
-  const refs=(input.references??[]).slice(0,MAX_REFERENCES); for(const r of refs){const e=checkFile(r,IMAGE_MIME_EXT,MAX_BRAND_IMAGE_BYTES);if(e)return {ok:false as const,code:e};}
-  const id=crypto.randomUUID(),base=`${userId}/editor/${id}`,logoPath=input.logo?`${base}/logo.${IMAGE_MIME_EXT[input.logo.mime]}`:null;
-  const referencePaths=refs.map((r,i)=>`${base}/reference-${i+1}.${IMAGE_MIME_EXT[r.mime]}`);
-  const {error}=await db.from("editor_projects").insert({id,user_id:userId,title:(input.topicPrompt||"Untitled video").slice(0,80),style:input.style,custom_style:input.customStyle?.slice(0,500)||null,aspect_ratio:input.aspectRatio,brand_color:input.brandColor||null,audio_path:null,audio_bytes:0,audio_seconds:null,logo_path:logoPath,reference_paths:referencePaths,status:"uploaded",voiceover_mode:input.voiceoverMode,bgm_mode:input.bgmMode,bgm_volume_db:input.voiceoverMode==="off"?-4:-22,topic_prompt:input.topicPrompt?.slice(0,2000)??null,bgm_prompt:input.bgmPrompt?.slice(0,300)??null});
-  if(error)throw new Error("The project could not be saved");
-  const uploads:Array<{kind:"logo"|"reference";index:number;url:string}>=[];if(logoPath)uploads.push({kind:"logo",index:0,url:presignPut(r2,logoPath,UPLOAD_LINK_SECONDS)});referencePaths.forEach((p,index)=>uploads.push({kind:"reference",index,url:presignPut(r2,p,UPLOAD_LINK_SECONDS)}));
-  return {ok:true as const,projectId:id,uploads};
+  const r2 = r2Env();
+  if (!r2) return { ok: false as const, code: "storage_not_configured" };
+  if (input.logo) {
+    const e = checkFile(input.logo, IMAGE_MIME_EXT, MAX_BRAND_IMAGE_BYTES);
+    if (e) return { ok: false as const, code: e };
+  }
+  const refs = (input.references ?? []).slice(0, MAX_REFERENCES);
+  for (const r of refs) {
+    const e = checkFile(r, IMAGE_MIME_EXT, MAX_BRAND_IMAGE_BYTES);
+    if (e) return { ok: false as const, code: e };
+  }
+  const id = crypto.randomUUID(),
+    base = `${userId}/editor/${id}`,
+    logoPath = input.logo ? `${base}/logo.${IMAGE_MIME_EXT[input.logo.mime]}` : null;
+  const referencePaths = refs.map((r, i) => `${base}/reference-${i + 1}.${IMAGE_MIME_EXT[r.mime]}`);
+  const { error } = await db.from("editor_projects").insert({
+    id,
+    user_id: userId,
+    title: (input.topicPrompt || "Untitled video").slice(0, 80),
+    style: input.style,
+    custom_style: input.customStyle?.slice(0, 500) || null,
+    aspect_ratio: input.aspectRatio,
+    brand_color: input.brandColor || null,
+    audio_path: null,
+    audio_bytes: 0,
+    audio_seconds: null,
+    logo_path: logoPath,
+    reference_paths: referencePaths,
+    status: "uploaded",
+    voiceover_mode: input.voiceoverMode,
+    bgm_mode: input.bgmMode,
+    bgm_volume_db: input.voiceoverMode === "off" ? -4 : -22,
+    topic_prompt: input.topicPrompt?.slice(0, 2000) ?? null,
+    bgm_prompt: input.bgmPrompt?.slice(0, 300) ?? null,
+  });
+  if (error) throw new Error("The project could not be saved");
+  const uploads: Array<{ kind: "logo" | "reference"; index: number; url: string }> = [];
+  if (logoPath)
+    uploads.push({ kind: "logo", index: 0, url: presignPut(r2, logoPath, UPLOAD_LINK_SECONDS) });
+  referencePaths.forEach((p, index) =>
+    uploads.push({ kind: "reference", index, url: presignPut(r2, p, UPLOAD_LINK_SECONDS) }),
+  );
+  return { ok: true as const, projectId: id, uploads };
 }
 
-export async function uploadProjectBgm(userId:string, projectId:string, file:EditorUploadFile) {
- const r2=r2Env();if(!r2)return {ok:false as const,code:"unavailable"};const allowed={"audio/mpeg":"mp3","audio/wav":"wav","audio/mp4":"m4a","audio/aac":"aac","audio/ogg":"ogg"};const err=checkFile(file,allowed,MAX_AUDIO_BYTES);if(err)return {ok:false as const,code:err};const project=await db.from("editor_projects").select("id,user_id,status").eq("id",projectId).eq("user_id",userId).maybeSingle();if(project.error||!project.data)return {ok:false as const,code:"not_found"};const path=`${userId}/editor/${projectId}/bgm.${allowed[file.mime as keyof typeof allowed]}`;return {ok:true as const,url:presignPut(r2,path,UPLOAD_LINK_SECONDS),path,bytes:file.bytes};
+export async function uploadProjectBgm(userId: string, projectId: string, file: EditorUploadFile) {
+  const r2 = r2Env();
+  if (!r2) return { ok: false as const, code: "unavailable" };
+  const allowed = {
+    "audio/mpeg": "mp3",
+    "audio/wav": "wav",
+    "audio/mp4": "m4a",
+    "audio/aac": "aac",
+    "audio/ogg": "ogg",
+  };
+  const err = checkFile(file, allowed, MAX_AUDIO_BYTES);
+  if (err) return { ok: false as const, code: err };
+  const project = await db
+    .from("editor_projects")
+    .select("id,user_id,status")
+    .eq("id", projectId)
+    .eq("user_id", userId)
+    .maybeSingle();
+  if (project.error || !project.data) return { ok: false as const, code: "not_found" };
+  const path = `${userId}/editor/${projectId}/bgm.${allowed[file.mime as keyof typeof allowed]}`;
+  return {
+    ok: true as const,
+    url: presignPut(r2, path, UPLOAD_LINK_SECONDS),
+    path,
+    bytes: file.bytes,
+  };
 }
 
-export async function confirmProjectBgmUpload(userId:string,projectId:string,bytes:number,mime='audio/mpeg') {
- const r2=r2Env(); const project=await loadProject(userId,projectId);
- const ext=mime==='audio/aac'?'aac':AUDIO_MIME_EXT[mime];
- if(!project || !r2 || !ext || !['mp3','wav','m4a','aac','ogg'].includes(ext))return {ok:false as const,code:'invalid_input'};
- const path=`${userId}/editor/${projectId}/bgm.${ext}`;
- if(bytes<=0||bytes>MAX_AUDIO_BYTES||await r2Head(r2,path)!==bytes)return {ok:false as const,code:'upload_incomplete'};
- return {ok:!!await changeProject(project,{bgm_path:path,bgm_mode:'upload'})};
+export async function confirmProjectBgmUpload(
+  userId: string,
+  projectId: string,
+  bytes: number,
+  mime = "audio/mpeg",
+) {
+  const r2 = r2Env();
+  const project = await loadProject(userId, projectId);
+  const ext = mime === "audio/aac" ? "aac" : AUDIO_MIME_EXT[mime];
+  if (!project || !r2 || !ext || !["mp3", "wav", "m4a", "aac", "ogg"].includes(ext))
+    return { ok: false as const, code: "invalid_input" };
+  const path = `${userId}/editor/${projectId}/bgm.${ext}`;
+  if (bytes <= 0 || bytes > MAX_AUDIO_BYTES || (await r2Head(r2, path)) !== bytes)
+    return { ok: false as const, code: "upload_incomplete" };
+  return { ok: !!(await changeProject(project, { bgm_path: path, bgm_mode: "upload" })) };
 }
-export async function studioUpload(userId:string,input:{projectId:string;kind:'logo'|'voice-over';file:EditorUploadFile;confirm:boolean;revision:string}){
- const r2=r2Env();const project=await loadProject(userId,input.projectId);const logo=input.kind==='logo';const types=logo?IMAGE_MIME_EXT:AUDIO_MIME_EXT;
- if(!r2||!project||project.updated_at!==input.revision||!['uploaded','storyboard','failed','done'].includes(project.status)||checkFile(input.file,types,logo?MAX_BRAND_IMAGE_BYTES:MAX_AUDIO_BYTES))return {ok:false as const};
- const path=`${userId}/editor/${project.id}/${input.kind}.${types[input.file.mime]}`;
- if(!input.confirm)return {ok:true as const,url:presignPut(r2,path,UPLOAD_LINK_SECONDS)};
- if(await r2Head(r2,path)!==input.file.bytes)return {ok:false as const};
- return {ok:!!await changeProject(project,logo?{logo_path:path,harness_meta:{...project.harness_meta,logoOverlay:true}}:{audio_path:path,audio_bytes:input.file.bytes,audio_seconds:null,transcript:null,voiceover_mode:'upload'})};
+export async function studioUpload(
+  userId: string,
+  input: {
+    projectId: string;
+    kind: "logo" | "voice-over";
+    file: EditorUploadFile;
+    confirm: boolean;
+    revision: string;
+  },
+) {
+  const r2 = r2Env();
+  const project = await loadProject(userId, input.projectId);
+  const logo = input.kind === "logo";
+  const types = logo ? IMAGE_MIME_EXT : AUDIO_MIME_EXT;
+  if (
+    !r2 ||
+    !project ||
+    project.updated_at !== input.revision ||
+    !["uploaded", "storyboard", "failed", "done"].includes(project.status) ||
+    checkFile(input.file, types, logo ? MAX_BRAND_IMAGE_BYTES : MAX_AUDIO_BYTES)
+  )
+    return { ok: false as const };
+  const path = `${userId}/editor/${project.id}/${input.kind}.${types[input.file.mime]}`;
+  if (!input.confirm) return { ok: true as const, url: presignPut(r2, path, UPLOAD_LINK_SECONDS) };
+  if ((await r2Head(r2, path)) !== input.file.bytes) return { ok: false as const };
+  return {
+    ok: !!(await changeProject(
+      project,
+      logo
+        ? { logo_path: path, harness_meta: { ...project.harness_meta, logoOverlay: true } }
+        : {
+            audio_path: path,
+            audio_bytes: input.file.bytes,
+            audio_seconds: null,
+            transcript: null,
+            voiceover_mode: "upload",
+          },
+    )),
+  };
 }
-export {editorVoices as listEditorVoices} from './voice-catalog.server';
-export async function generateProjectVoiceover(userId:string,projectId:string,script:string,voiceId?:string,languageCode?:'my'|'en'){
- const {voiceSettings}=await import('./voice-catalog.server');
- const {createVibiTts}=await import('./vibi-tts.server');
- const {r2Put}=await import('./r2.server');
- const project=await loadProject(userId,projectId);
- if(!project)return {ok:false as const,code:'not_found'};
- const settings=await voiceSettings();
- const selected=voiceId?.trim()||settings.defaultVoiceId;
- const unavailable={ok:false as const,code:'unavailable'};
- if(!settings.enabled||!settings.apiKey||!selected)return unavailable;
- const api=createVibiTts({apiKey:settings.apiKey});
- const history=await api.createTask({voiceId:selected,text:script.slice(0,20000),modelId:settings.modelId,...(languageCode?{languageCode}:{})});
- if(!history)return unavailable;
- let result=await api.getTask(history);
- for(let n=0;n<60&&result.state==='pending';n++){
- await new Promise(r=>setTimeout(r,2000));result=await api.getTask(history);
- }
- if(result.state!=='completed')return {ok:false as const,code:result.state==='failed'?'generation_failed':'pending_review'};
- const bytes=await api.downloadAudio(result.audioUrl);const r2=r2Env();
- if(!bytes||!r2)return unavailable;
- const path=`${userId}/editor/${projectId}/voice-over.mp3`;
- if(!await r2Put(r2,path,bytes,'audio/mpeg'))return unavailable;
- const updated=await changeProject(project,{audio_path:path,audio_bytes:bytes.length,audio_seconds:result.seconds,script_draft:script.slice(0,20000),voiceover_mode:'ai',harness_meta:{...project.harness_meta,voiceId:selected,languageCode:languageCode??'en'}});
- return updated?{ok:true as const}:{ok:false as const,code:'project_changed'};
+export { editorVoices as listEditorVoices } from "./voice-catalog.server";
+export async function generateProjectVoiceover(
+  userId: string,
+  projectId: string,
+  script: string,
+  voiceId?: string,
+  languageCode?: "my" | "en",
+) {
+  const project = await loadProject(userId, projectId);
+  if (!project) return { ok: false as const, code: "not_found" };
+  const guard = await reserveHarnessAttempt(userId, "vo");
+  if (!guard.ok) return guard;
+  const settings = await voiceSettings();
+  const selected = voiceId?.trim() || settings.defaultVoiceId;
+  const unavailable = { ok: false as const, code: "unavailable" };
+  if (!settings.enabled || !settings.apiKey || !selected) return unavailable;
+  const api = createVibiTts({ apiKey: settings.apiKey });
+  const history = await api.createTask({
+    voiceId: selected,
+    text: script.slice(0, 20000),
+    modelId: settings.modelId,
+    ...(languageCode ? { languageCode } : {}),
+  });
+  if (!history) return unavailable;
+  let result = await api.getTask(history);
+  for (let n = 0; n < 60 && result.state === "pending"; n++) {
+    await new Promise((r) => setTimeout(r, 2000));
+    result = await api.getTask(history);
+  }
+  if (result.state !== "completed")
+    return {
+      ok: false as const,
+      code: result.state === "failed" ? "generation_failed" : "pending_review",
+    };
+  const bytes = await api.downloadAudio(result.audioUrl);
+  const r2 = r2Env();
+  if (!bytes || !r2) return unavailable;
+  const path = `${userId}/editor/${projectId}/voice-over-${crypto.randomUUID()}.mp3`;
+  if (!(await r2Put(r2, path, bytes, "audio/mpeg"))) return unavailable;
+  const updated = await changeProject(project, {
+    audio_path: path,
+    audio_bytes: bytes.length,
+    audio_seconds: result.seconds,
+    script_draft: script.slice(0, 20000),
+    voiceover_mode: "ai",
+    harness_meta: {
+      ...project.harness_meta,
+      voiceId: selected,
+      languageCode: languageCode ?? "en",
+    },
+  });
+  return updated ? { ok: true as const } : { ok: false as const, code: "conflict" };
+}
+
+/** Authenticated callers must pass the session user, never a client-supplied id. */
+export async function generateGuardedHarnessPlan(
+  userId: string,
+  input: Parameters<typeof import("./editor-llm.server").generateHarnessPlan>[0],
+) {
+  const guard = await reserveHarnessAttempt(userId, "plan");
+  if (!guard.ok) return guard;
+  const { generateHarnessPlan } = await import("./editor-llm.server");
+  return generateHarnessPlan(input);
 }
