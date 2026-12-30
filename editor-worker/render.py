@@ -253,9 +253,7 @@ def caption_pages(text, limit, start, end):
         yield left, start + (end-start) * offset / total, page
 
 
-def timed_caption_pages(text, limit, start, end, segments):
-    pages = list(caption_pages(text, limit, 0, 1))
-    windows = []
+def transcript_windows(segments):
     for segment in segments or []:
         if not isinstance(segment, dict):
             continue
@@ -263,6 +261,13 @@ def timed_caption_pages(text, limit, start, end, segments):
         if (not isinstance(a, (int, float)) or not isinstance(b, (int, float))
                 or not math.isfinite(a) or not math.isfinite(b) or b <= a):
             continue
+        yield a, b
+
+
+def timed_caption_pages(text, limit, start, end, segments):
+    pages = list(caption_pages(text, limit, 0, 1))
+    windows = []
+    for a, b in transcript_windows(segments):
         a, b = max(start, a), min(end, b)
         if b > a:
             windows.append((a, b))
@@ -331,9 +336,60 @@ def caption_filter(path, fonts_dir=FONT_DIR):
 
 
 FPS = 30
+VO_TOLERANCE = 0.15
 OVERLAP = 11
 COLOR_ARGS = ["-color_range", "tv", "-colorspace", "bt709",
               "-color_primaries", "bt709", "-color_trc", "bt709"]
+
+
+def rescale_scenes_to_duration(scenes, target_duration):
+    """Shorten a continuous plan, keeping the original if it cannot fit safely."""
+    if not scenes or isinstance(target_duration, bool):
+        return scenes
+    try:
+        target_duration = float(target_duration)
+        current_end = float(scenes[-1]["end"])
+        if (not math.isfinite(target_duration) or not math.isfinite(current_end)
+                or target_duration < len(scenes) / FPS or current_end <= target_duration + VO_TOLERANCE):
+            return scenes
+        lengths = []
+        previous = 0.0
+        for scene in scenes:
+            end = float(scene["end"])
+            if not math.isfinite(end) or end <= previous or float(scene["start"]) != previous:
+                return scenes
+            lengths.append(end - previous)
+            previous = end
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return scenes
+
+    scale = target_duration / current_end
+    frame = 1 / FPS
+    constrained = min(lengths) * scale < frame
+    if constrained:
+        # Pin the shortest scenes to one frame, sharing the remaining time
+        # proportionally among the others. At least one scene always fits.
+        remaining = current_end
+        for count, length in enumerate(sorted(lengths), 1):
+            if length * scale >= frame or count == len(scenes):
+                break
+            remaining -= length
+            scale = (target_duration - count / FPS) / remaining
+
+    scaled = []
+    start = 0.0
+    for i, (scene, length) in enumerate(zip(scenes, lengths)):
+        if i == len(scenes) - 1:
+            end = target_duration
+        elif constrained:
+            end = start + max(frame, length * scale)
+        else:
+            end = float(scene["end"]) * scale
+        if end - start < frame - 1e-12:  # Unrepresentable boundary at extreme magnitudes.
+            return scenes
+        scaled.append({**scene, "start": start, "end": end})
+        start = end
+    return scaled
 
 
 def scene_plan(scenes, duration):
@@ -485,7 +541,15 @@ def main():
     if audio_url:
         audio = f"{work}/audio"
         download(audio_url, audio)
-        duration = max(scene_duration, audio_duration(audio, scene_duration))
+        vo_duration = audio_duration(audio, scene_duration)
+        duration = max(scene_duration, vo_duration)
+        cutoff = vo_duration + VO_TOLERANCE
+        if scene_duration > cutoff:
+            windows = transcript_windows(manifest.get("transcriptSegments"))
+            if not any(end > cutoff for _, end in windows):
+                scenes = manifest["scenes"] = rescale_scenes_to_duration(scenes, vo_duration)
+                # If a frame per scene won't fit, the helper preserves the original plan.
+                duration = float(scenes[-1]["end"])
     else:
         duration = scene_duration
     lengths, transitions = scene_plan(scenes, duration)

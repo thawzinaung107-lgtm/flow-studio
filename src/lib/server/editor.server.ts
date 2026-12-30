@@ -393,6 +393,29 @@ export async function studioUpload(
   };
 }
 export { editorVoices as listEditorVoices } from "./voice-catalog.server";
+
+function voiceoverStoryboard(storyboard: Row["storyboard"], seconds: number | null) {
+  if (!storyboard?.scenes?.length || seconds == null || !Number.isFinite(seconds) || seconds <= 0)
+    return;
+  const total = storyboard.scenes.at(-1)!.end;
+  if (!Number.isFinite(total) || total <= 0 || (seconds <= total + 0.15 && total <= seconds + 0.15))
+    return;
+
+  const scenes: typeof storyboard.scenes = [];
+  let start = 0;
+  for (const [i, scene] of storyboard.scenes.entries()) {
+    const end =
+      i === storyboard.scenes.length - 1
+        ? seconds
+        : Math.round((scene.end / total) * seconds * 100) / 100;
+    // Skip the entire edit if centisecond rounding would collapse a scene.
+    if (!Number.isFinite(end) || end <= start || end > seconds) return;
+    scenes.push({ ...scene, start, end });
+    start = end;
+  }
+  return { ...storyboard, scenes };
+}
+
 export async function generateProjectVoiceover(
   userId: string,
   projectId: string,
@@ -436,10 +459,12 @@ export async function generateProjectVoiceover(
   if (!bytes || !r2) return unavailable;
   const path = `${userId}/editor/${projectId}/voice-over-${crypto.randomUUID()}.mp3`;
   if (!(await r2Put(r2, path, bytes, "audio/mpeg"))) return unavailable;
+  const storyboard = voiceoverStoryboard(project.storyboard, result.seconds);
   const updated = await changeProject(project, {
     audio_path: path,
     audio_bytes: bytes.length,
     audio_seconds: result.seconds,
+    ...(storyboard && { storyboard }),
     script_draft: script.slice(0, 20000),
     voiceover_mode: "ai",
     harness_meta: {

@@ -13,7 +13,8 @@ from unittest.mock import patch
 
 from render import (ass_text, caption_filter, caption_pages, ink_for, write_captions,
                     ensure_font, timed_caption_pages, motion_filter, scene_plan, join_scenes,
-                    audio_duration, run, OVERLAP, Progress, audio_filter_plan)
+                    audio_duration, run, FPS, OVERLAP, Progress, audio_filter_plan,
+                    rescale_scenes_to_duration)
 from transcribe import piece_boundaries
 
 
@@ -38,6 +39,44 @@ class EditorTests(unittest.TestCase):
         scenes = [{"start": 0, "end": 1.1}, {"start": 1.1, "end": 2.37}, {"start": 2.37, "end": 4.0}]
         lengths, _ = scene_plan(scenes, 4.0)
         self.assertEqual(sum(lengths), round(4.0 * 30))
+
+    def test_rescale_preserves_proportions_and_only_shortens_significant_drift(self):
+        scenes = [{"start": 0, "end": 7, "motion": "pan left"},
+                  {"start": 7, "end": 20}, {"start": 20, "end": 30}]
+        scaled = rescale_scenes_to_duration(scenes, 25.81)
+        self.assertEqual(scaled[0]["motion"], "pan left")
+        self.assertEqual(scaled[0]["start"], 0)
+        self.assertEqual(scaled[-1]["end"], 25.81)
+        for i in (1, 2):
+            self.assertEqual(scaled[i]["start"], scaled[i-1]["end"])
+            self.assertAlmostEqual(scaled[i]["start"], scenes[i]["start"] * 25.81 / 30)
+        self.assertEqual(scenes[-1]["end"], 30)
+        for target in (29.85, 29.9, 30, 31, 0, -1, None, "bad", float("nan"), float("inf"), 0.09):
+            with self.subTest(target=target):
+                self.assertIs(rescale_scenes_to_duration(scenes, target), scenes)
+        self.assertEqual(rescale_scenes_to_duration(scenes, 29.849)[-1]["end"], 29.849)
+        for invalid in ([], [{}], [{"start": 0, "end": float("inf")}],
+                        [{"start": 0, "end": 4}, {"start": 4, "end": 3}]):
+            self.assertIs(rescale_scenes_to_duration(invalid, 2), invalid)
+
+    def test_rescale_reserves_frames_and_redistributes_remaining_time(self):
+        bounds = [0, 0.01, 10.01, 30.01, 30.02]
+        scenes = [{"start": a, "end": b} for a, b in zip(bounds, bounds[1:])]
+        for target in (1, len(scenes) / FPS):
+            scaled = rescale_scenes_to_duration(scenes, target)
+            self.assertEqual(scaled[0]["start"], 0)
+            self.assertEqual(scaled[-1]["end"], target)
+            for left, right in zip(scaled, scaled[1:]):
+                self.assertEqual(left["end"], right["start"])
+            lengths = [s["end"] - s["start"] for s in scaled]
+            self.assertGreaterEqual(min(lengths), 1 / FPS - 1e-12)
+            self.assertAlmostEqual(lengths[0], 1 / FPS)
+            self.assertAlmostEqual(lengths[-1], 1 / FPS)
+            if target == 1:
+                self.assertAlmostEqual(lengths[2], 2 * lengths[1])
+            frames, _ = scene_plan(scaled, target)
+            self.assertEqual(sum(frames), round(target * FPS))
+            self.assertGreaterEqual(min(frames), 1)
 
     def test_myanmar_ascii_caption_keeps_digits_punctuation(self):
         text = ass_text("မြန်မာ 123: 45, - ABC.")
@@ -237,6 +276,66 @@ class EditorTests(unittest.TestCase):
                 with self.assertRaises(subprocess.CalledProcessError):
                     join_scenes(paths, [40, 40], [True], d)
             self.assertTrue(all(Path(path).exists() for path in paths))
+
+    def render_timing(self, root, cut, end, voice=None, segments=None):
+        scenes = []
+        for start, stop, color, text in [(0, cut, 0, "first"), (cut, end, 255, "last")]:
+            image = root / f"{text}.ppm"
+            image.write_bytes(b"P6\n64 64\n255\n" + bytes([color]) * (64 * 64 * 3))
+            scenes.append({"start": start, "end": stop, "narration": text, "onScreenText": "title",
+                           "assetUrl": image.as_uri(), "assetKind": "image"})
+        manifest = {"width": 160, "height": 120, "duration": end, "scenes": scenes,
+                    "transcriptSegments": segments, "heartbeat": True}
+        if voice is not None:
+            audio = root / "voice.wav"
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"sine=duration={voice}",
+                            str(audio)], check=True)
+            manifest["audioUrl"] = audio.as_uri()
+        source, output = root / "manifest.json", root / "output.mp4"
+        source.write_text(json.dumps(manifest))
+        result = subprocess.run([sys.executable, str(Path(__file__).with_name("render.py")),
+                                 str(source), str(output)], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr[-4000:])
+        streams = json.loads(subprocess.check_output([
+            "ffprobe", "-v", "error", "-show_entries", "stream=codec_type,duration", "-of", "json", str(output)
+        ]))["streams"]
+        durations = {s["codec_type"]: float(s["duration"]) for s in streams}
+        return output, durations, Path("/tmp/render/subs.ass").read_text()
+
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "requires ffmpeg")
+    def test_short_voiceover_retimes_cuts_captions_and_titles_before_hold(self):
+        with tempfile.TemporaryDirectory() as d:
+            output, durations, captions = self.render_timing(Path(d), 10, 30, 6)
+            self.assertIn("0:00:00.00,0:00:02.00,Default,first", captions)
+            self.assertIn("0:00:02.00,0:00:06.00,Default,last", captions)
+            self.assertIn("0:00:02.00,0:00:06.00,Title,title", captions)
+            self.assertAlmostEqual(durations["video"], 6.5, delta=1 / FPS)
+            self.assertAlmostEqual(durations["audio"], 6, delta=0.04)
+            self.assertLess(durations["video"] - durations["audio"], 0.6)
+            # Sample outside the text and crossfade to check the actual cut, not just the ASS.
+            for time, expected in [(1.9, 0), (2.5, 255)]:
+                pixels = subprocess.check_output([
+                    "ffmpeg", "-v", "error", "-ss", str(time), "-i", str(output), "-vf", "crop=4:4:0:0",
+                    "-frames:v", "1", "-pix_fmt", "gray", "-f", "rawvideo", "-"])
+                self.assertAlmostEqual(pixels[0], expected, delta=5)
+            silence = subprocess.run([
+                "ffmpeg", "-hide_banner", "-i", str(output), "-vn", "-af", "silencedetect=n=-50dB:d=1",
+                "-f", "null", "-"], check=True, capture_output=True, text=True)
+            self.assertNotIn("silence_start", silence.stderr)
+
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "requires ffmpeg")
+    def test_render_preserves_longer_voice_no_voice_and_explicit_transcript_times(self):
+        for voice, segments, duration, last_caption in [
+            (None, [], 3.5, "0:00:01.00,0:00:03.00"),
+            (3.6, [], 4.1, "0:00:01.00,0:00:03.00"),
+            (2.85, [], 3.5, "0:00:01.00,0:00:03.00"),
+            (1.5, [{"start": 2.1, "end": 2.8}], 3.5, "0:00:02.10,0:00:02.80"),
+            (1.5, [{"start": 0.7, "end": 1.4}], 2, "0:00:00.70,0:00:01.40"),
+        ]:
+            with self.subTest(voice=voice, segments=segments), tempfile.TemporaryDirectory() as d:
+                _, durations, captions = self.render_timing(Path(d), 1, 3, voice, segments)
+                self.assertAlmostEqual(durations["video"], duration, delta=1 / FPS)
+                self.assertIn(f"{last_caption},Default,last", captions)
 
     @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "requires ffmpeg")
     def test_end_to_end_audio_hold_and_logo(self):
