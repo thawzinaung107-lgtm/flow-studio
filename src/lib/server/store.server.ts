@@ -1,3 +1,10 @@
+import {
+  generateMuseImage,
+  createMuseVideo,
+  pollMuseVideo,
+  downloadMuseMedia,
+  resolveMuse2ApiConfig,
+} from "./muse2api.server";
 import { motionLink } from "./premium-files.server";
 import {
   premiumReady,
@@ -261,8 +268,22 @@ async function upload(job: JobRow, media: MediaBytes): Promise<SaveResult> {
 }
 
 const media: MediaSink = {
+  async saveBytes(job, bytes) {
+    return upload(job, validateBytes(bytes, job.kind as MediaKind));
+  },
   async saveFromUrl(job, url, extraHosts) {
     const kind = job.kind as MediaKind;
+    if (job.provider === "muse2api") {
+      const config = await resolveMuse2ApiConfig();
+      if (!config)
+        return {
+          ok: false,
+          code: "muse_unconfigured",
+          message: "Generation media unavailable",
+          transient: true,
+        };
+      return upload(job, await downloadMuseMedia(url, { baseUrl: config.baseUrl, kind }));
+    }
     // The allowlist follows the provider that made the job, never the kind alone.
     const allowedHosts =
       job.provider === "jcsdo"
@@ -326,11 +347,19 @@ export async function runWorkerOnce(): Promise<TickReport & { heartbeats: number
   // Dashboard keys are on hold for Vault; keep the original environment credential path.
   const key = await currentTopApiKey();
   const recovery = jcsdoConfig();
+  const museConfig = await resolveMuse2ApiConfig().catch(() => null);
   const deps: WorkerDeps = {
     premium: premiumReady()
       ? { motionLink, submit: premiumSubmit, poll: (id, model) => premiumPoll(id, fetch, model) }
       : null,
     jcsdo: recovery ? createJcsdo(recovery) : null,
+    muse2api: museConfig
+      ? {
+          generateImage: (request) => generateMuseImage(request, { config: museConfig }),
+          createVideo: (request) => createMuseVideo(request, { config: museConfig }),
+          pollVideo: (id) => pollMuseVideo(id, { config: museConfig }),
+        }
+      : null,
     store,
     inputs,
     topapi: key ? createTopApi({ apiKey: key }) : null,

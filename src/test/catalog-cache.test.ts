@@ -48,3 +48,16 @@ it("does not let a pre-save read replace the new price", async () => {
   invalidatePublicCatalog();
   expect(await load()).toBe(55);
 });
+
+it("isolates Studio and editor catalogs while invalidating both after admin changes", async () => {
+  const studioRead = vi.fn().mockResolvedValue(["existing-model"]);
+  const editorRead = vi.fn().mockResolvedValue(["existing-model", "muse.image", "muse.video"]);
+  const studio = cachePublicCatalog(studioRead);
+  const editor = cachePublicCatalog(editorRead);
+  expect(await editor()).toContain("muse.image");
+  expect(await studio()).toEqual(["existing-model"]);
+  invalidatePublicCatalog();
+  await Promise.all([studio(), editor()]);
+  expect(studioRead).toHaveBeenCalledTimes(2);
+  expect(editorRead).toHaveBeenCalledTimes(2);
+});

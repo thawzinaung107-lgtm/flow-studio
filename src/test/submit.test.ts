@@ -13,14 +13,18 @@ const state = vi.hoisted(() => ({
   /** Image inputs in storage, by owner. */
   inputs: [] as { id: string; user_id: string }[],
   inputLookups: 0,
+  museReady: true,
 }));
 const MODELS = [
+  { model_key: "muse.image", kind: "image", provider: "muse2api" },
+  { model_key: "muse.video", kind: "video", provider: "muse2api" },
   { model_key: "image.jpi.nano-banana-2", kind: "image", provider: "jcsdo" },
   { model_key: "image.grok.medium", kind: "image", provider: "topapi" },
   { model_key: "video.omni-1.2-flash", kind: "video", provider: "flow2api" },
   { model_key: "video.topapi.omni-flash-10s", kind: "video", provider: "topapi" },
 ];
 
+vi.mock("@/lib/server/muse2api.server", () => ({ muse2ApiConnected: async () => state.museReady }));
 vi.mock("@/lib/server/public.server", () => ({ providerReadiness: async () => state.conn }));
 vi.mock("@/integrations/supabase/client.server", () => ({
   supabaseAdmin: {
@@ -311,4 +315,55 @@ it("rejects the recovery-only model through ordinary Studio submission", async (
     await submitJobs("u1", KEY, [{ modelKey: "image.jpi.nano-banana-2", prompt: "one" }]),
   ).toEqual({ ok: false, code: "unknown_model" });
   expect(state.rpc).toHaveLength(before);
+});
+
+describe("Muse editor-only reservations", () => {
+  const batch = "editor-00000000-0000-4000-8000-000000000000-0";
+  beforeEach(() => {
+    state.rpc = [];
+    state.museReady = true;
+  });
+  it.each(["image", "video"])(
+    "rejects %s in Studio and accepts it only in editor scope",
+    async (kind) => {
+      const items = [{ modelKey: `muse.${kind}`, prompt: "scene", aspectRatio: "1:1" }];
+      expect(await submitJobs("u1", batch, items)).toMatchObject({
+        ok: false,
+        code: "unknown_model",
+      });
+      expect(state.rpc).toHaveLength(0);
+      expect(await submitJobs("u1", batch, items, 1, 5, "editor")).toMatchObject({ ok: true });
+      expect(state.rpc[0]?.args._items).toEqual([
+        { model_key: `muse.${kind}`, prompt: "scene", aspect_ratio: "1:1", expected_total: 5 },
+      ]);
+    },
+  );
+  it("does not reserve when disconnected or given unsupported video controls", async () => {
+    const item = { modelKey: "muse.video", prompt: "scene", aspectRatio: "1:1" };
+    state.museReady = false;
+    expect(await submitJobs("u1", batch, [item], 1, 5, "editor")).toMatchObject({
+      code: "provider_unconfigured",
+    });
+    state.museReady = true;
+    expect(
+      await submitJobs("u1", batch, [{ ...item, aspectRatio: "4:3" }], 1, 5, "editor"),
+    ).toMatchObject({ code: "bad_aspect_ratio" });
+    expect(await submitJobs("u1", batch, [{ ...item, seconds: 8 }], 1, 5, "editor")).toMatchObject({
+      code: "bad_controls",
+    });
+    expect(
+      await submitJobs(
+        "u1",
+        batch,
+        [{ ...item, imageMode: "reference", imageIds: [A] }],
+        1,
+        5,
+        "editor",
+      ),
+    ).toMatchObject({ code: "bad_images" });
+    expect(await submitJobs("u1", "studio-batch", [item], 1, 5, "editor")).toMatchObject({
+      code: "bad_request",
+    });
+    expect(state.rpc).toHaveLength(0);
+  });
 });

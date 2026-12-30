@@ -42,7 +42,7 @@ vi.mock("@/lib/server/editor-project.server", () => ({
   },
 }));
 vi.mock("@/lib/server/jobs.server", () => ({ submitJobs: mocks.submit }));
-vi.mock("@/lib/server/public.server", () => ({ loadCatalog: mocks.catalog }));
+vi.mock("@/lib/server/public.server", () => ({ loadEditorCatalog: mocks.catalog }));
 vi.mock("@/integrations/supabase/client.server", () => ({
   supabaseAdmin: {
     rpc: mocks.rpc,
@@ -325,6 +325,7 @@ describe("Editor scene queue", () => {
         ],
         1,
         1,
+        "editor",
       );
       expect(mocks.submit.mock.calls[0]?.[2][0].prompt).not.toContain("Untagged");
     },
@@ -425,6 +426,7 @@ describe("Editor scene queue", () => {
         [expect.objectContaining({ aspectRatio: "1:1" })],
         1,
         1,
+        "editor",
       );
       expect(mocks.change).toHaveBeenCalledWith(project, {
         scene_jobs: expect.objectContaining({ slots: ["a"] }),
@@ -883,3 +885,136 @@ describe("Editor model selection and quotes", () => {
     },
   );
 });
+
+describe("Muse editor scenes", () => {
+  it.each(["image", "video"] as const)(
+    "quotes and reserves %s at the database catalog price",
+    async (kind) => {
+      const modelKey = `muse.${kind}`;
+      const credits = kind === "image" ? 3 : 7;
+      mocks.catalog.mockResolvedValue({
+        starterEnabled: false,
+        ready: { editorImage: true, editorVideo: true },
+        models: [
+          {
+            model_key: modelKey,
+            kind,
+            provider: "muse2api",
+            label: kind === "image" ? "Muse Image" : "Muse Video",
+            credits,
+          },
+        ],
+      });
+      mocks.wallet.mockResolvedValue({ data: { balance: 100 } });
+      mocks.jobs.mockResolvedValue({ data: [] });
+      const quote = await sceneQuote(project as Project, null);
+      expect(quote[kind]).toMatchObject({ modelKey, perScene: credits, credits });
+      const original = { ...project, status: "storyboard", scene_jobs: null };
+      mocks.load.mockResolvedValueOnce(original).mockResolvedValue(null);
+      mocks.change.mockResolvedValue(original);
+      expect(
+        await generateScenes("owner", "project", kind, "rev1", credits, modelKey),
+      ).toMatchObject({ ok: true, total: credits });
+      expect(mocks.change).toHaveBeenCalledWith(
+        original,
+        expect.objectContaining({
+          scene_jobs: expect.objectContaining({ modelKey, perScene: credits }),
+        }),
+      );
+    },
+  );
+  it.each(["image", "video"] as const)(
+    "feeds the exact %s route with editor scope and fixed native controls",
+    async (kind) => {
+      const modelKey = `muse.${kind}`;
+      mocks.load.mockResolvedValue({
+        ...project,
+        scene_mode: kind,
+        aspect_ratio: "1:1",
+        scene_jobs: { ...project.scene_jobs, modelKey },
+      });
+      mocks.catalog.mockResolvedValue({
+        models: [{ model_key: modelKey, kind, provider: "muse2api" }],
+      });
+      mocks.jobs.mockResolvedValue({ data: [] });
+      mocks.submit.mockResolvedValue({ ok: true, jobIds: ["muse-job"] });
+      mocks.change.mockResolvedValue(null);
+      await feedScenes("owner", "project");
+      expect(mocks.submit).toHaveBeenCalledWith(
+        "owner",
+        "editor-same-run-0",
+        [
+          expect.objectContaining({
+            modelKey,
+            aspectRatio: "1:1",
+            ...(kind === "video" ? { seconds: 5 } : {}),
+          }),
+        ],
+        1,
+        1,
+        "editor",
+      );
+      expect(mocks.submit.mock.calls[0]?.[2][0]).not.toHaveProperty("size");
+      expect(mocks.change).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ scene_jobs: expect.objectContaining({ slots: ["muse-job"] }) }),
+      );
+    },
+  );
+  it("retains square video and safely maps unsupported crops", () => {
+    expect(sourceRatio("video", "1:1", "muse.video")).toBe("1:1");
+    expect(sourceRatio("video", "4:5", "muse.video")).toBe("9:16");
+    expect(sourceRatio("video", "4:3", "muse.video")).toBe("9:16");
+  });
+});
+
+it.each(["image", "video"] as const)(
+  "regenerates one Muse %s scene without rerouting other slots",
+  async (kind) => {
+    const modelKey = `muse.${kind}`;
+    mocks.catalog.mockResolvedValue({
+      starterEnabled: false,
+      ready: { editorImage: true, editorVideo: true },
+      models: [
+        {
+          model_key: modelKey,
+          kind,
+          provider: "muse2api",
+          label: kind === "image" ? "Muse Image" : "Muse Video",
+          credits: 5,
+        },
+      ],
+    });
+    mocks.wallet.mockResolvedValue({ data: { balance: 100 } });
+    const original = {
+      ...project,
+      status: "storyboard",
+      scene_mode: kind,
+      storyboard: { ...storyboard, scenes: [scene, scene] },
+      scene_jobs: { ...project.scene_jobs, modelKey, slots: ["old-0", "old-1"] },
+    };
+    mocks.jobs.mockResolvedValue({
+      data: ["old-0", "old-1"].map((id) => ({
+        id,
+        status: "succeeded",
+        result_path: `owner/${id}`,
+        kind,
+        model_key: modelKey,
+        provider: "muse2api",
+      })),
+    });
+    mocks.load.mockResolvedValueOnce(original).mockResolvedValue(null);
+    mocks.change.mockResolvedValue(original);
+    expect(await regenerateScene("owner", "project", 1, "rev1", 5)).toMatchObject({
+      ok: true,
+      count: 1,
+      total: 5,
+    });
+    expect(mocks.change).toHaveBeenCalledWith(
+      original,
+      expect.objectContaining({
+        scene_jobs: expect.objectContaining({ modelKey, slots: ["old-0", null], onlyIndex: 1 }),
+      }),
+    );
+  },
+);

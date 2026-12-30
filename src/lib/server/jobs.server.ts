@@ -39,6 +39,7 @@ export async function submitJobs(
   items: SubmitItem[],
   outputs = 1,
   expectedTotal?: number,
+  scope: "studio" | "editor" = "studio",
 ): Promise<SubmitResult> {
   if (!Number.isInteger(outputs) || outputs < 1 || outputs > 4)
     return { ok: false, code: "bad_request" };
@@ -50,20 +51,32 @@ export async function submitJobs(
     .eq("active", true);
   if (error) throw new Error("Could not read the model list");
   // Recovery jobs are only reserved by the owner-checked Editor transaction.
-  if (models.some((m) => m.provider === "jcsdo")) return { ok: false, code: "unknown_model" };
+  if (
+    models.some((m) => m.provider === "jcsdo" || (m.provider === "muse2api" && scope !== "editor"))
+  )
+    return { ok: false, code: "unknown_model" };
   if (models.length !== keys.length) return { ok: false, code: "unknown_model" };
 
   // Fail closed before reserving anything when the provider behind a job isn't connected.
   // Each model is checked against its own provider: a TopAPI clip needs no Flow2API sandbox and a
   // Flow2API clip is never handed to TopAPI.
   const conn = await providerReadiness();
+  if (models.some((m) => m.provider === "muse2api")) {
+    conn.museReady = await import("./muse2api.server").then((m) => m.muse2ApiConnected());
+    if (!/^editor-[0-9a-f-]{36}-[0-9]+$/.test(batchKey)) return { ok: false, code: "bad_request" };
+  }
   const byKey = new Map(
     models.map((m) => [
       m.model_key,
       {
         model_key: m.model_key,
         kind: m.kind === "video" ? ("video" as const) : ("image" as const),
-        provider: m.provider === "flow2api" ? ("flow2api" as const) : ("topapi" as const),
+        provider:
+          m.provider === "muse2api"
+            ? ("muse2api" as const)
+            : m.provider === "flow2api"
+              ? ("flow2api" as const)
+              : ("topapi" as const),
       },
     ]),
   );
@@ -88,6 +101,19 @@ export async function submitJobs(
   for (const i of items) {
     const mode = i.imageMode ?? "text";
     const ids = i.imageIds ?? [];
+    const route = byKey.get(i.modelKey);
+    if (route?.provider === "muse2api") {
+      if (mode !== "text" || ids.length) return { ok: false, code: "bad_images" };
+      const cap = capabilityOf(route);
+      if (cap.shape.type !== "native" || !cap.shape.ratios.includes(i.aspectRatio ?? ""))
+        return { ok: false, code: "bad_aspect_ratio" };
+      if (
+        i.sourceJob ||
+        i.size ||
+        (i.seconds !== undefined && (route.kind !== "video" || i.seconds !== 5))
+      )
+        return { ok: false, code: "bad_controls" };
+    }
     if (byKey.get(i.modelKey)?.kind !== "video") {
       if (mode !== "text" || ids.length > 0) return { ok: false, code: "bad_images" };
       continue;

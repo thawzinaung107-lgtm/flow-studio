@@ -53,9 +53,11 @@ export async function providerReadiness(): Promise<Connections> {
 
 // Cache the sanitized, anonymous display data only. Orders, job submission,
 // account balances and provider authorization never read this snapshot.
-export const loadCatalog = cachePublicCatalog(fetchCatalog);
+export const loadCatalog = cachePublicCatalog(() => fetchCatalog(false));
+// This snapshot is consumed only by Editor server pricing, not the public Studio endpoint.
+export const loadEditorCatalog = cachePublicCatalog(() => fetchCatalog(true));
 
-async function fetchCatalog() {
+async function fetchCatalog(editor = false) {
   const db = publicClient();
   // A Supabase builder executes once per await. Share its actual promise.
   const settingsRequest = Promise.resolve(db.from("app_settings").select("*").single());
@@ -76,9 +78,12 @@ async function fetchCatalog() {
   ]);
   if (models.error || plans.error || settings.error) throw new Error("Catalog unavailable");
   const s = settings.data;
+  const museReady = editor
+    ? await import("./muse2api.server").then((m) => m.muse2ApiConnected())
+    : false;
   return {
     models: models.data
-      .filter((m) => m.provider !== "jcsdo")
+      .filter((m) => m.provider !== "jcsdo" && (m.provider !== "muse2api" || museReady))
       .filter(
         (m) =>
           m.provider !== "flow2api" ||
@@ -89,7 +94,12 @@ async function fetchCatalog() {
         label: customerModelLabel(m.label, m.provider === "flow2api" ? "flow2api" : "topapi"),
         blurb: customerText(m.blurb),
         kind: m.kind === "video" ? ("video" as const) : ("image" as const),
-        provider: m.provider === "flow2api" ? ("flow2api" as const) : ("topapi" as const),
+        provider:
+          m.provider === "muse2api"
+            ? ("muse2api" as const)
+            : m.provider === "flow2api"
+              ? ("flow2api" as const)
+              : ("topapi" as const),
       })),
     plans: plans.data,
     // Only advertise free outputs when the database has enabled reservations.
@@ -97,14 +107,22 @@ async function fetchCatalog() {
     payments,
     maxBatchSize: s.max_batch_size,
     maxActiveJobs: s.max_active_jobs_per_user,
-    ready: readiness(
-      {
-        commercial: s.commercial_terms_verified,
-        image: s.image_generation_enabled,
-        video: s.video_generation_enabled,
-        topapiVideo: s.topapi_video_enabled,
-      },
-      ready,
-    ),
+    ready: {
+      ...readiness(
+        {
+          commercial: s.commercial_terms_verified,
+          image: s.image_generation_enabled,
+          video: s.video_generation_enabled,
+          topapiVideo: s.topapi_video_enabled,
+        },
+        ready,
+      ),
+      ...(editor
+        ? {
+            editorImage: s.commercial_terms_verified && s.image_generation_enabled && museReady,
+            editorVideo: s.commercial_terms_verified && s.video_generation_enabled && museReady,
+          }
+        : {}),
+    },
   };
 }

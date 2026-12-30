@@ -84,6 +84,8 @@ export interface WorkerStore {
 }
 
 export interface MediaSink {
+  /** Already downloaded and validated provider bytes; the sink rechecks magic bytes before R2. */
+  saveBytes?(job: JobRow, bytes: Uint8Array): Promise<SaveResult>;
   saveFromUrl(job: JobRow, url: string, extraHosts: string[]): Promise<SaveResult>;
   saveInline(job: JobRow, base64: string): Promise<SaveResult>;
 }
@@ -100,12 +102,20 @@ export interface InputSigner {
   ): Promise<{ ok: true; urls: string[] } | { ok: false; reason: "missing" | "unavailable" }>;
 }
 
+/** Muse methods are injected so lifecycle tests never call a live provider. */
+export interface MuseClient {
+  generateImage: typeof import("./muse2api.server").generateMuseImage;
+  createVideo: typeof import("./muse2api.server").createMuseVideo;
+  pollVideo: typeof import("./muse2api.server").pollMuseVideo;
+}
+
 export interface WorkerDeps {
   store: WorkerStore;
   inputs: InputSigner;
   /** null when TOPAPI_API_KEY is not set: TopAPI image and video jobs then wait, nothing is called. */
   topapi: TopApi | null;
   premium?: PremiumClient | null;
+  muse2api?: MuseClient | null;
   jcsdo?: JcsdoImageClient | null;
   /** null when the sandbox's server env is missing. */
   flowFor(envKey: string): { client: FlowClient; host: string } | null;
@@ -193,6 +203,7 @@ async function processJob(
   const route = routeOf(job);
   if (job.status === "running") {
     if (route === "premium_video" || route === "premium_image") return processPremium(deps, job);
+    if (route === "muse2api_video") return pollMuse(deps, job);
     if (route === "topapi_image") return pollImage(deps, job);
     if (route === "topapi_video") return pollTopapiVideo(deps, job);
     await deps.store.holdForReview(
@@ -217,9 +228,10 @@ async function processJob(
     route === "topapi_image" ||
     route === "flow_image" ||
     route === "jcsdo_image" ||
+    route === "muse2api_image" ||
     route === "premium_image"
       ? settings.image_generation_enabled
-      : route === "flow_video" || route === "premium_video"
+      : route === "flow_video" || route === "premium_video" || route === "muse2api_video"
         ? settings.video_generation_enabled
         : settings.video_generation_enabled && settings.topapi_video_enabled;
   if (!settings.commercial_terms_verified || !switchOn) {
@@ -230,6 +242,7 @@ async function processJob(
     return "held_disabled";
   }
   if (route === "premium_video" || route === "premium_image") return processPremium(deps, job);
+  if (route === "muse2api_image" || route === "muse2api_video") return dispatchMuse(deps, job);
   if (route === "jcsdo_image") return dispatchJcsdo(deps, job);
   if (route === "topapi_image") return dispatchImage(deps, job, getCatalog);
   if (route === "topapi_video") return dispatchTopapiVideo(deps, job, getCatalog);
@@ -237,6 +250,8 @@ async function processJob(
 }
 
 type Route =
+  | "muse2api_image"
+  | "muse2api_video"
   | "premium_image"
   | "premium_video"
   | "jcsdo_image"
@@ -247,6 +262,8 @@ type Route =
 export function routeOf(
   job: Pick<JobRow, "kind" | "provider"> & { provider_model?: string | null },
 ): Route | null {
+  if (job.provider === "muse2api" && job.kind === "image") return "muse2api_image";
+  if (job.provider === "muse2api" && job.kind === "video") return "muse2api_video";
   if (job.provider === "jcsdo" && job.kind === "video") return "premium_video";
   if (job.provider === "jcsdo" && job.kind === "image")
     return MODELS.some((m) => m.kind === "image" && m.id === job.provider_model)
@@ -257,6 +274,153 @@ export function routeOf(
   if (job.provider === "flow2api" && job.kind === "image") return "flow_image";
   if (job.provider === "flow2api" && job.kind === "video") return "flow_video";
   return null;
+}
+
+async function dispatchMuse(deps: WorkerDeps, job: JobRow): Promise<string> {
+  const { muse2api, store } = deps;
+  if (!muse2api) {
+    await store.reschedule(job.id, later(deps.now(), 120), {
+      note: "Waiting for generation service",
+    });
+    return "held_unconfigured";
+  }
+  // Only the stored, documented text-only request is supported. No caller can inject a URL.
+  const expectedModel = job.kind === "image" ? "muse-image" : "muse-video";
+  const ratios = job.kind === "image" ? ["1:1", "16:9", "9:16", "4:3"] : ["1:1", "16:9", "9:16"];
+  if (
+    job.provider_model !== expectedModel ||
+    !job.aspect_ratio ||
+    !ratios.includes(job.aspect_ratio) ||
+    !job.provider_inputs ||
+    typeof job.provider_inputs !== "object" ||
+    Array.isArray(job.provider_inputs) ||
+    Object.keys(job.provider_inputs).length !== 0
+  ) {
+    await store.finalize(job.id, "failed", {
+      code: "unsupported_request",
+      message: "Unsupported generation request.",
+    });
+    return "failed_refunded";
+  }
+  if (!(await store.markDispatching(job.id, deps.workerId, null))) return "skipped";
+  let result:
+    | Awaited<ReturnType<MuseClient["generateImage"]>>
+    | Awaited<ReturnType<MuseClient["createVideo"]>>;
+  try {
+    const request = { prompt: job.prompt, aspectRatio: job.aspect_ratio };
+    result =
+      job.kind === "image"
+        ? await muse2api.generateImage(request)
+        : await muse2api.createVideo(request);
+  } catch {
+    return reviewMuse(deps, job, true);
+  }
+  if (result.kind === "rejected") {
+    await store.finalize(job.id, "failed", {
+      code: "muse_failed",
+      message: "The generation service could not produce this result.",
+    });
+    return "failed_refunded";
+  }
+  if (result.kind === "uncertain") return reviewMuse(deps, job, true);
+  if ("taskId" in result.value) {
+    if (job.kind !== "video" || !result.value.taskId.trim()) return reviewMuse(deps, job, true);
+    await store.markRunning(job.id, result.value.taskId, later(deps.now(), 10));
+    return "dispatched";
+  }
+  if (job.kind !== "image" || !result.value.imageUrl) return reviewMuse(deps, job, true);
+  if ("bytes" in result.value && result.value.bytes instanceof Uint8Array) {
+    if (!deps.media.saveBytes) return reviewMuse(deps, job, false);
+    try {
+      const saved = await deps.media.saveBytes(job, result.value.bytes);
+      if (!saved.ok) return reviewMuse(deps, job, false);
+      await store.finalize(job.id, "succeeded", {
+        path: saved.path,
+        mime: saved.mime,
+        bytes: saved.bytes,
+      });
+      return "succeeded";
+    } catch {
+      return reviewMuse(deps, job, false);
+    }
+  }
+  return saveMuseResult(deps, job, { url: result.value.imageUrl }, false);
+}
+
+async function pollMuse(deps: WorkerDeps, job: JobRow): Promise<string> {
+  if (!job.provider_job_id) return reviewMuse(deps, job, false);
+  if (!deps.muse2api) {
+    await deps.store.reschedule(job.id, later(deps.now(), 120), {});
+    return "held_unconfigured";
+  }
+  let result: Awaited<ReturnType<MuseClient["pollVideo"]>>;
+  try {
+    result = await deps.muse2api.pollVideo(job.provider_job_id);
+  } catch {
+    return reviewMuse(deps, job, false);
+  }
+  if (result.state === "failed") {
+    await deps.store.finalize(job.id, "failed", {
+      code: "muse_failed",
+      message: "The generation service could not produce this clip.",
+    });
+    return "failed_refunded";
+  }
+  if (result.state === "unknown" || result.state === "unrecognized")
+    return reviewMuse(deps, job, false);
+  if (result.state === "completed") {
+    if (!result.videoUrl) return reviewMuse(deps, job, false);
+    return saveMuseResult(deps, job, { url: result.videoUrl }, true);
+  }
+  const elapsed = deps.now().getTime() - Date.parse(job.dispatched_at ?? job.created_at);
+  if (!Number.isFinite(elapsed) || elapsed > LIMITS.maxPollMs || job.poll_count >= 120)
+    return reviewMuse(deps, job, false);
+  await deps.store.reschedule(job.id, later(deps.now(), Math.min(10 + job.poll_count * 5, 60)), {
+    poll_count: job.poll_count + 1,
+  });
+  return "polling";
+}
+
+/** Never includes provider diagnostics: they may contain private input links or credentials. */
+async function reviewMuse(deps: WorkerDeps, job: JobRow, uncertain: boolean): Promise<string> {
+  await deps.store.holdForReview(
+    job.id,
+    uncertain ? "dispatch_uncertain" : "muse_unconfirmed",
+    "Check the generation result before any further action. Not resent.",
+    uncertain,
+  );
+  return "needs_review";
+}
+
+async function saveMuseResult(
+  deps: WorkerDeps,
+  job: JobRow,
+  result: { url: string } | { base64: string },
+  polling: boolean,
+): Promise<string> {
+  let saved: SaveResult;
+  try {
+    saved =
+      "url" in result
+        ? await deps.media.saveFromUrl(job, result.url, [])
+        : await deps.media.saveInline(job, result.base64);
+  } catch {
+    return reviewMuse(deps, job, false);
+  }
+  if (saved.ok) {
+    await deps.store.finalize(job.id, "succeeded", {
+      path: saved.path,
+      mime: saved.mime,
+      bytes: saved.bytes,
+    });
+    return "succeeded";
+  }
+  // Only a persisted video id makes another media read safe; never re-generate a sync image.
+  if (polling && saved.transient && job.attempts + 1 < LIMITS.maxMediaAttempts) {
+    await deps.store.reschedule(job.id, later(deps.now(), 15), { attempts: job.attempts + 1 });
+    return "retry_media";
+  }
+  return reviewMuse(deps, job, false);
 }
 
 async function dispatchJcsdo(deps: WorkerDeps, job: JobRow): Promise<string> {

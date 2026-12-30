@@ -1,4 +1,6 @@
-// Per process, with one in-flight read. Never serve an expired result on error.
+// Per process, with one in-flight read per loader. Studio and Editor use separate
+// loaders so editor-only routes never populate the public Studio snapshot.
+// Both are invalidated after provider settings/pricing changes. Never serve an expired result on error.
 let revision = 0;
 export function invalidatePublicCatalog() {
   revision++;

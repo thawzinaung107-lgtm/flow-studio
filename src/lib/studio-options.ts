@@ -55,6 +55,16 @@ export function capabilityOf(
   mode: ImageMode = "text",
 ): Capability {
   if (!model || model.kind === "image") return IMAGE_CAP;
+  if (model.provider === "muse2api")
+    return {
+      shape: { type: "native", ratios: ["16:9", "9:16", "1:1"] },
+      length: { type: "fixed", seconds: 5 },
+      durations: [5],
+      resolution: "provider",
+      audio: "none",
+      voice: false,
+      imageModes: ["text"],
+    };
   if (model.provider === "topapi") return TOPAPI_VIDEO_CAP;
   const native = { ...FLOW_VIDEO_CAP, shape: TOPAPI_VIDEO_CAP.shape, referenceLimit: 3 };
   if (model.model_key === "video.veo-3.1-lite") {

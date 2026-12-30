@@ -200,3 +200,29 @@ it("uses simple job status labels", () => {
     cancelled: "Canceled",
   });
 });
+
+it("redacts Muse routing, internal hostnames and credential tokens from customer text", () => {
+  const raw = "Muse2API sbx.sandboxes-cloud.docker.com m2a_fake_test_key failed";
+  const clean = customerText(raw);
+  expect(clean).not.toMatch(/muse2api|sbx\.sandboxes-cloud\.docker\.com|m2a_/i);
+  expect(clean).not.toContain("fake_test_key");
+  expect(customerModelLabel("Muse2API · Muse Image")).toBe("Muse Image");
+  expect(customerModelLabel("Muse Video · muse2api")).toBe("Muse Video");
+  expect(customerLedgerNote("Generation for Muse2API · Muse Video")).toBe(
+    "Generation for Muse Video",
+  );
+});
+
+it("does not confuse editor-only Muse readiness with existing provider readiness", () => {
+  const image = { model_key: "muse.image", provider: "muse2api" as const, kind: "image" as const };
+  const video = { ...image, model_key: "muse.video", kind: "video" as const };
+  const ready = { image: true, flowVideo: true, topapiVideo: true };
+  expect(modelReady(image, ready)).toBe(false);
+  expect(modelReady(video, ready)).toBe(false);
+  expect(providerConnected(image, { topapiKey: true, flowSandbox: true })).toBe(false);
+  expect(providerConnected(image, { topapiKey: false, flowSandbox: false, museReady: true })).toBe(
+    true,
+  );
+  expect(modelReady(image, { ...ready, editorImage: true })).toBe(true);
+  expect(modelReady(video, { ...ready, editorVideo: true })).toBe(true);
+});

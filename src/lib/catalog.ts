@@ -16,17 +16,20 @@ export const VIDEO_MODEL_ALLOWLIST = [
 
 export const MAX_PROMPT_CHARS = 4000;
 
-export type Provider = "topapi" | "flow2api";
+export type Provider = "topapi" | "flow2api" | "muse2api";
 export function customerText(text: string) {
-  return text.replace(/\b(?:topapi|flow2api|jcsdo|tpi|fpi|jpi)\b/gi, "service");
+  return text
+    .replace(/m2a_[a-z0-9_-]*/gi, "[redacted]")
+    .replace(/sbx\.sandboxes-cloud\.docker\.com/gi, "service")
+    .replace(/\b(?:topapi|flow2api|jcsdo|muse2api|tpi|fpi|jpi)\b/gi, "service");
 }
 
 // Stored labels may contain historical routing prefixes or suffixes.
 export function customerModelLabel(label: string, _provider?: Provider) {
   return customerText(
     label
-      .replace(/^(?:topapi|flow2api|jcsdo|tpi|fpi|jpi)\s*·\s*/i, "")
-      .replace(/\s*·\s*(?:topapi|flow2api|jcsdo|tpi|fpi|jpi)$/i, ""),
+      .replace(/^(?:topapi|flow2api|jcsdo|muse2api|tpi|fpi|jpi)\s*·\s*/i, "")
+      .replace(/\s*·\s*(?:topapi|flow2api|jcsdo|muse2api|tpi|fpi|jpi)$/i, ""),
   );
 }
 
@@ -47,6 +50,8 @@ export const MAX_VOICE_DESCRIPTION = 600;
 /** Whether each generation path can run right now. The two video providers never stand in for each other. */
 export interface Readiness {
   image: boolean;
+  editorImage?: boolean;
+  editorVideo?: boolean;
   flowVideo: boolean;
   flowImages?: string[];
   topapiVideo: boolean;
@@ -60,6 +65,8 @@ export interface Switches {
 export interface Connections {
   /** The TopAPI key is set on the server (used for images and TopAPI video). */
   topapiKey: boolean;
+  /** Editor-only connection; never implies another provider is ready. */
+  museReady?: boolean;
   /** At least one active, recently healthy Flow2API sandbox. */
   flowSandbox: boolean;
   flowModels?: string[];
@@ -69,6 +76,7 @@ type Routed = { model_key?: string; kind: JobKind; provider: Provider };
 
 /** Is the provider behind this exact model connected? A missing one is never replaced by another. */
 export function providerConnected(model: Routed, conn: Connections): boolean {
+  if (model.provider === "muse2api") return conn.museReady === true;
   return model.provider === "flow2api"
     ? conn.flowSandbox &&
         (model.model_key && conn.flowModels
@@ -94,6 +102,8 @@ export function readiness(sw: Switches, conn: Connections): Readiness {
 }
 
 export function modelReady(model: Routed, ready: Readiness): boolean {
+  if (model.provider === "muse2api")
+    return (model.kind === "image" ? ready.editorImage : ready.editorVideo) === true;
   if (model.kind === "image")
     return model.provider === "topapi"
       ? ready.image

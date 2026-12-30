@@ -32,7 +32,7 @@ import {
 } from "../catalog";
 import { IMAGE_MODE_LIMITS } from "../video-inputs";
 import { capabilityOf } from "../studio-options";
-import { loadCatalog } from "./public.server";
+import { loadEditorCatalog as loadCatalog } from "./public.server";
 import {
   changeProject,
   loadProject,
@@ -56,7 +56,9 @@ const RATIO_SIZE: Record<string, { width: number; height: number }> = {
   "4:5": { width: 1080, height: 1350 },
 };
 
-export function sourceRatio(mode: SceneMode, target: string) {
+export function sourceRatio(mode: SceneMode, target: string, modelKey?: string) {
+  if (mode === "video" && modelKey === "muse.video")
+    return ["16:9", "9:16", "1:1"].includes(target) ? target : "9:16";
   if (target === "4:5") return mode === "image" ? "1:1" : "9:16";
   if (target === "1:1" && mode === "video") return "9:16";
   return target;
@@ -82,7 +84,11 @@ async function pricing(userId: string) {
         if (m.kind !== kind || !modelReady(m, catalog.ready)) return false;
         const cap = capabilityOf(m);
         return (
-          !cap.extend && (kind === "image" || m.provider === "topapi" || cap.durations?.includes(8))
+          !cap.extend &&
+          (kind === "image" ||
+            m.provider === "topapi" ||
+            m.provider === "muse2api" ||
+            cap.durations?.includes(8))
         );
       })
       .map((model) => ({
@@ -460,17 +466,20 @@ export async function feedScenes(userId: string, projectId: string) {
           {
             modelKey: run.modelKey,
             prompt,
-            aspectRatio: sourceRatio(mode, project.aspect_ratio),
+            aspectRatio: sourceRatio(mode, project.aspect_ratio, run.modelKey),
             ...(imageIds.length ? { imageMode: "reference" as const, imageIds } : {}),
             ...(mode === "video"
-              ? model?.provider === "topapi"
-                ? { seconds: 10 }
-                : { seconds: 8, size: "720p" as const }
+              ? model?.provider === "muse2api"
+                ? { seconds: 5 }
+                : model?.provider === "topapi"
+                  ? { seconds: 10 }
+                  : { seconds: 8, size: "720p" as const }
               : {}),
           },
         ],
         1,
         run.free > 0 ? 0 : run.perScene,
+        "editor",
       );
       if (!result.ok) {
         if (
