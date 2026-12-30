@@ -296,6 +296,19 @@ def timed_caption_pages(text, limit, start, end, segments):
         yield at(a, True), at(b), page
 
 
+def rounded_rect_ass(width, height, radius):
+    """Draw clockwise from the top edge, closing with the top-left curve."""
+    r = min(radius, width // 4, height // 4)
+    k = 0.55228475 * r
+    right, bottom = width - r, height - r
+    return (
+        f"m {r} 0 l {right} 0 b {right+k:.8f} 0 {width} {r-k:.8f} {width} {r} "
+        f"l {width} {bottom} b {width} {bottom+k:.8f} {right+k:.8f} {height} {right} {height} "
+        f"l {r} {height} b {r-k:.8f} {height} 0 {bottom+k:.8f} 0 {bottom} "
+        f"l 0 {r} b 0 {r-k:.8f} {r-k:.8f} 0 {r} 0"
+    )
+
+
 def write_captions(manifest, ass):
     w, h = manifest["width"], manifest["height"]
     # libass scales by line height. Myanmar glyphs fill about half that height.
@@ -305,6 +318,11 @@ def write_captions(manifest, ass):
     title_color = color[5:7] + color[3:5] + color[1:3] if re.fullmatch(r"#[0-9a-fA-F]{6}", color) else "FFFFFF"
     margin = w // 13
     limit = (w - 2 * margin) * 2.05 / size
+    title_size = int(size * 0.85)
+    top_y = max(h // 7, min(w, h) // 8 + 48)
+    pad_x, pad_y = int(title_size * 0.55), int(title_size * 0.24)
+    line_h = int(title_size * 1.05)
+    cx = w // 2
     with open(ass, "w", encoding="utf-8") as f:
         f.write(
             "[Script Info]\nScriptType: v4.00+\nWrapStyle: 2\nScaledBorderAndShadow: yes\n"
@@ -314,8 +332,10 @@ def write_captions(manifest, ass):
             "Bold, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV\n"
             f"Style: Default,Noto Sans Myanmar,{size},&H00FFFFFF,&H00120C09,&H90000000,"
             f"-1,1,{max(2, size//22)},1,2,{margin},{margin},{h // 7 if h > w else h // 10}\n"
-            f"Style: Title,Noto Sans Myanmar,{int(size * 0.85)},&H00{title_color},&H48101014,&H48101014,"
-            f"-1,3,8,1,8,{margin},{margin},{max(h // 7, min(w, h)//8 + 48)}\n\n"
+            f"Style: Title,Noto Sans Myanmar,{title_size},&H00{title_color},&H48101014,&H00000000,"
+            f"-1,1,2,0,5,{margin},{margin},{top_y}\n"
+            f"Style: TitleBg,Noto Sans Myanmar,{title_size},&H54101014,&H38FFFFFF,&H00000000,"
+            "0,1,1.5,0,7,0,0,0\n\n"
             "[Events]\nFormat: Layer, Start, End, Style, Text\n"
         )
         for scene in manifest["scenes"]:
@@ -324,7 +344,17 @@ def write_captions(manifest, ass):
             start, end = scene["start"], scene["end"]
             if title and title.strip(" ။၊.…!?") != text.strip(" ။၊.…!?"):
                 for a, b, page in caption_pages(title, limit, start, end):
-                    f.write(f"Dialogue: 1,{ass_time(a)},{ass_time(b)},Title,{page}\n")
+                    lines = page.split(r"\N")
+                    max_units = max((units(line) for line in lines), default=1.0)
+                    box_w = min(w - 2 * margin, max(int(title_size * 3.5),
+                                math.ceil(max_units * title_size * 0.56) + pad_x * 2))
+                    box_h = len(lines) * line_h + pad_y * 2
+                    box_x = (w - box_w) // 2
+                    cy = top_y + box_h // 2
+                    path = rounded_rect_ass(box_w, box_h, max(12, title_size // 4))
+                    times = f"{ass_time(a)},{ass_time(b)}"
+                    f.write(f"Dialogue: 1,{times},TitleBg,{{\\an7\\pos({box_x},{top_y})\\p1}}{path}{{\\p0}}\n"
+                            f"Dialogue: 2,{times},Title,{{\\an5\\pos({cx},{cy})}}{page}\n")
             for a, b, page in timed_caption_pages(text, limit, start, end, manifest.get("transcriptSegments")):
                 f.write(f"Dialogue: 0,{ass_time(a)},{ass_time(b)},Default,{page}\n")
 

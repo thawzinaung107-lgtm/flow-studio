@@ -14,7 +14,7 @@ from unittest.mock import patch
 from render import (ass_text, caption_filter, caption_pages, ink_for, write_captions,
                     ensure_font, timed_caption_pages, motion_filter, scene_plan, join_scenes,
                     audio_duration, run, FPS, OVERLAP, Progress, audio_filter_plan,
-                    rescale_scenes_to_duration)
+                    rescale_scenes_to_duration, rounded_rect_ass)
 from transcribe import piece_boundaries
 
 
@@ -308,7 +308,7 @@ class EditorTests(unittest.TestCase):
             output, durations, captions = self.render_timing(Path(d), 10, 30, 6)
             self.assertIn("0:00:00.00,0:00:02.00,Default,first", captions)
             self.assertIn("0:00:02.00,0:00:06.00,Default,last", captions)
-            self.assertIn("0:00:02.00,0:00:06.00,Title,title", captions)
+            self.assertIn(r"Dialogue: 2,0:00:02.00,0:00:06.00,Title,{\an5\pos(80,68)}title", captions)
             self.assertAlmostEqual(durations["video"], 6.5, delta=1 / FPS)
             self.assertAlmostEqual(durations["audio"], 6, delta=0.04)
             self.assertLess(durations["video"] - durations["audio"], 0.6)
@@ -396,6 +396,92 @@ class EditorTests(unittest.TestCase):
             bounds = piece_boundaries(duration, [])
             self.assertEqual(bounds[-1], duration)
             self.assertTrue(all(0 < b-a <= 15 for a, b in zip(bounds, bounds[1:])))
+
+    def test_rounded_rect_geometry_and_radius_clamp(self):
+        path = rounded_rect_ass(100, 60, 10).split()
+        self.assertEqual([float(x) if x not in ("m", "l", "b") else x for x in path], [
+            "m", 10, 0, "l", 90, 0, "b", 95.5228475, 0, 100, 4.4771525, 100, 10,
+            "l", 100, 50, "b", 100, 55.5228475, 95.5228475, 60, 90, 60,
+            "l", 10, 60, "b", 4.4771525, 60, 0, 55.5228475, 0, 50,
+            "l", 0, 10, "b", 0, 4.4771525, 4.4771525, 0, 10, 0,
+        ])
+        for w, h in ((43, 100), (100, 43)):
+            self.assertEqual(rounded_rect_ass(w, h, 50), rounded_rect_ass(w, h, 10))
+
+    def test_title_pill_styles_geometry_and_timing(self):
+        # At 540x960 the title is 45px with 24px horizontal and 10px vertical padding.
+        cases = [
+            ("၅:၃၀ နေထွက်ချိန်", 309, 67),
+            ("နှစ် ၁,၀၀၀ ကျော် သမိုင်း", 386, 67),
+            (r"ABCDEFGHIJKL\N123456789", 366, 114),
+        ]
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "test.ass"
+            write_captions({
+                "width": 540, "height": 960, "brandColor": "#123456",
+                "scenes": [{"start": i, "end": i + 1, "narration": "Bottom 123",
+                            "onScreenText": page.replace(r"\N", " ")}
+                           for i, (page, _, _) in enumerate(cases)],
+            }, path)
+            styles = {}
+            events = []
+            for line in path.read_text().splitlines():
+                kind, _, value = line.partition(": ")
+                if kind == "Format":
+                    fields = value.split(", ")
+                elif kind == "Style":
+                    style = dict(zip(fields, value.split(","), strict=True))
+                    styles[style["Name"]] = style
+                elif kind == "Dialogue":
+                    events.append(dict(zip(fields, value.split(",", len(fields) - 1), strict=True)))
+
+        for name, expected in {
+            "Title": dict(BorderStyle="1", Outline="2", Shadow="0", Alignment="5",
+                          BackColour="&H00000000", PrimaryColour="&H00563412", Fontsize="45"),
+            "TitleBg": dict(BorderStyle="1", PrimaryColour="&H54101014", OutlineColour="&H38FFFFFF",
+                            Outline="1.5", Shadow="0", Alignment="7", MarginL="0", MarginR="0", MarginV="0"),
+            "Default": dict(BorderStyle="1", Outline="2", Shadow="1", Alignment="2",
+                            MarginL="41", MarginR="41", MarginV="137", Fontsize="54"),
+        }.items():
+            for field, value in expected.items():
+                self.assertEqual(styles[name][field], value, (name, field))
+
+        self.assertEqual(len(events), 3 * len(cases))
+        for i, (page, width, height) in enumerate(cases):
+            times = dict(Start=f"0:00:0{i}.00", End=f"0:00:0{i+1}.00")
+            x, cy = (540 - width) // 2, 137 + height // 2
+            drawing = rounded_rect_ass(width, height, 12)
+            self.assertEqual(events[i*3:i*3+3], [
+                dict(times, Layer="1", Style="TitleBg", Text=rf"{{\an7\pos({x},137)\p1}}{drawing}{{\p0}}"),
+                dict(times, Layer="2", Style="Title", Text=rf"{{\an5\pos(270,{cy})}}{page}"),
+                dict(times, Layer="0", Style="Default", Text="Bottom 123"),
+            ])
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "requires the editor worker's ffmpeg")
+    def test_title_pill_rendered_pixels(self):
+        titles = ["၅:၃၀ နေထွက်ချိန်", "နှစ် ၁,၀၀၀ ကျော် သမိုင်း", "ABCDEFGHIJKL 123456789"]
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "titles.ass"
+            write_captions({
+                "width": 540, "height": 960,
+                "scenes": [{"start": i, "end": i + 1, "onScreenText": title}
+                           for i, title in enumerate(titles)],
+            }, path)
+            result = subprocess.run([
+                "ffmpeg", "-hide_banner", "-f", "lavfi", "-i", "color=gray:s=540x960:r=1",
+                "-vf", caption_filter(path, ensure_font()), "-frames:v", str(len(titles)),
+                "-pix_fmt", "gray", "-f", "rawvideo", "-",
+            ], check=True, capture_output=True)
+        self.assertNotIn(b"failed to find any fallback", result.stderr.lower())
+        self.assertIn(b"NotoSansMyanmar", result.stderr)
+        stride = 540 * 960
+        for i, (x, height) in enumerate([(115, 67), (77, 67), (87, 114)]):
+            frame = memoryview(result.stdout)[i*stride:(i+1)*stride]
+            # Rounded corner leaves the source visible; just inside it is the dark fill.
+            self.assertAlmostEqual(frame[137*540 + x], 128, delta=3)
+            self.assertLess(frame[147*540 + x + 10], 80)
+            for y in range(147, 137 + height - 10, 47):
+                self.assertGreater(max(frame[y*540:(y+47)*540]), 220, titles[i])
 
     def test_title_contrast(self):
         self.assertEqual(ink_for("#ffea00"), "000000")
