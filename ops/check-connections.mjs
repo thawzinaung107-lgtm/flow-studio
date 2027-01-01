@@ -192,6 +192,25 @@ async function checkSupabase() {
     record("supabase", "public-auth", "skip", "SUPABASE_URL or SUPABASE_PUBLISHABLE_KEY not set");
   }
 
+  const secret = env("SUPABASE_SERVICE_ROLE_KEY");
+  if (url && secret) {
+    try {
+      const s = await request(`${url}/auth/v1/admin/users?per_page=1`, {
+        headers: { apikey: secret, Authorization: `Bearer ${secret}` },
+      });
+      record(
+        "supabase",
+        "service-key",
+        s.ok ? "ok" : "fail",
+        s.ok ? `HTTP 200, admin API accepted the key` : `HTTP ${s.status}`,
+      );
+    } catch (err) {
+      record("supabase", "service-key", "fail", String(err?.message ?? err));
+    }
+  } else {
+    record("supabase", "service-key", "skip", "SUPABASE_SERVICE_ROLE_KEY is not set");
+  }
+
   if (!pat) {
     record("supabase", "management-api", "skip", "SUPABASE_ACCESS_TOKEN is not set");
   } else if (!ref) {
