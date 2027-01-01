@@ -15,9 +15,12 @@ URL = env["SUPABASE_URL"].rstrip("/")
 KEY = env["SUPABASE_SERVICE_ROLE_KEY"]
 TABLES = ["app_settings","model_prices","plans","payment_methods","payment_orders",
   "premium_prices","provider_key_settings","editor_llm_settings",
+  "audio_provider_settings","muse2api_settings","editor_harness_limits",
   "wallets","credit_ledger","jobs","saved_prompts","subscriptions","user_roles",
   "sandboxes","sandbox_leases","video_inputs","admin_audit_log","editor_projects",
   "user_profiles","redeem_codes","redeem_code_redemptions","redeem_attempts"]
+# provider_credentials is intentionally excluded: the table denies the service key
+# (HTTP 403) and its secrets are managed through Supabase Vault instead.
 
 def get(path, extra_headers=None):
     headers = {"apikey": KEY, "Accept": "application/json"}

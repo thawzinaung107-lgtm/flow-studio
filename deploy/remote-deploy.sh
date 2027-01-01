@@ -23,6 +23,13 @@ fi
 tar -xzf bundle.tar.gz
 rm -f bundle.tar.gz
 chmod +x run-server.sh ensure-running.sh worker-tick.sh
+# Keep the daily database backup scheduled; idempotent across deploys.
+if ! crontab -l 2>/dev/null | grep -qF 'flow-studio/db-backup.py'; then
+  cron_tmp="$(mktemp)"
+  (crontab -l 2>/dev/null || true) > "$cron_tmp"
+  printf '%s\n' '35 2 * * * mkdir -p "$HOME/flow-studio-backups" && /usr/bin/python3 "$HOME/flow-studio/db-backup.py" >> "$HOME/flow-studio-backups/cron.log" 2>&1 # flow-studio-db-backup' >> "$cron_tmp"
+  crontab "$cron_tmp" && rm -f "$cron_tmp"
+fi
 # Keep the server environment private and do not replace it during code deploys.
 if [ -f .env ]; then chmod 600 .env; fi
 # Limit restarts to this account's Node process in this exact application directory.
