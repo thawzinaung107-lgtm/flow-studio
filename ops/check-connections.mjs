@@ -265,6 +265,8 @@ echo "local_auth=$code"
 echo "disk_free_mb=$(df -Pm "$d" 2>/dev/null | awk 'NR==2{print $4}')"
 echo "disk_used_pct=$(df -Pm "$d" 2>/dev/null | awk 'NR==2{print $5}')"
 echo "worker_crons=$(crontab -l 2>/dev/null | grep -c 'worker-tick.sh')"
+worker_mode=$(sed -n 's/^FLOW_STUDIO_WORKER=//p' "$d/.env" 2>/dev/null | tr -d '"\\047 ' | tail -1)
+echo "worker_mode=\${worker_mode:-internal}"
 keys=$(sed -n 's/^\\([A-Za-z_][A-Za-z0-9_]*\\)=.*/\\1/p' "$d/.env" 2>/dev/null | sort -u | tr '\\n' ',')
 echo "env_keys=$keys"
 `;
@@ -376,12 +378,18 @@ async function checkCPanel() {
       p.local_auth === "200" ? "ok" : "fail",
       `http://127.0.0.1:34570/auth -> ${p.local_auth ?? "?"}`,
     );
-    record(
-      "cpanel",
-      "worker-cron",
-      Number(p.worker_crons) > 0 ? "ok" : "warn",
-      `worker-tick entries: ${p.worker_crons ?? 0}`,
-    );
+    const workerMode = (p.worker_mode || "internal").trim() || "internal";
+    const cronCount = Number(p.worker_crons || 0);
+    if (workerMode === "external") {
+      record(
+        "cpanel",
+        "worker",
+        cronCount > 0 ? "ok" : "fail",
+        `external scheduler, worker-tick cron entries: ${cronCount}`,
+      );
+    } else {
+      record("cpanel", "worker", "ok", `in-process (FLOW_STUDIO_WORKER=${workerMode})`);
+    }
     const free = Number(p.disk_free_mb);
     record(
       "cpanel",
