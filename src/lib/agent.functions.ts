@@ -9,6 +9,7 @@ import {
   AgentGatewayError,
   type AgentCall,
 } from "./server/agent-gateway.server";
+import { executeAgentImageTool } from "./server/agent-provider.server";
 
 const runId = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
 const key = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
@@ -203,3 +204,49 @@ export const agentArtifactFn = createServerFn({ method: "GET" })
   .handler(async ({ data, context }) =>
     relay({ method: "GET", path: () => agentArtifactPath("get", data.artifactKey) }),
   );
+
+/**
+ * Executes the agent's paid tool on the app server (create_jobs / service client) and reports the
+ * outcome back to the Durable Object with a signed request. The browser never sees provider keys.
+ */
+export const agentExternalToolFn = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((d) => z.object({ runId, prompt: z.string().trim().min(1).max(400) }).parse(d))
+  .handler(async ({ data, context }): Promise<Relay> => {
+    const tool = await executeAgentImageTool({
+      userId: context.userId,
+      runId: data.runId,
+      prompt: data.prompt,
+    });
+    const report = tool.ok
+      ? {
+          ok: true,
+          result: {
+            status: "queued",
+            provider: "topapi",
+            jobIds: tool.jobIds,
+            credits: tool.total,
+            balance: tool.balance,
+            replayed: tool.replayed,
+          },
+        }
+      : { ok: false, error: tool.code ?? "queue_unavailable" };
+    const relayed = await relay({
+      method: "POST",
+      path: () => session(context.userId, `/report/${data.runId}`),
+      body: report,
+    });
+    return {
+      ok: relayed.ok && tool.ok,
+      status: relayed.status,
+      data: {
+        ...(relayed.data ?? {}),
+        tool: {
+          ok: tool.ok,
+          code: tool.code ?? null,
+          credits: tool.total,
+          replayed: tool.replayed,
+        },
+      },
+    };
+  });

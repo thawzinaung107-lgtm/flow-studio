@@ -24,10 +24,15 @@ vi.mock("@/lib/agent.functions", () => ({
     async () => state.timelineRelay ?? { ok: true, status: 200, data: { events: [] } },
   ),
   agentResumeFn: vi.fn(async () => ({ ok: true, status: 202, data: { status: "running" } })),
+  agentExternalToolFn: vi.fn(async () => ({
+    ok: true,
+    status: 202,
+    data: { tool: { ok: true, credits: 1, replayed: false } },
+  })),
 }));
 
 import { AgentChat } from "@/components/editor/agent-chat";
-import { agentResumeFn, agentRunFn } from "@/lib/agent.functions";
+import { agentExternalToolFn, agentResumeFn, agentRunFn } from "@/lib/agent.functions";
 
 const ok = (data: Record<string, unknown>, status = 200): Relay => ({
   ok: true,
@@ -103,6 +108,38 @@ describe("Agent chat", () => {
         data: { runId: "run-1", approve: true },
       }),
     );
+  });
+
+  it("runs the paid tool on the app server when the run needs external execution", async () => {
+    state.statusRelay = ok({
+      status: "awaiting_external",
+      spent_credits: 0,
+      iterations: 1,
+      result_json: null,
+    });
+    state.timelineRelay = ok({
+      events: [
+        {
+          seq: 1,
+          type: "external_required",
+          tool: "generate_image",
+          status: "ok",
+          cost: 5,
+          detail: { cost: 5, args: { prompt: "A Burmese tea shop launch video" } },
+        },
+      ],
+    });
+    render(<AgentChat onClose={vi.fn()} />);
+    expect(await screen.findByText("3 tools")).toBeInTheDocument();
+    fireEvent.change(screen.getByRole("textbox", { name: /Describe your video/ }), {
+      target: { value: "A Burmese tea shop launch video" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Send/ }));
+    await waitFor(() => expect(agentExternalToolFn).toHaveBeenCalledTimes(1), { timeout: 5000 });
+    expect(agentExternalToolFn).toHaveBeenCalledWith({
+      data: { runId: "run-1", prompt: "A Burmese tea shop launch video" },
+    });
+    expect(await screen.findByText("Image job queued (1 credits).")).toBeInTheDocument();
   });
 
   it("reports gateway errors instead of leaking request details", async () => {

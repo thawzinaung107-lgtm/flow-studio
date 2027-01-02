@@ -94,6 +94,7 @@ describe("path allowlist", () => {
       "/status/abc-123",
       "/timeline/abc-123",
       "/resume/abc-123",
+      "/report/abc-123",
       "/memory/brand_tone",
       "/skills/storyboard",
     ]) {

@@ -5,7 +5,7 @@ import { requestJson, type FetchLike } from "./http.server";
 const TIMEOUT_MS = 30_000;
 const MAX_BODY_BYTES = 1024 * 1024;
 const SESSION_SUBPATH =
-  /^\/(?:health|tools|runs|memory|skills|run|status\/[A-Za-z0-9_-]{1,128}|timeline\/[A-Za-z0-9_-]{1,128}|resume\/[A-Za-z0-9_-]{1,128}|memory\/[A-Za-z0-9_-]{1,64}|skills\/[A-Za-z0-9_-]{1,64})$/;
+  /^\/(?:health|tools|runs|memory|skills|run|status\/[A-Za-z0-9_-]{1,128}|timeline\/[A-Za-z0-9_-]{1,128}|resume\/[A-Za-z0-9_-]{1,128}|report\/[A-Za-z0-9_-]{1,128}|memory\/[A-Za-z0-9_-]{1,64}|skills\/[A-Za-z0-9_-]{1,64})$/;
 const KEY = /^[A-Za-z0-9_-]{1,64}$/;
 
 export class AgentGatewayError extends Error {

@@ -12,6 +12,8 @@ const MAX_MEMORY_ENTRIES = 50;
 const MAX_VALUE_LENGTH = 2000;
 const MAX_SKILL_STEPS = 12;
 const KEY_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
+// Paid tools execute on the app server (create_jobs), never inside the network-off container.
+const EXTERNAL_TOOLS = new Set(["generate_image"]);
 
 interface ToolMeta {
   name: string;
@@ -163,6 +165,25 @@ export class AgentContainer extends DurableObject<Env> {
 
   private getRun(runId: string): RunRow | null {
     return this.sql.exec<RunRow>("SELECT * FROM runs WHERE id = ?", runId).toArray()[0] ?? null;
+  }
+
+  /** Rebuild bounded options from the stored run; never trust a caller-supplied copy. */
+  private runOptions(run: RunRow): RunOptions {
+    let stored: Partial<RunOptions> = {};
+    try {
+      stored = JSON.parse(run.opts_json ?? "{}") as Partial<RunOptions>;
+    } catch {
+      stored = {};
+    }
+    return {
+      brief: typeof stored.brief === "string" ? stored.brief.slice(0, 4000) : run.brief,
+      maxCredits: Number.isInteger(stored.maxCredits)
+        ? Math.min(100, Math.max(0, Number(stored.maxCredits)))
+        : run.max_credits,
+      autoApprove: stored.autoApprove === true,
+      skill:
+        typeof stored.skill === "string" && KEY_PATTERN.test(stored.skill) ? stored.skill : null,
+    };
   }
 
   private addEvent(
@@ -410,10 +431,36 @@ export class AgentContainer extends DurableObject<Env> {
     }
   }
 
+  /** Park the run until the app server reports the real provider result. */
+  private async requestExternal(runId: string, step: Step, options: RunOptions): Promise<void> {
+    this.patchRun(runId, {
+      status: "awaiting_external",
+      updated_at: this.now(),
+      pending_json: JSON.stringify(step),
+      opts_json: JSON.stringify(options),
+    });
+    this.addEvent(runId, "external_required", {
+      tool: step.name,
+      detail: { cost: step.cost, args: step.args },
+    });
+    await this.persistArtifact(runId);
+  }
+
   /** Planner/executor loop. Every decision and step is persisted before moving on. */
-  private async executeRun(runId: string, options: RunOptions, resume?: Step): Promise<void> {
+  private async executeRun(
+    runId: string,
+    options: RunOptions,
+    resume?: Step,
+    seedFeedback: string[] = [],
+  ): Promise<void> {
     const run = this.getRun(runId);
-    if (!run || (run.status !== "running" && run.status !== "awaiting_approval")) return;
+    if (
+      !run ||
+      (run.status !== "running" &&
+        run.status !== "awaiting_approval" &&
+        run.status !== "awaiting_external")
+    )
+      return;
 
     const manifest = await this.manifest(run.session_id);
     if (!manifest || manifest.tools.length === 0 || !Array.isArray(manifest.aiTools)) {
@@ -424,10 +471,14 @@ export class AgentContainer extends DurableObject<Env> {
     this.patchRun(runId, { status: "running", updated_at: this.now(), pending_json: null });
     let spent = run.spent_credits;
     let iteration = run.iterations;
-    const feedback: string[] = [];
+    const feedback: string[] = seedFeedback.slice(0, 20);
 
     if (resume) {
       this.addEvent(runId, "approval_granted", { tool: resume.name });
+      if (EXTERNAL_TOOLS.has(resume.name)) {
+        await this.requestExternal(runId, resume, options);
+        return;
+      }
       const outcome = await this.executeStep(runId, resume, run.session_id);
       spent += outcome.cost;
       this.patchRun(runId, { spent_credits: spent, updated_at: this.now() });
@@ -494,6 +545,10 @@ export class AgentContainer extends DurableObject<Env> {
             detail: { spent, maxCredits: options.maxCredits, cost: step.cost },
           });
           await this.finish(runId, "budget_exceeded", { spentCredits: spent, feedback });
+          return;
+        }
+        if (EXTERNAL_TOOLS.has(step.name)) {
+          await this.requestExternal(runId, step, options);
           return;
         }
         const outcome = await this.executeStep(runId, step, run.session_id);
@@ -688,16 +743,7 @@ export class AgentContainer extends DurableObject<Env> {
         await this.finish(runId, "cancelled", { reason: "approval_denied" });
         return json({ runId, status: "cancelled" });
       }
-      const stored = JSON.parse(run.opts_json ?? "{}") as Partial<RunOptions>;
-      const options: RunOptions = {
-        brief: typeof stored.brief === "string" ? stored.brief.slice(0, 4000) : run.brief,
-        maxCredits: Number.isInteger(stored.maxCredits)
-          ? Math.min(100, Math.max(0, Number(stored.maxCredits)))
-          : run.max_credits,
-        autoApprove: stored.autoApprove === true,
-        skill:
-          typeof stored.skill === "string" && KEY_PATTERN.test(stored.skill) ? stored.skill : null,
-      };
+      const options = this.runOptions(run);
       const pending = JSON.parse(run.pending_json ?? "null") as Step | null;
       if (!pending || typeof pending.name !== "string")
         return json({ error: "pending_step_missing" }, 409);
@@ -711,6 +757,69 @@ export class AgentContainer extends DurableObject<Env> {
         }),
       );
       return json({ runId, status: "running" }, 202);
+    }
+
+    if (method === "POST" && path.startsWith("/report/")) {
+      const runId = decodeURIComponent(path.slice("/report/".length));
+      const run = this.getRun(runId);
+      if (!run) return json({ error: "run_not_found" }, 404);
+      if (run.status !== "awaiting_external")
+        return json({ error: "not_awaiting_external", status: run.status }, 409);
+      let body;
+      try {
+        body = await this.body(request);
+      } catch {
+        return json({ error: "invalid_json" }, 400);
+      }
+      let pending: Step | null = null;
+      try {
+        pending = JSON.parse(run.pending_json ?? "null") as Step | null;
+      } catch {
+        pending = null;
+      }
+      if (!pending || typeof pending.name !== "string" || !EXTERNAL_TOOLS.has(pending.name))
+        return json({ error: "pending_step_missing" }, 409);
+
+      const ok = body.ok === true;
+      const detail = ok
+        ? (body.result ?? null)
+        : { error: typeof body.error === "string" ? body.error.slice(0, 200) : "tool_failed" };
+      const bounded = JSON.stringify(detail).slice(0, 600);
+      let storedDetail: unknown;
+      try {
+        storedDetail = JSON.parse(bounded);
+      } catch {
+        storedDetail = { truncated: bounded.slice(0, 400) };
+      }
+      const cost = ok ? pending.cost : 0;
+      this.addEvent(runId, "step", {
+        tool: pending.name,
+        status: ok ? "ok" : "error",
+        detail: storedDetail,
+        cost,
+      });
+      this.addEvent(runId, "external_reported", {
+        tool: pending.name,
+        status: ok ? "ok" : "error",
+      });
+      const spent = run.spent_credits + cost;
+      const options = this.runOptions(run);
+      this.patchRun(runId, {
+        status: "running",
+        updated_at: this.now(),
+        pending_json: null,
+        spent_credits: spent,
+      });
+      this.ctx.waitUntil(
+        this.executeRun(runId, options, undefined, [
+          `${pending.name}: ${bounded.slice(0, 400)}`,
+        ]).catch(async (error) => {
+          await this.finish(runId, "failed", {
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }),
+      );
+      return json({ runId, status: "running", spentCredits: spent }, 202);
     }
 
     return json({ error: "not_found" }, 404);
