@@ -67,7 +67,8 @@ export async function containerJson<T>(
     body: payload === undefined ? undefined : JSON.stringify(payload),
   });
   if (!response.ok) {
-    throw new Error(`container ${path} returned ${response.status}`);
+    const detail = (await response.text()).slice(0, 300);
+    throw new Error(`container ${path} returned ${response.status}: ${detail}`);
   }
   return (await response.json()) as T;
 }
