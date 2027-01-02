@@ -3,6 +3,7 @@ import type { Env } from "./env.ts";
 import type { AiToolDefinition, PlannedCall } from "./ai.ts";
 import { planWithAi } from "./ai.ts";
 import { containerJson, ensureContainer } from "./container-utils.ts";
+import { normalizeToolArgs } from "./plan-args.ts";
 
 const INACTIVITY_TIMEOUT_MS = 10 * 60 * 1000;
 const MAX_STEPS_PER_ITERATION = 6;
@@ -309,7 +310,7 @@ export class AgentContainer extends DurableObject<Env> {
     );
   }
 
-  private validateCalls(calls: PlannedCall[], manifest: Manifest): Step[] {
+  private validateCalls(calls: PlannedCall[], manifest: Manifest, brief: string): Step[] {
     const byName = new Map(manifest.tools.map((tool) => [tool.name, tool]));
     return calls
       .slice(0, MAX_CALLS_FROM_AI)
@@ -320,10 +321,12 @@ export class AgentContainer extends DurableObject<Env> {
           call.arguments && typeof call.arguments === "object" && !Array.isArray(call.arguments)
             ? call.arguments
             : {};
+        const args = normalizeToolArgs(tool, this.sanitizeArgs(tool, raw), brief);
+        if (!args) return [];
         return [
           {
             name: tool.name,
-            args: this.sanitizeArgs(tool, raw),
+            args,
             cost: tool.cost,
             requiresApproval: tool.requiresApproval,
           },
@@ -453,7 +456,7 @@ export class AgentContainer extends DurableObject<Env> {
         });
       }
 
-      const steps = this.validateCalls(calls, manifest);
+      const steps = this.validateCalls(calls, manifest, options.brief);
       if (steps.length === 0) {
         this.addEvent(runId, "plan_empty");
         break;
