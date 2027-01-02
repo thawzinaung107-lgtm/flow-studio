@@ -32,27 +32,49 @@ test("validateArgs rejects unknown tools, unknown keys, missing and bad values",
   assert.equal(validateArgs("extract_brief", { text: "hi", extra: 1 }).error, "unknown_argument");
   assert.equal(validateArgs("extract_brief", { text: 42 }).error, "invalid_argument");
   assert.equal(validateArgs("extract_brief", { text: "x".repeat(4001) }).error, "invalid_argument");
-  assert.equal(validateArgs("estimate_budget", { scenes: 0, creditsPerImage: 5 }).error, "invalid_argument");
-  assert.equal(validateArgs("estimate_budget", { scenes: 2, creditsPerImage: 5.5 }).error, "invalid_argument");
-  assert.equal(validateArgs("estimate_budget", { scenes: 2, creditsPerImage: 101 }).error, "invalid_argument");
+  assert.equal(
+    validateArgs("estimate_budget", { scenes: 0, creditsPerImage: 5 }).error,
+    "invalid_argument",
+  );
+  assert.equal(
+    validateArgs("estimate_budget", { scenes: 2, creditsPerImage: 5.5 }).error,
+    "invalid_argument",
+  );
+  assert.equal(
+    validateArgs("estimate_budget", { scenes: 2, creditsPerImage: 101 }).error,
+    "invalid_argument",
+  );
 });
 
 test("validateArgs trims strings and passes valid numbers", () => {
-  const check = validateArgs("estimate_budget", { scenes: 3, imagesPerScene: 2, creditsPerImage: 5 });
+  const check = validateArgs("estimate_budget", {
+    scenes: 3,
+    imagesPerScene: 2,
+    creditsPerImage: 5,
+  });
   assert.equal(check.ok, true);
   assert.deepEqual(check.value, { scenes: 3, imagesPerScene: 2, creditsPerImage: 5 });
   assert.equal(validateArgs("draft_scene_prompt", { scene: "  a shot  " }).value.scene, "a shot");
 });
 
 test("executeStep is deterministic and reports cost", () => {
-  const first = executeStep("extract_brief", { text: "A Burmese tea shop launch video", scenes: 2 });
-  const second = executeStep("extract_brief", { text: "A Burmese tea shop launch video", scenes: 2 });
+  const first = executeStep("extract_brief", {
+    text: "A Burmese tea shop launch video",
+    scenes: 2,
+  });
+  const second = executeStep("extract_brief", {
+    text: "A Burmese tea shop launch video",
+    scenes: 2,
+  });
   assert.equal(first.ok, true);
   assert.deepEqual(first.result, second.result);
   assert.equal(first.cost, 0);
   assert.equal(first.result.sceneCount, 2);
   assert.equal(executeStep("plan_storyboard", { title: "T", scenes: 3 }).result.length, 3);
-  assert.equal(executeStep("estimate_budget", { scenes: 3, creditsPerImage: 5 }).result.estimatedCredits, 15);
+  assert.equal(
+    executeStep("estimate_budget", { scenes: 3, creditsPerImage: 5 }).result.estimatedCredits,
+    15,
+  );
   assert.equal(getTool("generate_image").requiresApproval, true);
 });
 
@@ -69,7 +91,10 @@ test("normalizePlan allowlists tools and caps step count", () => {
     steps: [
       { tool: "extract_brief", args: { text: "hello" } },
       { tool: "rm_rf", args: {} },
-      ...Array.from({ length: 20 }, () => ({ tool: "render_summary", args: { title: "T", sceneCount: 1 } })),
+      ...Array.from({ length: 20 }, () => ({
+        tool: "render_summary",
+        args: { title: "T", sceneCount: 1 },
+      })),
     ],
   });
   assert.equal(plan.steps.length, 12);
@@ -78,10 +103,12 @@ test("normalizePlan allowlists tools and caps step count", () => {
 });
 
 test("normalizePlan reports estimated credits without silently dropping paid steps", () => {
-  const plan = normalizePlan({ steps: [
-    { tool: "extract_brief", args: { text: "hello" } },
-    ...Array.from({ length: 5 }, () => ({ tool: "generate_image", args: { prompt: "x" } })),
-  ] });
+  const plan = normalizePlan({
+    steps: [
+      { tool: "extract_brief", args: { text: "hello" } },
+      ...Array.from({ length: 5 }, () => ({ tool: "generate_image", args: { prompt: "x" } })),
+    ],
+  });
   assert.equal(plan.steps.length, 6);
   assert.equal(plan.estimatedCredits, 25);
 });
@@ -98,7 +125,10 @@ test("runLocal enforces approval gates and budget caps", () => {
   assert.equal(blocked.status, "awaiting_approval");
   assert.equal(blocked.events.at(-1).type, "approval_required");
 
-  const approved = runLocal("A short brief about a tea shop", { autoApprove: true, maxCredits: 20 });
+  const approved = runLocal("A short brief about a tea shop", {
+    autoApprove: true,
+    maxCredits: 20,
+  });
   assert.equal(approved.status, "completed");
   assert.equal(approved.spentCredits, 6); // plan_storyboard 1 + generate_image 5
 

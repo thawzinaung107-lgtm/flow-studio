@@ -88,7 +88,9 @@ export async function planWithAi(env: Env, options: PlanOptions): Promise<Planne
     )) as unknown as TextGenerationOutput;
 
     const calls = (output?.tool_calls ?? [])
-      .filter((call): call is { name: string; arguments?: object } => typeof call?.name === "string")
+      .filter(
+        (call): call is { name: string; arguments?: object } => typeof call?.name === "string",
+      )
       .map((call) => ({
         name: call.name,
         arguments: (call.arguments ?? {}) as Record<string, unknown>,

@@ -169,9 +169,13 @@ export class AgentContainer extends DurableObject<Env> {
     type: string,
     fields: { tool?: string; status?: string; detail?: unknown; cost?: number } = {},
   ): void {
-    const next = this.sql
-      .exec<{ seq: number }>("SELECT COALESCE(MAX(seq), 0) + 1 AS seq FROM run_events WHERE run_id = ?", runId)
-      .toArray()[0]?.seq ?? 1;
+    const next =
+      this.sql
+        .exec<{ seq: number }>(
+          "SELECT COALESCE(MAX(seq), 0) + 1 AS seq FROM run_events WHERE run_id = ?",
+          runId,
+        )
+        .toArray()[0]?.seq ?? 1;
     this.sql.exec(
       "INSERT INTO run_events (run_id, seq, ts, type, tool, status, detail, cost) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
       runId,
@@ -185,10 +189,19 @@ export class AgentContainer extends DurableObject<Env> {
     );
   }
 
-  private patchRun(runId: string, patch: Partial<Record<keyof RunRow, string | number | null>>): void {
+  private patchRun(
+    runId: string,
+    patch: Partial<Record<keyof RunRow, string | number | null>>,
+  ): void {
     const allowed = new Set([
-      "status", "updated_at", "max_credits", "spent_credits", "iterations",
-      "opts_json", "pending_json", "result_json",
+      "status",
+      "updated_at",
+      "max_credits",
+      "spent_credits",
+      "iterations",
+      "opts_json",
+      "pending_json",
+      "result_json",
     ]);
     for (const [key, value] of Object.entries(patch)) {
       if (!allowed.has(key)) continue;
@@ -197,7 +210,9 @@ export class AgentContainer extends DurableObject<Env> {
   }
 
   private memory(): Record<string, string> {
-    const rows = this.sql.exec<{ key: string; value: string }>("SELECT key, value FROM memory").toArray();
+    const rows = this.sql
+      .exec<{ key: string; value: string }>("SELECT key, value FROM memory")
+      .toArray();
     return Object.fromEntries(rows.map((row) => [row.key, row.value]));
   }
 
@@ -226,7 +241,9 @@ export class AgentContainer extends DurableObject<Env> {
     if (!row) return null;
     try {
       const parsed: unknown = JSON.parse(row.tool_names);
-      return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : null;
+      return Array.isArray(parsed)
+        ? parsed.filter((item): item is string => typeof item === "string")
+        : null;
     } catch {
       return null;
     }
@@ -294,19 +311,25 @@ export class AgentContainer extends DurableObject<Env> {
 
   private validateCalls(calls: PlannedCall[], manifest: Manifest): Step[] {
     const byName = new Map(manifest.tools.map((tool) => [tool.name, tool]));
-    return calls.slice(0, MAX_CALLS_FROM_AI).flatMap((call) => {
-      const tool = byName.get(call?.name);
-      if (!tool) return [];
-      const raw = call.arguments && typeof call.arguments === "object" && !Array.isArray(call.arguments)
-        ? call.arguments
-        : {};
-      return [{
-        name: tool.name,
-        args: this.sanitizeArgs(tool, raw),
-        cost: tool.cost,
-        requiresApproval: tool.requiresApproval,
-      }];
-    }).slice(0, MAX_STEPS_PER_ITERATION);
+    return calls
+      .slice(0, MAX_CALLS_FROM_AI)
+      .flatMap((call) => {
+        const tool = byName.get(call?.name);
+        if (!tool) return [];
+        const raw =
+          call.arguments && typeof call.arguments === "object" && !Array.isArray(call.arguments)
+            ? call.arguments
+            : {};
+        return [
+          {
+            name: tool.name,
+            args: this.sanitizeArgs(tool, raw),
+            cost: tool.cost,
+            requiresApproval: tool.requiresApproval,
+          },
+        ];
+      })
+      .slice(0, MAX_STEPS_PER_ITERATION);
   }
 
   private async persistArtifact(runId: string): Promise<void> {
@@ -345,7 +368,10 @@ export class AgentContainer extends DurableObject<Env> {
     this.remember("last_run", JSON.stringify({ runId, status, at: this.now() }));
   }
 
-  private async executeStep(runId: string, step: Step): Promise<{ ok: boolean; cost: number; result: unknown }> {
+  private async executeStep(
+    runId: string,
+    step: Step,
+  ): Promise<{ ok: boolean; cost: number; result: unknown }> {
     try {
       const outcome = await this.callStep(step);
       const cost = outcome.cost ?? step.cost;
@@ -355,10 +381,18 @@ export class AgentContainer extends DurableObject<Env> {
         detail: outcome.ok ? outcome.result : { error: outcome.error ?? "tool_failed" },
         cost,
       });
-      return { ok: outcome.ok === true, cost, result: outcome.ok ? outcome.result : { error: outcome.error } };
+      return {
+        ok: outcome.ok === true,
+        cost,
+        result: outcome.ok ? outcome.result : { error: outcome.error },
+      };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      this.addEvent(runId, "step", { tool: step.name, status: "error", detail: { error: message } });
+      this.addEvent(runId, "step", {
+        tool: step.name,
+        status: "error",
+        detail: { error: message },
+      });
       return { ok: false, cost: 0, result: { error: message } };
     }
   }
@@ -400,7 +434,10 @@ export class AgentContainer extends DurableObject<Env> {
           const tool = byName.get(name);
           return tool ? [{ name, arguments: this.skillArgs(tool, options.brief) }] : [];
         });
-        this.addEvent(runId, "plan", { status: "skill", detail: { skill: options.skill, calls: calls.length } });
+        this.addEvent(runId, "plan", {
+          status: "skill",
+          detail: { skill: options.skill, calls: calls.length },
+        });
       } else {
         const outcome = await planWithAi(this.env, {
           brief: options.brief,
@@ -430,7 +467,10 @@ export class AgentContainer extends DurableObject<Env> {
             pending_json: JSON.stringify(step),
             opts_json: JSON.stringify(options),
           });
-          this.addEvent(runId, "approval_required", { tool: step.name, detail: { cost: step.cost } });
+          this.addEvent(runId, "approval_required", {
+            tool: step.name,
+            detail: { cost: step.cost },
+          });
           await this.persistArtifact(runId);
           return;
         }
@@ -475,11 +515,16 @@ export class AgentContainer extends DurableObject<Env> {
         const message = error instanceof Error ? error.message : "invalid_json";
         return json({ error: message }, message === "payload_too_large" ? 413 : 400);
       }
-      const entries = body.entries && typeof body.entries === "object"
-        ? body.entries as Record<string, unknown>
-        : { [String(body.key ?? "")]: body.value };
+      const entries =
+        body.entries && typeof body.entries === "object"
+          ? (body.entries as Record<string, unknown>)
+          : { [String(body.key ?? "")]: body.value };
       for (const [key, value] of Object.entries(entries)) {
-        if (!KEY_PATTERN.test(key) || typeof value !== "string" || value.length > MAX_VALUE_LENGTH) {
+        if (
+          !KEY_PATTERN.test(key) ||
+          typeof value !== "string" ||
+          value.length > MAX_VALUE_LENGTH
+        ) {
           return json({ error: "invalid_memory_entry", detail: key }, 400);
         }
       }
@@ -499,7 +544,9 @@ export class AgentContainer extends DurableObject<Env> {
 
     if (method === "GET" && path === "/skills") {
       const rows = this.sql
-        .exec<{ name: string; tool_names: string; updated_at: string }>("SELECT * FROM skills ORDER BY name")
+        .exec<{ name: string; tool_names: string; updated_at: string }>(
+          "SELECT * FROM skills ORDER BY name",
+        )
         .toArray();
       return json({ skills: rows.map((row) => ({ ...row, tools: JSON.parse(row.tool_names) })) });
     }
@@ -511,7 +558,11 @@ export class AgentContainer extends DurableObject<Env> {
       } catch {
         return json({ error: "invalid_json" }, 400);
       }
-      if (!KEY_PATTERN.test(name) || !Array.isArray(body.tools) || body.tools.length > MAX_SKILL_STEPS) {
+      if (
+        !KEY_PATTERN.test(name) ||
+        !Array.isArray(body.tools) ||
+        body.tools.length > MAX_SKILL_STEPS
+      ) {
         return json({ error: "invalid_skill" }, 400);
       }
       if (!body.tools.every((tool) => typeof tool === "string" && KEY_PATTERN.test(tool))) {
@@ -538,7 +589,11 @@ export class AgentContainer extends DurableObject<Env> {
 
     if (method === "GET" && path === "/runs") {
       const limit = Math.min(50, Math.max(1, Number(url.searchParams.get("limit")) || 20));
-      return json({ runs: this.sql.exec<RunRow>("SELECT * FROM runs ORDER BY created_at DESC LIMIT ?", limit).toArray() });
+      return json({
+        runs: this.sql
+          .exec<RunRow>("SELECT * FROM runs ORDER BY created_at DESC LIMIT ?", limit)
+          .toArray(),
+      });
     }
 
     if (method === "POST" && path === "/run") {
@@ -550,7 +605,9 @@ export class AgentContainer extends DurableObject<Env> {
       }
       const brief = typeof body.brief === "string" ? body.brief.trim().slice(0, 4000) : "";
       if (!brief) return json({ error: "brief_required" }, 400);
-      const requested = Number.isInteger(body.maxCredits) ? Number(body.maxCredits) : this.defaultMaxCredits;
+      const requested = Number.isInteger(body.maxCredits)
+        ? Number(body.maxCredits)
+        : this.defaultMaxCredits;
       const options: RunOptions = {
         brief,
         maxCredits: Math.min(100, Math.max(0, requested)),
@@ -569,10 +626,16 @@ export class AgentContainer extends DurableObject<Env> {
         options.maxCredits,
         JSON.stringify(options),
       );
-      this.addEvent(runId, "run_started", { detail: { maxCredits: options.maxCredits, skill: options.skill } });
-      this.ctx.waitUntil(this.executeRun(runId, options).catch(async (error) => {
-        await this.finish(runId, "failed", { error: error instanceof Error ? error.message : String(error) });
-      }));
+      this.addEvent(runId, "run_started", {
+        detail: { maxCredits: options.maxCredits, skill: options.skill },
+      });
+      this.ctx.waitUntil(
+        this.executeRun(runId, options).catch(async (error) => {
+          await this.finish(runId, "failed", {
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }),
+      );
       return json({ runId, sessionId, status: "running", maxCredits: options.maxCredits }, 202);
     }
 
@@ -586,7 +649,12 @@ export class AgentContainer extends DurableObject<Env> {
       const after = Math.max(0, Number(url.searchParams.get("after")) || 0);
       const limit = Math.min(200, Math.max(1, Number(url.searchParams.get("limit")) || 100));
       const events = this.sql
-        .exec<EventRow>("SELECT * FROM run_events WHERE run_id = ? AND seq > ? ORDER BY seq LIMIT ?", runId, after, limit)
+        .exec<EventRow>(
+          "SELECT * FROM run_events WHERE run_id = ? AND seq > ? ORDER BY seq LIMIT ?",
+          runId,
+          after,
+          limit,
+        )
         .toArray()
         .map((event) => ({ ...event, detail: event.detail ? JSON.parse(event.detail) : null }));
       return json({ runId, events });
@@ -595,7 +663,8 @@ export class AgentContainer extends DurableObject<Env> {
       const runId = decodeURIComponent(path.slice("/resume/".length));
       const run = this.getRun(runId);
       if (!run) return json({ error: "run_not_found" }, 404);
-      if (run.status !== "awaiting_approval") return json({ error: "not_awaiting_approval", status: run.status }, 409);
+      if (run.status !== "awaiting_approval")
+        return json({ error: "not_awaiting_approval", status: run.status }, 409);
       let body;
       try {
         body = await this.body(request);
@@ -613,15 +682,21 @@ export class AgentContainer extends DurableObject<Env> {
           ? Math.min(100, Math.max(0, Number(stored.maxCredits)))
           : run.max_credits,
         autoApprove: stored.autoApprove === true,
-        skill: typeof stored.skill === "string" && KEY_PATTERN.test(stored.skill) ? stored.skill : null,
+        skill:
+          typeof stored.skill === "string" && KEY_PATTERN.test(stored.skill) ? stored.skill : null,
       };
       const pending = JSON.parse(run.pending_json ?? "null") as Step | null;
-      if (!pending || typeof pending.name !== "string") return json({ error: "pending_step_missing" }, 409);
+      if (!pending || typeof pending.name !== "string")
+        return json({ error: "pending_step_missing" }, 409);
       this.addEvent(runId, "resumed", { tool: pending.name });
       this.patchRun(runId, { status: "running", updated_at: this.now() });
-      this.ctx.waitUntil(this.executeRun(runId, options, pending).catch(async (error) => {
-        await this.finish(runId, "failed", { error: error instanceof Error ? error.message : String(error) });
-      }));
+      this.ctx.waitUntil(
+        this.executeRun(runId, options, pending).catch(async (error) => {
+          await this.finish(runId, "failed", {
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }),
+      );
       return json({ runId, status: "running" }, 202);
     }
 

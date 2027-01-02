@@ -145,7 +145,13 @@ export function validateArgs(toolName, args) {
       value[key] = input.trim();
     } else if (definition.type === "number") {
       const [min, max] = NUMBER_LIMITS[key] ?? [0, 1000];
-      if (typeof input !== "number" || !Number.isFinite(input) || !Number.isInteger(input) || input < min || input > max) {
+      if (
+        typeof input !== "number" ||
+        !Number.isFinite(input) ||
+        !Number.isInteger(input) ||
+        input < min ||
+        input > max
+      ) {
         return { ok: false, error: "invalid_argument", detail: key };
       }
       value[key] = input;

@@ -50,7 +50,11 @@ const server = createServer(async (req, res) => {
   }
 
   if (req.method === "GET" && url.pathname === "/tools") {
-    sendJson(res, 200, { version: TOOL_VERSION, tools: TOOL_MANIFEST, aiTools: aiToolDefinitions() });
+    sendJson(res, 200, {
+      version: TOOL_VERSION,
+      tools: TOOL_MANIFEST,
+      aiTools: aiToolDefinitions(),
+    });
     return;
   }
 
@@ -94,7 +98,10 @@ const server = createServer(async (req, res) => {
       ? Math.min(100, Math.max(0, payload.maxCredits))
       : DEFAULT_MAX_CREDITS;
     const runId = randomUUID();
-    const outcome = runLocal(payload.brief, { maxCredits, autoApprove: payload.autoApprove === true });
+    const outcome = runLocal(payload.brief, {
+      maxCredits,
+      autoApprove: payload.autoApprove === true,
+    });
     localRuns.set(runId, {
       runId,
       sessionId: sessionIdOf(req),

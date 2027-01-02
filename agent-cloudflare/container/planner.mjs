@@ -4,17 +4,29 @@ export const MAX_PLAN_STEPS = 12;
 export const DEFAULT_MAX_CREDITS = 20;
 
 /** Deterministic fallback plan, also used by the container's local smoke runner. */
-export function buildDeterministicPlan(brief, { maxCredits = DEFAULT_MAX_CREDITS, includePaid = false } = {}) {
+export function buildDeterministicPlan(
+  brief,
+  { maxCredits = DEFAULT_MAX_CREDITS, includePaid = false } = {},
+) {
   const text = typeof brief === "string" ? brief.trim() : "Untitled brief";
   const scenes = Math.min(6, Math.max(1, Math.ceil(text.length / 240) || 1));
   const steps = [
     { tool: "extract_brief", args: { text: text.slice(0, 4000), scenes } },
-    { tool: "plan_storyboard", args: { title: text.slice(0, 80) || "Untitled", scenes, tone: "cinematic" } },
+    {
+      tool: "plan_storyboard",
+      args: { title: text.slice(0, 80) || "Untitled", scenes, tone: "cinematic" },
+    },
     { tool: "estimate_budget", args: { scenes, imagesPerScene: 1, creditsPerImage: 5 } },
-    { tool: "render_summary", args: { title: text.slice(0, 80) || "Untitled", sceneCount: scenes } },
+    {
+      tool: "render_summary",
+      args: { title: text.slice(0, 80) || "Untitled", sceneCount: scenes },
+    },
   ];
   if (includePaid) {
-    steps.splice(3, 0, { tool: "generate_image", args: { prompt: text.slice(0, 400), style: "cinematic" } });
+    steps.splice(3, 0, {
+      tool: "generate_image",
+      args: { prompt: text.slice(0, 400), style: "cinematic" },
+    });
   }
   return normalizePlan({ steps });
 }
@@ -66,10 +78,20 @@ export function runLocal(brief, { maxCredits = DEFAULT_MAX_CREDITS, autoApprove 
     }
     const outcome = executeStep(step.tool, step.args);
     spent += outcome.cost ?? 0;
-    record("step", { tool: step.tool, status: outcome.ok ? "ok" : "error", cost: outcome.cost ?? 0 });
+    record("step", {
+      tool: step.tool,
+      status: outcome.ok ? "ok" : "error",
+      cost: outcome.cost ?? 0,
+    });
     results.push(outcome);
   }
-  return { status, spentCredits: spent, estimatedCredits: steps.reduce((t, s) => t + s.cost, 0), events, results };
+  return {
+    status,
+    spentCredits: spent,
+    estimatedCredits: steps.reduce((t, s) => t + s.cost, 0),
+    events,
+    results,
+  };
 }
 
 export function toolNames() {

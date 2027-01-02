@@ -15,11 +15,7 @@ function fromHex(hex: string): Uint8Array {
 }
 
 /** HMAC-SHA256 over `${timestamp}.${rawBody}`; constant-time verify + replay window. */
-async function verifySignature(
-  request: Request,
-  body: string,
-  secret: string,
-): Promise<boolean> {
+async function verifySignature(request: Request, body: string, secret: string): Promise<boolean> {
   const signature = request.headers.get("x-agent-signature");
   const timestamp = request.headers.get("x-agent-timestamp");
   if (!signature || !timestamp || !/^[0-9a-f]{64}$/i.test(signature)) return false;
@@ -71,10 +67,12 @@ async function listArtifacts(env: Env, url: URL): Promise<Response> {
 
 async function getArtifact(env: Env, url: URL): Promise<Response> {
   const key = safePrefix(url.searchParams.get("key") ?? "", env.AGENT_R2_PREFIX);
-  if (!key || !key.endsWith(".json")) return Response.json({ error: "invalid_key" }, { status: 400 });
+  if (!key || !key.endsWith(".json"))
+    return Response.json({ error: "invalid_key" }, { status: 400 });
   const object = await env.AGENT_MEDIA.get(key);
   if (!object) return Response.json({ error: "artifact_not_found" }, { status: 404 });
-  if (object.size > MAX_BODY_BYTES) return Response.json({ error: "artifact_too_large" }, { status: 413 });
+  if (object.size > MAX_BODY_BYTES)
+    return Response.json({ error: "artifact_too_large" }, { status: 413 });
   return new Response(object.body, {
     headers: { "content-type": "application/json; charset=utf-8" },
   });
