@@ -21,7 +21,7 @@ describe("agent paid tool inputs", () => {
 
   it("bounds and trims the prompt", () => {
     expect(sanitizeAgentPrompt("  a tea shop  ")).toBe("a tea shop");
-    expect(sanitizeAgentPrompt("x".repeat(500)).length).toBe(400);
+    expect(sanitizeAgentPrompt("x".repeat(500))?.length).toBe(400);
     expect(sanitizeAgentPrompt("   ")).toBeNull();
     expect(sanitizeAgentPrompt(42)).toBeNull();
   });
