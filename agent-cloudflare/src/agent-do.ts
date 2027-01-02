@@ -251,13 +251,19 @@ export class AgentContainer extends DurableObject<Env> {
   }
 
   /** Container is the source of truth for the tool registry; SQLite caches the last good manifest. */
-  private async manifest(): Promise<Manifest | null> {
+  private async manifest(sessionId?: string): Promise<Manifest | null> {
     try {
       await ensureContainer(this.ctx.container!, {
         port: this.port,
         inactivityTimeout: INACTIVITY_TIMEOUT_MS,
       });
-      const fresh = await containerJson<Manifest>(this.ctx.container!, this.port, "/tools");
+      const fresh = await containerJson<Manifest>(
+        this.ctx.container!,
+        this.port,
+        "/tools",
+        undefined,
+        sessionId,
+      );
       if (Array.isArray(fresh?.tools)) {
         this.sql.exec(
           "INSERT INTO manifest_cache (id, payload, updated_at) VALUES (1, ?, ?) ON CONFLICT(id) DO UPDATE SET payload = excluded.payload, updated_at = excluded.updated_at",
@@ -275,11 +281,14 @@ export class AgentContainer extends DurableObject<Env> {
     return row ? (JSON.parse(row.payload) as Manifest) : null;
   }
 
-  private async callStep(step: Step): Promise<StepOutcome> {
-    return containerJson<StepOutcome>(this.ctx.container!, this.port, "/step", {
-      tool: step.name,
-      args: step.args,
-    });
+  private async callStep(step: Step, sessionId: string): Promise<StepOutcome> {
+    return containerJson<StepOutcome>(
+      this.ctx.container!,
+      this.port,
+      "/step",
+      { tool: step.name, args: step.args },
+      sessionId,
+    );
   }
 
   /** Strip any argument key not declared by the tool's schema before it reaches the container. */
@@ -374,9 +383,10 @@ export class AgentContainer extends DurableObject<Env> {
   private async executeStep(
     runId: string,
     step: Step,
+    sessionId: string,
   ): Promise<{ ok: boolean; cost: number; result: unknown }> {
     try {
-      const outcome = await this.callStep(step);
+      const outcome = await this.callStep(step, sessionId);
       const cost = outcome.cost ?? step.cost;
       this.addEvent(runId, "step", {
         tool: step.name,
@@ -405,7 +415,7 @@ export class AgentContainer extends DurableObject<Env> {
     const run = this.getRun(runId);
     if (!run || (run.status !== "running" && run.status !== "awaiting_approval")) return;
 
-    const manifest = await this.manifest();
+    const manifest = await this.manifest(run.session_id);
     if (!manifest || manifest.tools.length === 0 || !Array.isArray(manifest.aiTools)) {
       await this.finish(runId, "failed", { error: "manifest_unavailable" });
       return;
@@ -418,7 +428,7 @@ export class AgentContainer extends DurableObject<Env> {
 
     if (resume) {
       this.addEvent(runId, "approval_granted", { tool: resume.name });
-      const outcome = await this.executeStep(runId, resume);
+      const outcome = await this.executeStep(runId, resume, run.session_id);
       spent += outcome.cost;
       this.patchRun(runId, { spent_credits: spent, updated_at: this.now() });
       feedback.push(`${resume.name}: ${JSON.stringify(outcome.result).slice(0, 400)}`);
@@ -486,7 +496,7 @@ export class AgentContainer extends DurableObject<Env> {
           await this.finish(runId, "budget_exceeded", { spentCredits: spent, feedback });
           return;
         }
-        const outcome = await this.executeStep(runId, step);
+        const outcome = await this.executeStep(runId, step, run.session_id);
         spent += outcome.cost;
         this.patchRun(runId, { spent_credits: spent, updated_at: this.now() });
         feedback.push(`${step.name}: ${JSON.stringify(outcome.result).slice(0, 400)}`);
@@ -586,7 +596,7 @@ export class AgentContainer extends DurableObject<Env> {
     }
 
     if (method === "GET" && path === "/tools") {
-      const manifest = await this.manifest();
+      const manifest = await this.manifest(sessionId);
       return manifest ? json(manifest) : json({ error: "manifest_unavailable" }, 503);
     }
 

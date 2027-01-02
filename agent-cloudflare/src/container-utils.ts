@@ -60,10 +60,15 @@ export async function containerJson<T>(
   port: number,
   path: string,
   payload?: unknown,
+  sessionId?: string,
 ): Promise<T> {
+  const headers: Record<string, string> = {};
+  if (payload !== undefined) headers["content-type"] = "application/json";
+  // The container rejects POST /step and /run without a valid x-agent-session.
+  if (sessionId) headers["x-agent-session"] = sessionId;
   const response = await container.getTcpPort(port).fetch(`http://container${path}`, {
     method: payload === undefined ? "GET" : "POST",
-    headers: payload === undefined ? undefined : { "content-type": "application/json" },
+    headers: Object.keys(headers).length ? headers : undefined,
     body: payload === undefined ? undefined : JSON.stringify(payload),
   });
   if (!response.ok) {
