@@ -92,6 +92,27 @@ export function flowTimeoutMs(): number {
   return Number.isFinite(n) && n >= 10_000 && n <= 900_000 ? n : 240_000;
 }
 
+export interface AgentGatewayEnv {
+  baseUrl: string;
+  secret: string;
+}
+
+/** Cloudflare agent gateway; null until the shared HMAC secret is configured on the app server. */
+export function agentGatewayEnv(): AgentGatewayEnv | null {
+  const rawUrl =
+    env("AGENT_GATEWAY_URL") ?? "https://flow-studio-agent-gateway.thawzinaung16931693.workers.dev";
+  const secret = env("AGENT_GATEWAY_SECRET");
+  if (!secret) return null;
+  try {
+    const url = new URL(rawUrl);
+    if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash)
+      return null;
+    return { baseUrl: url.origin + url.pathname.replace(/\/+$/, ""), secret };
+  } catch {
+    return null;
+  }
+}
+
 export interface R2Env {
   accountId: string;
   accessKeyId: string;

@@ -14,8 +14,13 @@ function fromHex(hex: string): Uint8Array {
   return bytes;
 }
 
-/** HMAC-SHA256 over `${timestamp}.${rawBody}`; constant-time verify + replay window. */
-async function verifySignature(request: Request, body: string, secret: string): Promise<boolean> {
+/** HMAC-SHA256 over `${timestamp}.${method}.${pathWithQuery}.${rawBody}`; constant-time verify + replay window. */
+async function verifySignature(
+  request: Request,
+  url: URL,
+  body: string,
+  secret: string,
+): Promise<boolean> {
   const signature = request.headers.get("x-agent-signature");
   const timestamp = request.headers.get("x-agent-timestamp");
   if (!signature || !timestamp || !/^[0-9a-f]{64}$/i.test(signature)) return false;
@@ -37,7 +42,9 @@ async function verifySignature(request: Request, body: string, secret: string): 
       "HMAC",
       key,
       fromHex(signature),
-      new TextEncoder().encode(`${timestamp}.${body}`),
+      new TextEncoder().encode(
+        `${timestamp}.${request.method.toUpperCase()}.${url.pathname}${url.search}.${body}`,
+      ),
     );
   } catch {
     return false;
@@ -83,7 +90,7 @@ export default {
     const url = new URL(request.url);
 
     if (request.method === "GET" && url.pathname === "/health") {
-      return Response.json({ status: "ok", service: "flow-studio-agent-gateway", phase: 2 });
+      return Response.json({ status: "ok", service: "flow-studio-agent-gateway", phase: 3 });
     }
     if (!url.pathname.startsWith("/v1/")) {
       return Response.json({ error: "not_found" }, { status: 404 });
@@ -97,7 +104,7 @@ export default {
     if (body.length > MAX_BODY_BYTES) {
       return Response.json({ error: "payload_too_large" }, { status: 413 });
     }
-    if (!(await verifySignature(request, body, env.AGENT_GATEWAY_SECRET))) {
+    if (!(await verifySignature(request, url, body, env.AGENT_GATEWAY_SECRET))) {
       return Response.json({ error: "unauthorized" }, { status: 401 });
     }
 
@@ -121,7 +128,9 @@ export default {
     headers.delete("x-agent-timestamp");
     headers.set("x-agent-session", sessionId);
 
-    const forwarded = new Request(new URL(path, url.origin), {
+    const target = new URL(path, url.origin);
+    target.search = url.search;
+    const forwarded = new Request(target, {
       method: request.method,
       headers,
       body: body || undefined,
