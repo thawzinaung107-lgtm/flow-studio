@@ -472,7 +472,8 @@ export class AgentContainer extends DurableObject<Env> {
       try {
         body = await this.body(request);
       } catch (error) {
-        return json({ error: error instanceof Error ? error.message : "invalid_json" }, 400);
+        const message = error instanceof Error ? error.message : "invalid_json";
+        return json({ error: message }, message === "payload_too_large" ? 413 : 400);
       }
       const entries = body.entries && typeof body.entries === "object"
         ? body.entries as Record<string, unknown>
@@ -605,9 +606,17 @@ export class AgentContainer extends DurableObject<Env> {
         await this.finish(runId, "cancelled", { reason: "approval_denied" });
         return json({ runId, status: "cancelled" });
       }
-      const options = JSON.parse(run.opts_json ?? "{}") as RunOptions;
+      const stored = JSON.parse(run.opts_json ?? "{}") as Partial<RunOptions>;
+      const options: RunOptions = {
+        brief: typeof stored.brief === "string" ? stored.brief.slice(0, 4000) : run.brief,
+        maxCredits: Number.isInteger(stored.maxCredits)
+          ? Math.min(100, Math.max(0, Number(stored.maxCredits)))
+          : run.max_credits,
+        autoApprove: stored.autoApprove === true,
+        skill: typeof stored.skill === "string" && KEY_PATTERN.test(stored.skill) ? stored.skill : null,
+      };
       const pending = JSON.parse(run.pending_json ?? "null") as Step | null;
-      if (!pending) return json({ error: "pending_step_missing" }, 409);
+      if (!pending || typeof pending.name !== "string") return json({ error: "pending_step_missing" }, 409);
       this.addEvent(runId, "resumed", { tool: pending.name });
       this.patchRun(runId, { status: "running", updated_at: this.now() });
       this.ctx.waitUntil(this.executeRun(runId, options, pending).catch(async (error) => {
