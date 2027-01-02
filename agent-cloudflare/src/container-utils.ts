@@ -38,3 +38,36 @@ export async function waitForPort(
     cause: lastError,
   });
 }
+
+export async function ensureContainer(
+  container: ContainerInstance,
+  options: ReadinessOptions,
+): Promise<void> {
+  if (!container.running) {
+    // No outbound internet: the tool registry is local-only in Phase 2.
+    container.start({
+      image: container.images.base,
+      instance: "standard-1",
+      enableInternet: false,
+    });
+  }
+  await waitForPort(container, options);
+}
+
+/** JSON call into the container. Throws on non-2xx so the run can record a failed step. */
+export async function containerJson<T>(
+  container: ContainerInstance,
+  port: number,
+  path: string,
+  payload?: unknown,
+): Promise<T> {
+  const response = await container.getTcpPort(port).fetch(`http://container${path}`, {
+    method: payload === undefined ? "GET" : "POST",
+    headers: payload === undefined ? undefined : { "content-type": "application/json" },
+    body: payload === undefined ? undefined : JSON.stringify(payload),
+  });
+  if (!response.ok) {
+    throw new Error(`container ${path} returned ${response.status}`);
+  }
+  return (await response.json()) as T;
+}

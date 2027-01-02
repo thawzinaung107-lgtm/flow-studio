@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "check": "tsc --noEmit",
+    "test": "node --test tests/*.test.mjs",
     "build": "cf build",
     "deploy": "cf deploy --prebuilt",
     "deploy:dry-run": "cf deploy --prebuilt --dry-run"

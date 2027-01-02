@@ -1,41 +1,10 @@
-import { DurableObject } from "cloudflare:workers";
-import { rewriteRequestForContainer, waitForPort } from "./container-utils.ts";
+import type { Env } from "./env.ts";
 
-export interface Env {
-  AGENT_CONTAINER: DurableObjectNamespace<AgentContainer>;
-  AGENT_GATEWAY_SECRET: string;
-  AGENT_MEDIA: R2Bucket;
-  AGENT_R2_PREFIX: string;
-  AGENT_CONTAINER_PORT: string;
-}
+export { AgentContainer } from "./agent-do.ts";
 
 const MAX_CLOCK_SKEW_MS = 5 * 60 * 1000;
-const INACTIVITY_TIMEOUT_MS = 10 * 60 * 1000;
+const MAX_BODY_BYTES = 1024 * 1024;
 const SESSION_PATH = /^\/v1\/sessions\/([A-Za-z0-9_-]{1,128})(\/.*)?$/;
-
-/** One Durable Object per agent session; owns exactly one Container instance. */
-export class AgentContainer extends DurableObject<Env> {
-  async fetch(request: Request): Promise<Response> {
-    const container = this.ctx.container!;
-    if (!container.running) {
-      // No outbound internet in Phase 1; add interceptOutboundHttp allowlists
-      // here when the tool registry starts calling external providers.
-      container.start({
-        image: container.images.base,
-        instance: "standard-1",
-        enableInternet: false,
-      });
-    }
-    const port = Number(this.env.AGENT_CONTAINER_PORT);
-    await waitForPort(container, {
-      port,
-      inactivityTimeout: INACTIVITY_TIMEOUT_MS,
-    });
-    return container
-      .getTcpPort(port)
-      .fetch(rewriteRequestForContainer(request));
-  }
-}
 
 function fromHex(hex: string): Uint8Array {
   const bytes = new Uint8Array(hex.length / 2);
@@ -79,12 +48,15 @@ async function verifySignature(
   }
 }
 
+function safePrefix(input: string, base: string): string | null {
+  const suffix = input.replace(/^\/+/, "");
+  if (suffix.includes("..") || suffix.includes("\\") || suffix.includes("//")) return null;
+  return base + suffix;
+}
+
 async function listArtifacts(env: Env, url: URL): Promise<Response> {
-  const suffix = (url.searchParams.get("prefix") ?? "").replace(/^\/+/, "");
-  if (suffix.includes("..")) {
-    return Response.json({ error: "invalid_prefix" }, { status: 400 });
-  }
-  const prefix = env.AGENT_R2_PREFIX + suffix;
+  const prefix = safePrefix(url.searchParams.get("prefix") ?? "", env.AGENT_R2_PREFIX);
+  if (!prefix) return Response.json({ error: "invalid_prefix" }, { status: 400 });
   const listing = await env.AGENT_MEDIA.list({ prefix, limit: 50 });
   return Response.json({
     prefix,
@@ -97,24 +69,45 @@ async function listArtifacts(env: Env, url: URL): Promise<Response> {
   });
 }
 
+async function getArtifact(env: Env, url: URL): Promise<Response> {
+  const key = safePrefix(url.searchParams.get("key") ?? "", env.AGENT_R2_PREFIX);
+  if (!key || !key.endsWith(".json")) return Response.json({ error: "invalid_key" }, { status: 400 });
+  const object = await env.AGENT_MEDIA.get(key);
+  if (!object) return Response.json({ error: "artifact_not_found" }, { status: 404 });
+  if (object.size > MAX_BODY_BYTES) return Response.json({ error: "artifact_too_large" }, { status: 413 });
+  return new Response(object.body, {
+    headers: { "content-type": "application/json; charset=utf-8" },
+  });
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
 
     if (request.method === "GET" && url.pathname === "/health") {
-      return Response.json({ status: "ok", service: "flow-studio-agent-gateway" });
+      return Response.json({ status: "ok", service: "flow-studio-agent-gateway", phase: 2 });
     }
     if (!url.pathname.startsWith("/v1/")) {
       return Response.json({ error: "not_found" }, { status: 404 });
     }
 
+    const declaredLength = Number(request.headers.get("content-length") ?? 0);
+    if (declaredLength > MAX_BODY_BYTES) {
+      return Response.json({ error: "payload_too_large" }, { status: 413 });
+    }
     const body = request.method === "GET" || request.method === "HEAD" ? "" : await request.text();
+    if (body.length > MAX_BODY_BYTES) {
+      return Response.json({ error: "payload_too_large" }, { status: 413 });
+    }
     if (!(await verifySignature(request, body, env.AGENT_GATEWAY_SECRET))) {
       return Response.json({ error: "unauthorized" }, { status: 401 });
     }
 
     if (request.method === "GET" && url.pathname === "/v1/artifacts") {
       return listArtifacts(env, url);
+    }
+    if (request.method === "GET" && url.pathname === "/v1/artifact") {
+      return getArtifact(env, url);
     }
 
     const match = SESSION_PATH.exec(url.pathname);
@@ -125,6 +118,7 @@ export default {
     const path = rest && rest !== "/" ? rest : "/";
     const headers = new Headers(request.headers);
     headers.delete("host");
+    headers.delete("content-length");
     headers.delete("x-agent-signature");
     headers.delete("x-agent-timestamp");
     headers.set("x-agent-session", sessionId);

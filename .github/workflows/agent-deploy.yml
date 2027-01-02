@@ -28,6 +28,7 @@ jobs:
           cache-dependency-path: agent-cloudflare/package-lock.json
 
       - run: npm ci
+      - run: npm test
       - run: npx tsc --noEmit
       - run: npx cf build
       - run: npx cf deploy --prebuilt --dry-run
