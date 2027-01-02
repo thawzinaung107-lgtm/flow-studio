@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Bot, Send, Sparkles, X } from "lucide-react";
 import {
+  agentExternalToolFn,
   agentMemoryFn,
   agentResumeFn,
   agentRunFn,
@@ -92,6 +93,8 @@ export function AgentChat({ onClose }: { onClose: () => void }) {
   const [toolCount, setToolCount] = useState(0);
   const cursor = useRef(0);
   const scroll = useRef<HTMLDivElement | null>(null);
+  const externalRun = useRef("");
+  const lastBrief = useRef("");
 
   const configured = useStatus();
   useEffect(() => {
@@ -135,6 +138,34 @@ export function AgentChat({ onClose }: { onClose: () => void }) {
     const timer = setInterval(() => void poll(), POLL_MS);
     return () => clearInterval(timer);
   }, [runId, status, poll]);
+  // A paid tool runs on the app server; report its result once, then keep polling the timeline.
+  useEffect(() => {
+    if (status?.status !== "awaiting_external" || !runId || externalRun.current === runId) return;
+    externalRun.current = runId;
+    const detail = dict(
+      [...events].reverse().find((event) => event.type === "external_required")?.detail,
+    );
+    const args = dict(detail["args"]);
+    const prompt = text(args["prompt"]) || lastBrief.current;
+    if (!prompt) {
+      setError("The agent did not supply a prompt for the paid tool.");
+      return;
+    }
+    say("agent", "Running the image tool with real credits…");
+    void agentExternalToolFn({ data: { runId, prompt } })
+      .then((relay) => {
+        const tool = dict(relay.data ?? {})["tool"];
+        const row = dict(tool);
+        if (relay.ok) {
+          say("agent", `Image job queued (${text(row["credits"])} credits).`);
+        } else {
+          setError(errorOf(relay));
+        }
+        void poll();
+      })
+      .catch(() => setError("Could not run the image tool."));
+  }, [status, runId, events, say, poll]);
+
   useEffect(() => {
     const node = scroll.current;
     if (node && typeof node.scrollTo === "function") {
@@ -150,6 +181,8 @@ export function AgentChat({ onClose }: { onClose: () => void }) {
     setEvents([]);
     setStatus(null);
     cursor.current = 0;
+    externalRun.current = "";
+    lastBrief.current = value;
     say("user", value);
     setBrief("");
     try {
