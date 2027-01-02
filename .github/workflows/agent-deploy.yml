@@ -1,0 +1,46 @@
+name: Deploy Cloudflare agent gateway
+
+on:
+  pull_request:
+    paths:
+      - "agent-cloudflare/**"
+      - ".github/workflows/agent-deploy.yml"
+  push:
+    branches: [main]
+    paths:
+      - "agent-cloudflare/**"
+      - ".github/workflows/agent-deploy.yml"
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: agent-cloudflare
+    env:
+      CF_SEND_TELEMETRY: "false"
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: agent-cloudflare/package-lock.json
+
+      - run: npm ci
+      - run: npm test
+      - run: npx tsc --noEmit
+      - run: npx cf build
+      - run: npx cf deploy --prebuilt --dry-run
+
+      # Only the deploy step receives credentials, so fork PRs can run the checks.
+      - name: Deploy
+        if: github.event_name == 'push'
+        run: |
+          umask 077
+          printf 'AGENT_GATEWAY_SECRET=%s\n' "$AGENT_GATEWAY_SECRET" > "$RUNNER_TEMP/agent-secrets.env"
+          npx cf deploy --prebuilt --secrets-file "$RUNNER_TEMP/agent-secrets.env"
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          AGENT_GATEWAY_SECRET: ${{ secrets.AGENT_GATEWAY_SECRET }}
