@@ -1,6 +1,6 @@
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import { ChevronRight, FolderOpen, Users, Coins } from "lucide-react";
+import { ChevronRight, FolderOpen, Users, Coins, Bot } from "lucide-react";
 import type { Stage } from "./studio-types";
 
 const stages: Array<[Stage, string]> = [
@@ -18,6 +18,8 @@ export function StudioTopBar({
   label = "Next",
   disabled,
   onNext,
+  onAgent,
+  agentOpen,
 }: {
   stage: Stage;
   onStage: (stage: Stage) => void;
@@ -27,6 +29,8 @@ export function StudioTopBar({
   label?: string;
   disabled?: boolean;
   onNext: () => void;
+  onAgent?: () => void;
+  agentOpen?: boolean;
 }) {
   return (
     <header className="sticky top-0 z-30 flex h-12 items-center gap-2 border-b border-[#1e232c] bg-[#0b0d10]/95 px-3 backdrop-blur">
@@ -60,6 +64,17 @@ export function StudioTopBar({
       </nav>
       <Button size="icon-sm" variant="ghost" aria-label="Cast and assets" onClick={onAssets}>
         <Users />
+      </Button>
+      <Button
+        size="sm"
+        variant="ghost"
+        aria-label="Open agent chat"
+        aria-pressed={agentOpen}
+        onClick={() => onAgent?.()}
+        className={cn(agentOpen && "bg-[#b8f229]/15 text-[#b8f229]")}
+      >
+        <Bot />
+        <span className="hidden lg:inline">Agent</span>
       </Button>
       <span className="flex items-center gap-1 rounded-full border border-[#1e232c] px-2 py-1 text-xs text-slate-300">
         <Coins className="size-3" />

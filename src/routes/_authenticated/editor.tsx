@@ -15,6 +15,7 @@ import { StageProduce } from "@/components/editor/stage-produce";
 import { StageExport } from "@/components/editor/stage-export";
 import { MobileActionBar } from "@/components/editor/mobile-action-bar";
 import { load, resumeKey, useStudio } from "@/components/editor/use-studio";
+import { AgentChat } from "@/components/editor/agent-chat";
 import type { Detail } from "@/components/editor/studio-actions";
 
 export const Route = createFileRoute("/_authenticated/editor")({
@@ -64,6 +65,7 @@ function Editor() {
 function Studio({ initial, open }: { initial: Detail | null; open: (id: string) => void }) {
   const s = useStudio(initial);
   const { project, stage, show, busy, primary, label } = s;
+  const [agentOpen, setAgentOpen] = useState(false);
   const projects = useQuery({
     queryKey: ["editor-projects"],
     queryFn: () => listEditorProjectsFn(),
@@ -92,6 +94,8 @@ function Studio({ initial, open }: { initial: Detail | null; open: (id: string) 
         onNext={primary}
         label={label}
         disabled={disabled}
+        onAgent={() => setAgentOpen((open) => !open)}
+        agentOpen={agentOpen}
       />
       {s.pending && (
         <div role="status" className="sticky top-12 z-30 bg-[#11141a] px-4 py-2 text-sm">
@@ -205,6 +209,7 @@ function Studio({ initial, open }: { initial: Detail | null; open: (id: string) 
       />
       <PreviewDrawer {...s.overlays} open={s.drawer === "preview"} onClose={close} />
       <MobileActionBar onPreview={preview} onPrimary={primary} label={label} disabled={disabled} />
+      {agentOpen && <AgentChat onClose={() => setAgentOpen(false)} />}
     </div>
   );
 }
